@@ -68,11 +68,7 @@ fn should_skip_entry(raw: &RawRegistryEntry, display_name: &str) -> bool {
         || clean_opt_string(raw.quiet_uninstall_string.as_deref()).is_some();
 
     // Exclure les entrées purement internes (ex: correctifs KB sans désinstalleur)
-    if !has_uninstall && display_name.starts_with("KB") && display_name.len() >= 6 {
-        return true;
-    }
-
-    false
+    !has_uninstall && display_name.starts_with("KB") && display_name.len() >= 6
 }
 
 /// Parse et normalise une entrée brute du Registre Windows en `InstalledItem`.
