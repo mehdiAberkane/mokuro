@@ -1,0 +1,37 @@
+export interface AppInfo {
+  name: string;
+  version: string;
+  platform: string;
+}
+
+export type ItemKind = "program" | "game";
+
+export type ItemSource =
+  | "registry_hklm_64"
+  | "registry_hklm_32"
+  | "registry_hkcu"
+  | "steam"
+  | "ms_store"
+  | "other";
+
+export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
+
+export interface InstalledItem {
+  id: string;
+  name: string;
+  kind: ItemKind;
+  source: ItemSource;
+  publisher: string | null;
+  version: string | null;
+  installLocation: string | null;
+  drive: string | null;
+  sizeBytes: number | null;
+  sizeSource: SizeSource;
+  installDate: string | null;
+  lastUsedAt: string | null;
+  uninstallString: string | null;
+  displayIcon: string | null;
+  steamAppId: number | null;
+}
+
+export type ScanState = "idle" | "scanning" | "ready" | "error";
