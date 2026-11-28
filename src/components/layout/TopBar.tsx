@@ -1,0 +1,89 @@
+import { useEffect, useRef } from "react";
+import { RefreshCw, Search, X } from "lucide-react";
+import type { PageMeta } from "../../types/navigation";
+import { Button } from "../ui/Button";
+
+interface TopBarProps {
+  pageMeta: PageMeta;
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  onRefresh: () => void;
+  isRefreshing: boolean;
+}
+
+export function TopBar({
+  pageMeta,
+  searchQuery,
+  onSearchChange,
+  onRefresh,
+  isRefreshing,
+}: TopBarProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  return (
+    <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-zinc-800/80 bg-surface-900/75 px-6 backdrop-blur-md">
+      <div className="min-w-0">
+        <h1 className="truncate text-lg font-semibold tracking-tight text-white">
+          {pageMeta.title}
+        </h1>
+        <p className="truncate text-xs text-zinc-400">{pageMeta.subtitle}</p>
+      </div>
+
+      <div className="flex items-center gap-3">
+        {/* Global search */}
+        <div className="relative w-72 lg:w-80">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
+            aria-hidden="true"
+          />
+          <input
+            ref={inputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Rechercher un logiciel, jeu, éditeur…"
+            aria-label="Recherche globale"
+            className="h-9 w-full rounded-lg border border-zinc-800 bg-surface-950/90 pl-9 pr-14 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors focus:border-indigo-500/70 focus:outline-none"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => onSearchChange("")}
+              aria-label="Effacer la recherche"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-zinc-800 bg-surface-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+              Ctrl K
+            </kbd>
+          )}
+        </div>
+
+        <Button
+          variant="primary"
+          size="md"
+          onClick={onRefresh}
+          disabled={isRefreshing}
+          aria-label="Rafraîchir l'inventaire"
+        >
+          <RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
+          <span>{isRefreshing ? "Analyse…" : "Rafraîchir"}</span>
+        </Button>
+      </div>
+    </header>
+  );
+}

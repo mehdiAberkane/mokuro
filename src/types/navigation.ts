@@ -1,0 +1,41 @@
+export type PageId = "dashboard" | "programs" | "games" | "storage" | "settings";
+
+export interface PageMeta {
+  id: PageId;
+  label: string;
+  title: string;
+  subtitle: string;
+}
+
+export const PAGE_META: Record<PageId, PageMeta> = {
+  dashboard: {
+    id: "dashboard",
+    label: "Tableau de bord",
+    title: "Tableau de bord",
+    subtitle: "Vue d'ensemble des logiciels, jeux vidéo et stockage de votre PC",
+  },
+  programs: {
+    id: "programs",
+    label: "Logiciels",
+    title: "Logiciels installés",
+    subtitle: "Applications Windows détectées avec emplacement, taille et version",
+  },
+  games: {
+    id: "games",
+    label: "Jeux vidéo",
+    title: "Bibliothèque de jeux",
+    subtitle: "Jeux installés via Steam et autres launchers PC sans doublons",
+  },
+  storage: {
+    id: "storage",
+    label: "Stockage",
+    title: "Analyse du stockage",
+    subtitle: "Répartition de l'espace disque par lecteur, catégorie et volume",
+  },
+  settings: {
+    id: "settings",
+    label: "Paramètres",
+    title: "Paramètres",
+    subtitle: "Préférences d'analyse, sources actives et informations sur Mokuro",
+  },
+};
