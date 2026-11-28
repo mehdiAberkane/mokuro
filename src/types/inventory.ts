@@ -34,4 +34,10 @@ export interface InstalledItem {
   steamAppId: number | null;
 }
 
+export interface InventorySnapshot {
+  items: InstalledItem[];
+  scannedAtMs: number;
+  scanDurationMs: number;
+}
+
 export type ScanState = "idle" | "scanning" | "ready" | "error";

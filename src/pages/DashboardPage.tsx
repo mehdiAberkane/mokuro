@@ -1,46 +1,68 @@
 import { Clock, Gamepad2, HardDrive, Layers, Package, Sparkles } from "lucide-react";
 import type { PageId } from "../types/navigation";
+import type { InstalledItem, ScanState } from "../types/inventory";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
+import { formatBytes, formatRelativeTime } from "../utils/format";
 
 interface DashboardPageProps {
+  items: InstalledItem[];
+  scannedAtMs: number | null;
+  scanDurationMs: number | null;
+  scanState: ScanState;
   searchQuery: string;
   onNavigate: (page: PageId) => void;
 }
 
-const KPI_CARDS = [
-  {
-    label: "Logiciels détectés",
-    value: "—",
-    hint: "Registre Windows 32 & 64 bits",
-    icon: Package,
-    accent: "text-indigo-400 bg-indigo-500/15",
-  },
-  {
-    label: "Jeux installés",
-    value: "—",
-    hint: "Steam & launchers PC",
-    icon: Gamepad2,
-    accent: "text-emerald-400 bg-emerald-500/15",
-  },
-  {
-    label: "Espace analysé",
-    value: "—",
-    hint: "Taille réelle calculée sur disque",
-    icon: HardDrive,
-    accent: "text-sky-400 bg-sky-500/15",
-  },
-  {
-    label: "Dernier scan",
-    value: "En attente",
-    hint: "En attente du module de scan",
-    icon: Clock,
-    accent: "text-amber-400 bg-amber-500/15",
-  },
-];
+export function DashboardPage({
+  items,
+  scannedAtMs,
+  scanDurationMs,
+  scanState,
+  searchQuery,
+  onNavigate,
+}: DashboardPageProps) {
+  const programsCount = items.filter((item) => item.kind === "program").length;
+  const gamesCount = items.filter((item) => item.kind === "game").length;
+  const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0);
 
-export function DashboardPage({ searchQuery, onNavigate }: DashboardPageProps) {
+  const kpiCards = [
+    {
+      label: "Logiciels détectés",
+      value: scanState === "ready" ? String(programsCount) : "—",
+      hint: "Registre Windows 32 & 64 bits",
+      icon: Package,
+      accent: "text-indigo-400 bg-indigo-500/15",
+    },
+    {
+      label: "Jeux détectés",
+      value: scanState === "ready" ? String(gamesCount) : "—",
+      hint: "Steam & launchers PC",
+      icon: Gamepad2,
+      accent: "text-emerald-400 bg-emerald-500/15",
+    },
+    {
+      label: "Espace recensé",
+      value: scanState === "ready" ? formatBytes(totalBytes) : "—",
+      hint: "Tailles déclarées (calcul disque dans MOK-4)",
+      icon: HardDrive,
+      accent: "text-sky-400 bg-sky-500/15",
+    },
+    {
+      label: "Dernier scan",
+      value:
+        scanState === "scanning"
+          ? "En cours…"
+          : scannedAtMs
+            ? formatRelativeTime(scannedAtMs)
+            : "En attente",
+      hint: scanDurationMs !== null ? `Analysé en ${scanDurationMs} ms` : "Scan automatique au lancement",
+      icon: Clock,
+      accent: "text-amber-400 bg-amber-500/15",
+    },
+  ];
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {searchQuery ? (
@@ -48,13 +70,21 @@ export function DashboardPage({ searchQuery, onNavigate }: DashboardPageProps) {
           <span>
             Filtre global actif : <strong className="font-semibold">« {searchQuery} »</strong>
           </span>
-          <Badge tone="indigo">Résultats disponibles après activation des scanners</Badge>
+          <Badge tone="indigo">
+            {
+              items.filter(
+                (i) =>
+                  i.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                  (i.publisher?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false),
+              ).length
+            }{" "}
+            correspondance(s)
+          </Badge>
         </div>
       ) : null}
 
-      {/* KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicateurs clés">
-        {KPI_CARDS.map(({ label, value, hint, icon: Icon, accent }) => (
+        {kpiCards.map(({ label, value, hint, icon: Icon, accent }) => (
           <Card key={label} className="p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -72,7 +102,6 @@ export function DashboardPage({ searchQuery, onNavigate }: DashboardPageProps) {
         ))}
       </section>
 
-      {/* Welcome & quick sections */}
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="p-6 lg:col-span-2">
           <div className="flex items-center justify-between gap-3">
@@ -81,25 +110,24 @@ export function DashboardPage({ searchQuery, onNavigate }: DashboardPageProps) {
                 <Sparkles className="h-4 w-4" />
               </div>
               <h2 className="text-base font-semibold text-white">
-                Socle de l&apos;interface Mokuro prêt
+                Scanner Registre Windows actif
               </h2>
             </div>
-            <Badge tone="indigo">Phase MVP</Badge>
+            <Badge tone="emerald">MOK-2 actif</Badge>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-            L&apos;architecture visuelle, la navigation principale et la recherche globale sont en
-            place. Les prochaines étapes vont connecter les moteurs Rust natifs pour recenser
-            automatiquement vos programmes Windows, vos bibliothèques Steam et l&apos;espace disque
-            réel occupé.
+            Mokuro interroge désormais les ruches HKLM (64 et 32 bits) ainsi que HKCU du Registre
+            Windows en arrière-plan, filtre les composants système et normalise les chemins et dates
+            d&apos;installation.
           </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
             <Button variant="secondary" size="sm" onClick={() => onNavigate("programs")}>
               <Package className="h-4 w-4 text-indigo-400" />
-              Voir les logiciels
+              Voir les logiciels ({programsCount})
             </Button>
             <Button variant="secondary" size="sm" onClick={() => onNavigate("games")}>
               <Gamepad2 className="h-4 w-4 text-emerald-400" />
-              Voir les jeux vidéo
+              Voir les jeux ({gamesCount})
             </Button>
             <Button variant="secondary" size="sm" onClick={() => onNavigate("storage")}>
               <HardDrive className="h-4 w-4 text-sky-400" />
@@ -113,12 +141,12 @@ export function DashboardPage({ searchQuery, onNavigate }: DashboardPageProps) {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-300">
               <Layers className="h-4 w-4" />
             </div>
-            <h2 className="text-base font-semibold text-white">Sources prévues</h2>
+            <h2 className="text-base font-semibold text-white">Sources &amp; modules</h2>
           </div>
           <ul className="mt-4 space-y-3 text-sm">
             <li className="flex items-center justify-between">
               <span className="text-zinc-300">Registre Windows</span>
-              <Badge tone="amber">MOK-2</Badge>
+              <Badge tone="emerald">Actif</Badge>
             </li>
             <li className="flex items-center justify-between">
               <span className="text-zinc-300">Bibliothèque Steam</span>

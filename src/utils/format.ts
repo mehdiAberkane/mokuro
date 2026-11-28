@@ -1,0 +1,43 @@
+import type { ItemSource } from "../types/inventory";
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+    return "Inconnue";
+  }
+  if (bytes === 0) return "0 o";
+
+  const units = ["o", "Ko", "Mo", "Go", "To"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** index;
+  const formatted = value >= 100 || index === 0 ? value.toFixed(0) : value.toFixed(1);
+  return `${formatted.replace(".", ",")} ${units[index]}`;
+}
+
+export function formatSourceLabel(source: ItemSource): string {
+  switch (source) {
+    case "registry_hklm_64":
+      return "Registre 64-bit";
+    case "registry_hklm_32":
+      return "Registre 32-bit";
+    case "registry_hkcu":
+      return "Utilisateur (HKCU)";
+    case "steam":
+      return "Steam";
+    case "ms_store":
+      return "Microsoft Store";
+    case "other":
+      return "Autre";
+  }
+}
+
+export function formatRelativeTime(timestampMs: number | null): string {
+  if (!timestampMs) return "Jamais";
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+  if (diffSec < 10) return "À l'instant";
+  if (diffSec < 60) return `Il y a ${diffSec} s`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Il y a ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `Il y a ${diffHours} h`;
+  return new Date(timestampMs).toLocaleDateString("fr-FR");
+}
