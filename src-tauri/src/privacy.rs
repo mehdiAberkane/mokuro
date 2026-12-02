@@ -1,0 +1,224 @@
+//! Anonymisation des chemins contenant le profil utilisateur Windows (Audit SEC-02) :
+//! remplace dynamiquement le profil local par `%LOCALAPPDATA%`, `%APPDATA%` ou `%USERPROFILE%`
+//! à l'affichage comme à l'export afin d'éviter toute fuite de PII.
+
+use std::env;
+
+use crate::models::{InstalledItem, InventorySnapshot};
+
+/// Remplace toutes les occurrences (insensible à la casse) d'un préfixe dans une chaîne.
+fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return input.to_string();
+    }
+
+    let input_lower = input.to_ascii_lowercase();
+    let needle_lower = needle.to_ascii_lowercase();
+
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+
+    while let Some(rel_pos) = input_lower[cursor..].find(&needle_lower) {
+        let abs_pos = cursor + rel_pos;
+        let end_pos = abs_pos + needle.len();
+
+        // Vérifier que la fin de la correspondance tombe sur un séparateur, guillemet, espace ou fin de chaîne
+        let boundary_ok = matches!(
+            input[end_pos..].chars().next(),
+            None | Some('\\') | Some('/') | Some('"') | Some(' ') | Some(',')
+        );
+
+        if boundary_ok {
+            out.push_str(&input[cursor..abs_pos]);
+            out.push_str(replacement);
+            cursor = end_pos;
+        } else {
+            out.push_str(&input[cursor..abs_pos + 1]);
+            cursor = abs_pos + 1;
+        }
+    }
+
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// Anonymise tout motif générique `<X>:\Users\<NomUtilisateur>` restant dans un texte
+/// (ex. profil tiers ou fixture Windows), sans recourir à une crate regex externe.
+fn anonymize_generic_windows_users(input: &str) -> String {
+    let mut current = input.to_string();
+    let mut search_from = 0;
+
+    while search_from < current.len() {
+        let lower = current.to_ascii_lowercase();
+        let Some(rel) = lower[search_from..].find(":\\users\\") else {
+            break;
+        };
+        let colon_pos = search_from + rel;
+        if colon_pos == 0 {
+            search_from = colon_pos + 8;
+            continue;
+        }
+
+        let drive_pos = colon_pos - 1;
+        if !current.as_bytes()[drive_pos].is_ascii_alphabetic() {
+            search_from = colon_pos + 8;
+            continue;
+        }
+
+        let user_start = colon_pos + ":\\users\\".len();
+        let user_len = current[user_start..]
+            .find(['\\', '/', '"', ' ', ','])
+            .unwrap_or(current.len() - user_start);
+        if user_len == 0 {
+            search_from = user_start;
+            continue;
+        }
+
+        let user_end = user_start + user_len;
+        let user_name = &current[user_start..user_end];
+        // Ne pas masquer les dossiers systèmes partagés Windows (`Public`, `Default`)
+        if user_name.eq_ignore_ascii_case("public") || user_name.eq_ignore_ascii_case("default") {
+            search_from = user_end;
+            continue;
+        }
+
+        let rest_lower = current[user_end..].to_ascii_lowercase();
+        let (replace_end, token) = if rest_lower.starts_with("\\appdata\\local\\")
+            || rest_lower == "\\appdata\\local"
+            || rest_lower.starts_with("\\appdata\\local\"")
+            || rest_lower.starts_with("\\appdata\\local ")
+        {
+            (user_end + "\\appdata\\local".len(), "%LOCALAPPDATA%")
+        } else if rest_lower.starts_with("\\appdata\\roaming\\")
+            || rest_lower == "\\appdata\\roaming"
+            || rest_lower.starts_with("\\appdata\\roaming\"")
+            || rest_lower.starts_with("\\appdata\\roaming ")
+        {
+            (user_end + "\\appdata\\roaming".len(), "%APPDATA%")
+        } else {
+            (user_end, "%USERPROFILE%")
+        };
+
+        let mut next = String::with_capacity(current.len());
+        next.push_str(&current[..drive_pos]);
+        next.push_str(token);
+        next.push_str(&current[replace_end..]);
+        search_from = drive_pos + token.len();
+        current = next;
+    }
+
+    current
+}
+
+/// Anonymise une chaîne de chemin ou de commande avec des racines injectées (testable).
+pub fn anonymize_text_with_roots(
+    input: &str,
+    local_app_data: Option<&str>,
+    roaming_app_data: Option<&str>,
+    user_profile: Option<&str>,
+) -> String {
+    let mut out = input.to_string();
+
+    if let Some(local) = local_app_data.map(|s| s.trim_end_matches(['\\', '/'])) {
+        out = replace_ascii_case_insensitive(&out, local, "%LOCALAPPDATA%");
+    }
+    if let Some(roaming) = roaming_app_data.map(|s| s.trim_end_matches(['\\', '/'])) {
+        out = replace_ascii_case_insensitive(&out, roaming, "%APPDATA%");
+    }
+    if let Some(profile) = user_profile.map(|s| s.trim_end_matches(['\\', '/'])) {
+        out = replace_ascii_case_insensitive(&out, profile, "%USERPROFILE%");
+    }
+
+    anonymize_generic_windows_users(&out)
+}
+
+/// Anonymise une chaîne en s'appuyant sur les variables d'environnement de la session courante.
+pub fn anonymize_text(input: &str) -> String {
+    let local = env::var("LOCALAPPDATA").ok();
+    let roaming = env::var("APPDATA").ok();
+    let profile = env::var("USERPROFILE").ok();
+    anonymize_text_with_roots(
+        input,
+        local.as_deref(),
+        roaming.as_deref(),
+        profile.as_deref(),
+    )
+}
+
+/// Retourne une copie anonymisée d'un `InstalledItem` (aucun nom d'utilisateur local exposé).
+pub fn anonymize_item(item: &InstalledItem) -> InstalledItem {
+    let mut cloned = item.clone();
+    cloned.install_location = cloned.install_location.as_deref().map(anonymize_text);
+    cloned.uninstall_string = cloned.uninstall_string.as_deref().map(anonymize_text);
+    cloned.display_icon = cloned.display_icon.as_deref().map(anonymize_text);
+    cloned
+}
+
+/// Retourne une copie anonymisée complète d'un `InventorySnapshot` prête pour un export sûr.
+pub fn anonymize_snapshot(snapshot: &InventorySnapshot) -> InventorySnapshot {
+    InventorySnapshot {
+        items: snapshot.items.iter().map(anonymize_item).collect(),
+        scanned_at_ms: snapshot.scanned_at_ms,
+        scan_duration_ms: snapshot.scan_duration_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anonymizes_localappdata_appdata_and_userprofile() {
+        let local = Some("C:\\Users\\Alice\\AppData\\Local");
+        let roaming = Some("C:\\Users\\Alice\\AppData\\Roaming");
+        let profile = Some("C:\\Users\\Alice");
+
+        assert_eq!(
+            anonymize_text_with_roots(
+                "C:\\Users\\Alice\\AppData\\Local\\Programs\\VS Code",
+                local,
+                roaming,
+                profile
+            ),
+            "%LOCALAPPDATA%\\Programs\\VS Code"
+        );
+        assert_eq!(
+            anonymize_text_with_roots(
+                "c:\\users\\alice\\appdata\\roaming\\itch\\apps\\game",
+                local,
+                roaming,
+                profile
+            ),
+            "%APPDATA%\\itch\\apps\\game"
+        );
+        assert_eq!(
+            anonymize_text_with_roots("C:\\Users\\Alice\\scoop\\apps\\rg", local, roaming, profile),
+            "%USERPROFILE%\\scoop\\apps\\rg"
+        );
+        assert_eq!(
+            anonymize_text_with_roots(
+                "\"C:\\Users\\Alice\\AppData\\Local\\Programs\\App\\unins000.exe\" /SILENT",
+                local,
+                roaming,
+                profile
+            ),
+            "\"%LOCALAPPDATA%\\Programs\\App\\unins000.exe\" /SILENT"
+        );
+    }
+
+    #[test]
+    fn anonymizes_generic_user_paths_and_preserves_public_dirs() {
+        assert_eq!(
+            anonymize_text_with_roots("D:\\Users\\Bob\\Tools\\App", None, None, None),
+            "%USERPROFILE%\\Tools\\App"
+        );
+        assert_eq!(
+            anonymize_text_with_roots("C:\\Users\\Public\\Games", None, None, None),
+            "C:\\Users\\Public\\Games"
+        );
+        assert_eq!(
+            anonymize_text_with_roots("C:\\Program Files\\7-Zip", None, None, None),
+            "C:\\Program Files\\7-Zip"
+        );
+    }
+}

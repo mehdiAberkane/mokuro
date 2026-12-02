@@ -12,6 +12,8 @@ interface AppShellProps {
   onRefresh: () => void;
   scanState: ScanState;
   sizeProgress: SizeScanProgress;
+  privacyMode: boolean;
+  onTogglePrivacyMode: () => void;
   counts: {
     programs: number;
     games: number;
@@ -28,6 +30,8 @@ export function AppShell({
   onRefresh,
   scanState,
   sizeProgress,
+  privacyMode,
+  onTogglePrivacyMode,
   counts,
   version,
   children,
@@ -49,6 +53,8 @@ export function AppShell({
           onSearchChange={onSearchChange}
           onRefresh={onRefresh}
           isRefreshing={scanState === "scanning"}
+          privacyMode={privacyMode}
+          onTogglePrivacyMode={onTogglePrivacyMode}
         />
         <main className="flex-1 overflow-y-auto p-6">{children}</main>
       </div>

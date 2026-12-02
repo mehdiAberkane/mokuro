@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { FolderPlus, Info, Layers, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, Copy, EyeOff, FolderPlus, Info, Layers, ShieldCheck, Trash2 } from "lucide-react";
 import type { AppInfo } from "../types/inventory";
 import type { UpdateState } from "../services/updaterService";
+import { anonymizePathText } from "../utils/privacy";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -12,6 +13,9 @@ interface SettingsPageProps {
   portableDirs: string[];
   onAddPortableDir: (path: string) => Promise<void>;
   onRemovePortableDir: (path: string) => Promise<void>;
+  privacyMode: boolean;
+  onTogglePrivacyMode: () => void;
+  onExportAnonymizedJson: () => Promise<string>;
   updateState: UpdateState;
   onCheckForUpdates: () => void;
   onInstallUpdate: () => void;
@@ -30,6 +34,9 @@ export function SettingsPage({
   portableDirs,
   onAddPortableDir,
   onRemovePortableDir,
+  privacyMode,
+  onTogglePrivacyMode,
+  onExportAnonymizedJson,
   updateState,
   onCheckForUpdates,
   onInstallUpdate,
@@ -37,6 +44,19 @@ export function SettingsPage({
   const [dirInput, setDirInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportStatus, setExportStatus] = useState<"idle" | "copied" | "error">("idle");
+
+  const handleCopyAnonymizedExport = async () => {
+    try {
+      const json = await onExportAnonymizedJson();
+      await navigator.clipboard.writeText(json);
+      setExportStatus("copied");
+      window.setTimeout(() => setExportStatus("idle"), 2000);
+    } catch {
+      setExportStatus("error");
+      window.setTimeout(() => setExportStatus("idle"), 2500);
+    }
+  };
 
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
@@ -124,23 +144,26 @@ export function SettingsPage({
           </p>
         ) : (
           <ul className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-surface-950/50">
-            {portableDirs.map((dir) => (
-              <li key={dir} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <span className="truncate font-mono text-xs text-zinc-200" title={dir}>
-                  {dir}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void handleRemove(dir)}
-                  aria-label={`Supprimer ${dir}`}
-                  className="h-7 px-2 text-zinc-400 hover:text-rose-300"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </li>
-            ))}
+            {portableDirs.map((dir) => {
+              const displayedDir = privacyMode ? anonymizePathText(dir) : dir;
+              return (
+                <li key={dir} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <span className="truncate font-mono text-xs text-zinc-200" title={displayedDir}>
+                    {displayedDir}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void handleRemove(dir)}
+                    aria-label={`Supprimer ${displayedDir}`}
+                    className="h-7 px-2 text-zinc-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>
@@ -198,21 +221,70 @@ export function SettingsPage({
         </dl>
       </Card>
 
-      <Card className="p-6">
+      <Card className="p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
               <ShieldCheck className="h-4 w-4" />
             </div>
-            <h2 className="text-base font-semibold text-white">Confidentialité &amp; fonctionnement</h2>
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                Confidentialité &amp; mode Capture
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Masque votre nom d&apos;utilisateur Windows par <code>%USERPROFILE%</code> /{" "}
+                <code>%LOCALAPPDATA%</code> / <code>%APPDATA%</code>.
+              </p>
+            </div>
           </div>
-          <Badge tone="emerald">100 % local</Badge>
+          <Badge tone={privacyMode ? "indigo" : "emerald"}>
+            {privacyMode ? "Mode Capture actif" : "100 % local"}
+          </Badge>
         </div>
-        <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-          Toutes les analyses de Mokuro (Registre Windows, bibliothèques Steam, gestionnaires CLI,
-          dossiers portables et cache local) s&apos;exécutent exclusivement sur votre machine, sans
-          télémétrie ni envoi de données externes.
+
+        <p className="text-sm leading-relaxed text-zinc-400">
+          Toutes les analyses de Mokuro s&apos;exécutent exclusivement sur votre machine, sans
+          télémétrie. Le protocole <code>asset://</code> est strictement verrouillé sur le cache
+          isolé <code>$APPLOCALDATA/icon-cache</code>.
         </p>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant={privacyMode ? "primary" : "secondary"}
+            size="md"
+            onClick={onTogglePrivacyMode}
+            aria-pressed={privacyMode}
+          >
+            <EyeOff className="h-4 w-4" />
+            <span>
+              {privacyMode
+                ? "Désactiver le mode Confidentialité"
+                : "Activer le mode Confidentialité / Capture"}
+            </span>
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={() => void handleCopyAnonymizedExport()}
+          >
+            {exportStatus === "copied" ? (
+              <>
+                <Check className="h-4 w-4 text-emerald-400" />
+                <span className="text-emerald-300">Export anonymisé copié</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4" />
+                <span>
+                  {exportStatus === "error"
+                    ? "Échec de l'export"
+                    : "Copier l'inventaire JSON anonymisé"}
+                </span>
+              </>
+            )}
+          </Button>
+        </div>
       </Card>
     </div>
   );

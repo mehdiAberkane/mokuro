@@ -13,6 +13,8 @@ pub const MAX_CUSTOM_PORTABLE_DIRS: usize = 32;
 pub struct MokuroSettings {
     #[serde(default)]
     pub custom_portable_dirs: Vec<String>,
+    #[serde(default)]
+    pub privacy_mode: bool,
 }
 
 impl MokuroSettings {
