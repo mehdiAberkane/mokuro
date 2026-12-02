@@ -37,7 +37,7 @@ fn get_app_info() -> AppInfo {
 async fn scan_installed_programs() -> Result<InventorySnapshot, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let start = Instant::now();
-        let items = scanners::registry::scan_windows_registry();
+        let items = scanners::scan_all_installed();
         let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         InventorySnapshot {

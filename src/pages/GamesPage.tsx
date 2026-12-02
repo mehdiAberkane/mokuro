@@ -52,6 +52,7 @@ export function GamesPage({ items, searchQuery }: GamesPageProps) {
               <tr>
                 <th className="px-4 py-3 font-medium">Jeu</th>
                 <th className="px-4 py-3 font-medium">Taille</th>
+                <th className="px-4 py-3 font-medium">Dernière session</th>
                 <th className="px-4 py-3 font-medium">Emplacement</th>
                 <th className="px-4 py-3 font-medium">Source</th>
               </tr>
@@ -61,12 +62,20 @@ export function GamesPage({ items, searchQuery }: GamesPageProps) {
                 <tr key={item.id} className="transition-colors hover:bg-surface-850/80">
                   <td className="px-4 py-3">
                     <div className="font-medium text-zinc-100">{item.name}</div>
-                    {item.publisher ? (
-                      <div className="text-xs text-zinc-500">{item.publisher}</div>
-                    ) : null}
+                    <div className="text-xs text-zinc-500">
+                      {[
+                        item.publisher,
+                        item.steamAppId ? `AppID ${item.steamAppId}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" • ") || "—"}
+                    </div>
                   </td>
                   <td className="px-4 py-3 tabular-nums text-zinc-300">
                     {formatBytes(item.sizeBytes)}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-xs text-zinc-400">
+                    {item.lastUsedAt ?? "—"}
                   </td>
                   <td
                     className="max-w-xs truncate px-4 py-3 font-mono text-xs text-zinc-400"
