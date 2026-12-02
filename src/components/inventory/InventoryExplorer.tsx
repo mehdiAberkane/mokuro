@@ -28,6 +28,7 @@ import { Card } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
+import { ItemIcon } from "./ItemIcon";
 
 interface InventoryExplorerProps {
   items: InstalledItem[];
@@ -404,19 +405,7 @@ export function InventoryExplorer({
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                              isGame
-                                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-400"
-                                : "border-indigo-500/25 bg-indigo-500/10 text-indigo-400"
-                            }`}
-                          >
-                            {isGame ? (
-                              <Gamepad2 className="h-4 w-4" />
-                            ) : (
-                              <Package className="h-4 w-4" />
-                            )}
-                          </div>
+                          <ItemIcon item={item} size="md" />
                           <div className="min-w-0">
                             <div className="truncate font-medium text-zinc-100">{item.name}</div>
                             <div className="truncate text-xs text-zinc-500">
@@ -475,19 +464,7 @@ export function InventoryExplorer({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
-                        isGame
-                          ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-400"
-                          : "border-indigo-500/25 bg-indigo-500/10 text-indigo-400"
-                      }`}
-                    >
-                      {isGame ? (
-                        <Gamepad2 className="h-4 w-4" />
-                      ) : (
-                        <Package className="h-4 w-4" />
-                      )}
-                    </div>
+                    <ItemIcon item={item} size="md" />
                     <div className="min-w-0">
                       <h3 className="truncate text-sm font-semibold text-zinc-100" title={item.name}>
                         {item.name}

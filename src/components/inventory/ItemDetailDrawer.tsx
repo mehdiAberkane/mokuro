@@ -7,10 +7,8 @@ import {
   Copy,
   ExternalLink,
   FolderOpen,
-  Gamepad2,
   HardDrive,
   Info,
-  Package,
   ShieldAlert,
   Tag,
   Terminal,
@@ -26,6 +24,7 @@ import {
 import { anonymizePathText } from "../../utils/privacy";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { ItemIcon } from "./ItemIcon";
 import {
   formatBytes,
   formatSizeSourceLabel,
@@ -146,15 +145,7 @@ export function ItemDetailDrawer({
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-zinc-800/80 p-6">
           <div className="flex items-start gap-3.5 min-w-0">
-            <div
-              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${
-                isGame
-                  ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-400"
-                  : "border-indigo-500/30 bg-indigo-500/15 text-indigo-400"
-              }`}
-            >
-              {isGame ? <Gamepad2 className="h-6 w-6" /> : <Package className="h-6 w-6" />}
-            </div>
+            <ItemIcon item={item} size="lg" />
             <div className="min-w-0">
               <h2 className="truncate text-lg font-semibold text-white" title={item.name}>
                 {item.name}

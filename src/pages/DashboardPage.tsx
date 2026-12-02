@@ -6,6 +6,7 @@ import { formatBytes, formatRelativeTime } from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
+import { ItemIcon } from "../components/inventory/ItemIcon";
 
 interface DashboardPageProps {
   items: InstalledItem[];
@@ -139,34 +140,27 @@ export function DashboardPage({
             </div>
 
             <div className="divide-y divide-zinc-800/60">
-              {stats.topHeaviest.slice(0, 5).map((item) => {
-                const isGame = item.kind === "game";
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectItem(item)}
-                    className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-surface-850/70 rounded-lg px-2 -mx-2 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          isGame ? "bg-emerald-400" : "bg-indigo-400"
-                        }`}
-                      />
-                      <span className="truncate text-sm font-medium text-zinc-100">
-                        {item.name}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {item.drive ? <Badge tone="neutral">{item.drive}</Badge> : null}
-                      <span className="text-xs font-semibold text-zinc-200 tabular-nums">
-                        {formatBytes(item.sizeBytes)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+              {stats.topHeaviest.slice(0, 5).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectItem(item)}
+                  className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-surface-850/70 rounded-lg px-2 -mx-2 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ItemIcon item={item} size="sm" />
+                    <span className="truncate text-sm font-medium text-zinc-100">
+                      {item.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.drive ? <Badge tone="neutral">{item.drive}</Badge> : null}
+                    <span className="text-xs font-semibold text-zinc-200 tabular-nums">
+                      {formatBytes(item.sizeBytes)}
+                    </span>
+                  </div>
+                </button>
+              ))}
             </div>
           </Card>
         </section>

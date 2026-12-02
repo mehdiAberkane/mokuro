@@ -170,6 +170,7 @@ mod tests {
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon: None,
+                icon_cache_path: None,
                 steam_app_id: None,
             }],
             scanned_at_ms: now_ms,

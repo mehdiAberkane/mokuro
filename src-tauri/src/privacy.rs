@@ -151,6 +151,7 @@ pub fn anonymize_item(item: &InstalledItem) -> InstalledItem {
     cloned.install_location = cloned.install_location.as_deref().map(anonymize_text);
     cloned.uninstall_string = cloned.uninstall_string.as_deref().map(anonymize_text);
     cloned.display_icon = cloned.display_icon.as_deref().map(anonymize_text);
+    cloned.icon_cache_path = None;
     cloned
 }
 

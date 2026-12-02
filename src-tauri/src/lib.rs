@@ -2,6 +2,7 @@ pub mod actions;
 pub mod cache;
 pub mod disk_size;
 pub mod fs_guard;
+pub mod icons;
 pub mod models;
 pub mod privacy;
 pub mod scanners;
@@ -16,7 +17,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use actions::{UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory};
 use cache::InventoryCache;
 use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
-use models::{InstalledItem, InventorySnapshot, ItemSizeUpdate, SizeSource, SizeUpdateBatch};
+use icons::{IconTarget, apply_cached_icons, extract_icons_parallel};
+use models::{
+    IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
+    SizeUpdateBatch,
+};
 use serde::Serialize;
 use settings::MokuroSettings;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -24,7 +29,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 const CACHE_FILE_NAME: &str = "inventory-cache.json";
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
+const ICON_EVENT_NAME: &str = "inventory:icons-updated";
 const SIZE_BATCH_FLUSH: usize = 6;
+const ICON_BATCH_FLUSH: usize = 8;
 
 #[derive(Default)]
 struct ScanCoordinator {
@@ -237,9 +244,14 @@ async fn get_cached_inventory(
     store: State<'_, InventoryStore>,
 ) -> Result<Option<InventorySnapshot>, String> {
     let cache_path = resolve_cache_path(&app);
+    let icon_cache_dir = resolve_icon_cache_dir(&app);
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let path = cache_path?;
-        InventoryCache::load_from_path(&path).snapshot
+        let mut snap = InventoryCache::load_from_path(&path).snapshot?;
+        if let Some(dir) = icon_cache_dir.as_deref() {
+            apply_cached_icons(dir, &mut snap.items);
+        }
+        Some(snap)
     })
     .await
     .map_err(|err| format!("Échec de lecture du cache : {err}"))?;
@@ -261,8 +273,10 @@ async fn scan_installed_programs(
     let cache_path = resolve_cache_path(&app);
     let cache_path_for_bg = cache_path.clone();
     let settings_path = resolve_settings_path(&app);
+    let icon_cache_dir = resolve_icon_cache_dir(&app);
+    let icon_cache_dir_for_bg = icon_cache_dir.clone();
 
-    let (snapshot, targets) = tauri::async_runtime::spawn_blocking(move || {
+    let (snapshot, targets, icon_targets) = tauri::async_runtime::spawn_blocking(move || {
         let start = Instant::now();
         let now_ms = now_unix_ms();
 
@@ -278,6 +292,9 @@ async fn scan_installed_programs(
 
         let mut items = scanners::scan_all_installed(&settings.custom_portable_dirs);
         cache.apply_cached_sizes(&mut items, now_ms);
+        if let Some(dir) = icon_cache_dir.as_deref() {
+            apply_cached_icons(dir, &mut items);
+        }
 
         let targets: Vec<SizeTarget> = items
             .iter()
@@ -287,6 +304,23 @@ async fn scan_installed_programs(
                     id: item.id.clone(),
                     path: path.clone(),
                 })
+            })
+            .collect();
+
+        let icon_targets: Vec<IconTarget> = items
+            .iter()
+            .filter(|item| {
+                item.icon_cache_path.is_none()
+                    && (item.steam_app_id.is_some()
+                        || item.display_icon.is_some()
+                        || item.install_location.is_some())
+            })
+            .map(|item| IconTarget {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                steam_app_id: item.steam_app_id,
+                display_icon: item.display_icon.clone(),
+                install_location: item.install_location.clone(),
             })
             .collect();
 
@@ -302,12 +336,65 @@ async fn scan_installed_programs(
             let _ = cache.save_to_path(path);
         }
 
-        (snapshot, targets)
+        (snapshot, targets, icon_targets)
     })
     .await
     .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
 
     store.replace_all(&snapshot.items);
+
+    if let Some(cache_dir) = icon_cache_dir_for_bg
+        && !icon_targets.is_empty()
+    {
+        let app_icons = app.clone();
+        let cancel_icons = Arc::clone(&cancel_flag);
+        tauri::async_runtime::spawn_blocking(move || {
+            let steam_roots = scanners::steam::detect_steam_root_paths();
+            let pending_batch: Mutex<Vec<ItemIconUpdate>> = Mutex::new(Vec::new());
+
+            extract_icons_parallel(
+                icon_targets,
+                cache_dir,
+                steam_roots,
+                cancel_icons,
+                |extracted, completed, total_count| {
+                    if let Some(icon) = extracted
+                        && let Ok(mut batch) = pending_batch.lock()
+                    {
+                        batch.push(ItemIconUpdate {
+                            id: icon.id,
+                            icon_cache_path: icon.icon_cache_path,
+                        });
+                    }
+
+                    let should_flush = completed == total_count
+                        || pending_batch
+                            .lock()
+                            .map(|b| b.len() >= ICON_BATCH_FLUSH)
+                            .unwrap_or(false);
+
+                    if should_flush {
+                        let updates = pending_batch
+                            .lock()
+                            .map(|mut b| std::mem::take(&mut *b))
+                            .unwrap_or_default();
+
+                        if !updates.is_empty() || completed >= total_count {
+                            let _ = app_icons.emit(
+                                ICON_EVENT_NAME,
+                                IconUpdateBatch {
+                                    updates,
+                                    completed,
+                                    total: total_count,
+                                    done: completed >= total_count,
+                                },
+                            );
+                        }
+                    }
+                },
+            );
+        });
+    }
 
     if !targets.is_empty() {
         let app_bg = app.clone();

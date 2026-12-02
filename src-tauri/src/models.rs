@@ -52,6 +52,8 @@ pub struct InstalledItem {
     pub last_used_at: Option<String>,
     pub uninstall_string: Option<String>,
     pub display_icon: Option<String>,
+    #[serde(default)]
+    pub icon_cache_path: Option<String>,
     pub steam_app_id: Option<u32>,
 }
 
@@ -75,6 +77,22 @@ pub struct ItemSizeUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct SizeUpdateBatch {
     pub updates: Vec<ItemSizeUpdate>,
+    pub completed: usize,
+    pub total: usize,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemIconUpdate {
+    pub id: String,
+    pub icon_cache_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IconUpdateBatch {
+    pub updates: Vec<ItemIconUpdate>,
     pub completed: usize,
     pub total: usize,
     pub done: bool,

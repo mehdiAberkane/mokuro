@@ -87,6 +87,7 @@ fn scan_riot_client() -> Vec<InstalledItem> {
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon: None,
+                icon_cache_path: None,
                 steam_app_id: None,
             });
         }
@@ -130,6 +131,7 @@ fn scan_itch_apps() -> Vec<InstalledItem> {
             last_used_at: None,
             uninstall_string: None,
             display_icon: None,
+            icon_cache_path: None,
             steam_app_id: None,
         });
     }
@@ -187,6 +189,7 @@ fn scan_windows_launcher_registries() -> Vec<InstalledItem> {
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon: None,
+                icon_cache_path: None,
                 steam_app_id: None,
             });
         }
@@ -224,6 +227,7 @@ fn scan_windows_launcher_registries() -> Vec<InstalledItem> {
                     last_used_at: None,
                     uninstall_string: None,
                     display_icon: None,
+                    icon_cache_path: None,
                     steam_app_id: None,
                 });
             }

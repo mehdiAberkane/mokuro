@@ -255,6 +255,7 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon,
+                icon_cache_path: None,
                 steam_app_id: None,
             });
         } else if ft.is_file() {
@@ -301,6 +302,7 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon,
+                icon_cache_path: None,
                 steam_app_id: None,
             });
         }

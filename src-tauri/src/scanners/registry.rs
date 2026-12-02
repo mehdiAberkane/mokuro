@@ -143,6 +143,7 @@ pub fn parse_registry_entry(
         last_used_at: None,
         uninstall_string,
         display_icon,
+        icon_cache_path: None,
         steam_app_id,
     })
 }

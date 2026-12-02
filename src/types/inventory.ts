@@ -49,6 +49,7 @@ export interface InstalledItem {
   lastUsedAt: string | null;
   uninstallString: string | null;
   displayIcon: string | null;
+  iconCachePath?: string | null;
   steamAppId: number | null;
 }
 
@@ -66,6 +67,18 @@ export interface ItemSizeUpdate {
 
 export interface SizeUpdateBatch {
   updates: ItemSizeUpdate[];
+  completed: number;
+  total: number;
+  done: boolean;
+}
+
+export interface ItemIconUpdate {
+  id: string;
+  iconCachePath: string;
+}
+
+export interface IconUpdateBatch {
+  updates: ItemIconUpdate[];
   completed: number;
   total: number;
   done: boolean;

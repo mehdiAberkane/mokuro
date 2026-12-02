@@ -204,13 +204,14 @@ pub fn parse_app_manifest_acf(content: &str, steamapps_dir: &Path) -> Option<Ins
         last_used_at: last_played.and_then(unix_secs_to_iso_date),
         uninstall_string: Some(format!("steam://uninstall/{app_id}")),
         display_icon: None,
+        icon_cache_path: None,
         steam_app_id: Some(app_id),
     })
 }
 
 /// Retourne les chemins racines possibles de Steam sur Windows (Registre + emplacements standards).
 #[cfg(windows)]
-fn detect_steam_root_paths() -> Vec<PathBuf> {
+pub fn detect_steam_root_paths() -> Vec<PathBuf> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 
@@ -253,7 +254,7 @@ fn detect_steam_root_paths() -> Vec<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn detect_steam_root_paths() -> Vec<PathBuf> {
+pub fn detect_steam_root_paths() -> Vec<PathBuf> {
     Vec::new()
 }
 

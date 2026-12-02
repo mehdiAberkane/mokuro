@@ -228,6 +228,7 @@ mod tests {
                 "\"C:\\Program Files (x86)\\Steam\\steam.exe\" steam://uninstall/730".to_string(),
             ),
             display_icon: Some("C:\\Program Files (x86)\\Steam\\steam\\games\\cs2.ico".to_string()),
+            icon_cache_path: None,
             steam_app_id: Some(730),
         };
 
@@ -248,6 +249,7 @@ mod tests {
             last_used_at: Some("2026-11-28".to_string()),
             uninstall_string: Some("steam://uninstall/730".to_string()),
             display_icon: None,
+            icon_cache_path: None,
             steam_app_id: Some(730),
         };
 
@@ -266,6 +268,7 @@ mod tests {
             last_used_at: None,
             uninstall_string: Some("C:\\Program Files\\7-Zip\\Uninstall.exe".to_string()),
             display_icon: None,
+            icon_cache_path: None,
             steam_app_id: None,
         };
 
