@@ -85,4 +85,24 @@ describe("InventoryExplorer & ItemDetailDrawer", () => {
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("triggers quick uninstall callback without opening generic row click", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onRequestUninstall = vi.fn();
+
+    render(
+      <InventoryExplorer
+        items={ITEMS}
+        searchQuery=""
+        selectedItemId={null}
+        onSelectItem={onSelect}
+        onRequestUninstall={onRequestUninstall}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Désinstaller Mock Studio" }));
+    expect(onRequestUninstall).toHaveBeenCalledWith(ITEMS[0]);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });

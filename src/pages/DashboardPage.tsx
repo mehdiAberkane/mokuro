@@ -17,6 +17,7 @@ interface DashboardPageProps {
   searchQuery: string;
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
+  onRequestUninstall?: (item: InstalledItem) => void;
 }
 
 export function DashboardPage({
@@ -28,6 +29,7 @@ export function DashboardPage({
   searchQuery,
   selectedItemId,
   onSelectItem,
+  onRequestUninstall,
 }: DashboardPageProps) {
   const stats = useMemo(() => computeInventoryStats(items), [items]);
   const hasData = scanState === "ready" || items.length > 0;
@@ -179,6 +181,7 @@ export function DashboardPage({
           searchQuery={searchQuery}
           selectedItemId={selectedItemId}
           onSelectItem={onSelectItem}
+          onRequestUninstall={onRequestUninstall}
           emptyTitle="Aucun logiciel ou jeu détecté"
         />
       </section>
