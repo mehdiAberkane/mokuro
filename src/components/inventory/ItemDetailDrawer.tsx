@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Calendar,
   Check,
+  ClipboardList,
   Clock,
   Copy,
   ExternalLink,
   FolderOpen,
   HardDrive,
   Info,
+  RefreshCw,
   ShieldAlert,
   Tag,
   Terminal,
@@ -22,6 +24,7 @@ import {
   openItemLocation,
 } from "../../services/inventoryService";
 import { anonymizePathText } from "../../utils/privacy";
+import { formatItemSummary } from "../../utils/itemClipboard";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ItemIcon } from "./ItemIcon";
@@ -34,12 +37,16 @@ import {
 interface ItemDetailDrawerProps {
   item: InstalledItem | null;
   privacyMode?: boolean;
+  autoInspectUninstall?: boolean;
+  onRefreshInventory?: () => void;
   onClose: () => void;
 }
 
 export function ItemDetailDrawer({
   item,
   privacyMode = false,
+  autoInspectUninstall = false,
+  onRefreshInventory,
   onClose,
 }: ItemDetailDrawerProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -49,13 +56,33 @@ export function ItemDetailDrawer({
   const [actionBusy, setActionBusy] = useState(false);
 
   const itemId = item?.id ?? null;
+  const hasUninstallString = Boolean(item?.uninstallString);
+
+  const runInspectUninstall = useCallback(async (targetItemId: string) => {
+    setActionBusy(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const plan = await inspectItemUninstall(targetItemId);
+      setUninstallPlan(plan);
+    } catch (err) {
+      setUninstallPlan(null);
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  }, []);
 
   useEffect(() => {
     setActionError(null);
     setActionSuccess(null);
     setUninstallPlan(null);
     setActionBusy(false);
-  }, [itemId]);
+
+    if (itemId && autoInspectUninstall && hasUninstallString) {
+      void runInspectUninstall(itemId);
+    }
+  }, [itemId, autoInspectUninstall, hasUninstallString, runInspectUninstall]);
 
   useEffect(() => {
     if (!item) return;
@@ -98,18 +125,7 @@ export function ItemDetailDrawer({
   };
 
   const handleInspectUninstall = async () => {
-    setActionBusy(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      const plan = await inspectItemUninstall(item.id);
-      setUninstallPlan(plan);
-    } catch (err) {
-      setUninstallPlan(null);
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionBusy(false);
-    }
+    await runInspectUninstall(item.id);
   };
 
   const handleConfirmUninstall = async () => {
@@ -189,6 +205,24 @@ export function ItemDetailDrawer({
               </Button>
             ) : null}
 
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void copyValue("summary", formatItemSummary(item, privacyMode))}
+            >
+              {copiedField === "summary" ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span className="text-emerald-300">Fiche copiée</span>
+                </>
+              ) : (
+                <>
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  <span>Copier les infos</span>
+                </>
+              )}
+            </Button>
+
             {item.uninstallString ? (
               <Button
                 variant="danger"
@@ -210,9 +244,17 @@ export function ItemDetailDrawer({
           ) : null}
 
           {actionSuccess ? (
-            <div className="flex items-start gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
-              <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-              <p>{actionSuccess}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <p>{actionSuccess}</p>
+              </div>
+              {onRefreshInventory ? (
+                <Button variant="secondary" size="sm" onClick={onRefreshInventory}>
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Rafraîchir</span>
+                </Button>
+              ) : null}
             </div>
           ) : null}
 

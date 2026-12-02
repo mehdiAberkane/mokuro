@@ -6,6 +6,7 @@ interface GamesPageProps {
   searchQuery: string;
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
+  onRequestUninstall?: (item: InstalledItem) => void;
 }
 
 export function GamesPage({
@@ -13,6 +14,7 @@ export function GamesPage({
   searchQuery,
   selectedItemId,
   onSelectItem,
+  onRequestUninstall,
 }: GamesPageProps) {
   return (
     <div className="mx-auto max-w-7xl">
@@ -22,6 +24,7 @@ export function GamesPage({
         lockedKind="game"
         selectedItemId={selectedItemId}
         onSelectItem={onSelectItem}
+        onRequestUninstall={onRequestUninstall}
         emptyTitle="Aucun jeu vidéo détecté"
         emptyDescription="Les jeux installés dans vos bibliothèques Steam et le Registre Windows apparaissent ici sans doublons."
       />

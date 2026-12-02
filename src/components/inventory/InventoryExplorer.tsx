@@ -3,14 +3,20 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
+  Copy,
   FilterX,
+  FolderOpen,
   Gamepad2,
   LayoutGrid,
   List,
   Package,
+  ShieldAlert,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import type { InstalledItem, ItemKind, ItemSource } from "../../types/inventory";
+import { openItemLocation } from "../../services/inventoryService";
 import {
   extractFilterFacets,
   filterAndSortItems,
@@ -37,6 +43,7 @@ interface InventoryExplorerProps {
   initialDriveFilter?: string;
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
+  onRequestUninstall?: (item: InstalledItem) => void;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -65,6 +72,7 @@ export function InventoryExplorer({
   initialDriveFilter = "all",
   selectedItemId,
   onSelectItem,
+  onRequestUninstall,
   emptyTitle = "Aucun élément trouvé",
   emptyDescription = "Ajustez vos filtres ou cliquez sur « Rafraîchir » pour lancer un nouveau scan.",
 }: InventoryExplorerProps) {
@@ -76,6 +84,40 @@ export function InventoryExplorer({
   const [sortField, setSortField] = useState<SortField>("size");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
+  const [quickActionError, setQuickActionError] = useState<string | null>(null);
+
+  const handleQuickOpenFolder = async (item: InstalledItem) => {
+    setQuickActionError(null);
+    try {
+      await openItemLocation(item.id);
+    } catch (err) {
+      setQuickActionError(
+        `${item.name} : ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const handleQuickCopyPath = async (item: InstalledItem) => {
+    if (!item.installLocation) return;
+    try {
+      await navigator.clipboard.writeText(item.installLocation);
+      setCopiedPathId(item.id);
+      window.setTimeout(() => {
+        setCopiedPathId((prev) => (prev === item.id ? null : prev));
+      }, 1800);
+    } catch {
+      // Presse-papiers indisponible
+    }
+  };
+
+  const handleQuickUninstall = (item: InstalledItem) => {
+    if (onRequestUninstall) {
+      onRequestUninstall(item);
+    } else {
+      onSelectItem(item);
+    }
+  };
 
   // Synchronise un éventuel filtre de lecteur externe (ex. clic sur un disque dans Dashboard)
   const effectiveKind = lockedKind ?? kindFilter;
@@ -329,6 +371,22 @@ export function InventoryExplorer({
         </div>
       </Card>
 
+      {quickActionError ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
+            <span className="truncate">{quickActionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickActionError(null)}
+            className="text-rose-300 hover:text-white cursor-pointer shrink-0"
+          >
+            Fermer
+          </button>
+        </div>
+      ) : null}
+
       {/* Results */}
       {filteredItems.length === 0 ? (
         <EmptyState
@@ -387,6 +445,7 @@ export function InventoryExplorer({
                     </button>
                   </th>
                   <th className="px-4 py-3 font-medium">Source</th>
+                  <th className="px-4 py-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/60">
@@ -440,6 +499,50 @@ export function InventoryExplorer({
                         <Badge tone={isGame ? "emerald" : "neutral"}>
                           {formatSourceLabel(item.source)}
                         </Badge>
+                      </td>
+                      <td
+                        className="px-4 py-3 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {item.installLocation ? (
+                            <>
+                              <button
+                                type="button"
+                                title="Ouvrir le dossier d'installation"
+                                aria-label={`Ouvrir le dossier de ${item.name}`}
+                                onClick={() => void handleQuickOpenFolder(item)}
+                                className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
+                              >
+                                <FolderOpen className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Copier le chemin d'installation"
+                                aria-label={`Copier le chemin de ${item.name}`}
+                                onClick={() => void handleQuickCopyPath(item)}
+                                className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
+                              >
+                                {copiedPathId === item.id ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </>
+                          ) : null}
+                          {item.uninstallString ? (
+                            <button
+                              type="button"
+                              title="Désinstaller (avec confirmation)"
+                              aria-label={`Désinstaller ${item.name}`}
+                              onClick={() => handleQuickUninstall(item)}
+                              className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -496,12 +599,56 @@ export function InventoryExplorer({
                   </div>
                 </div>
 
-                <p
-                  className="truncate font-mono text-[11px] text-zinc-500"
-                  title={item.installLocation ?? undefined}
-                >
-                  {item.installLocation ?? "Emplacement non renseigné"}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p
+                    className="truncate font-mono text-[11px] text-zinc-500 min-w-0"
+                    title={item.installLocation ?? undefined}
+                  >
+                    {item.installLocation ?? "Emplacement non renseigné"}
+                  </p>
+                  <div
+                    className="inline-flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {item.installLocation ? (
+                      <>
+                        <button
+                          type="button"
+                          title="Ouvrir le dossier d'installation"
+                          aria-label={`Ouvrir le dossier de ${item.name}`}
+                          onClick={() => void handleQuickOpenFolder(item)}
+                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Copier le chemin d'installation"
+                          aria-label={`Copier le chemin de ${item.name}`}
+                          onClick={() => void handleQuickCopyPath(item)}
+                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
+                        >
+                          {copiedPathId === item.id ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </>
+                    ) : null}
+                    {item.uninstallString ? (
+                      <button
+                        type="button"
+                        title="Désinstaller (avec confirmation)"
+                        aria-label={`Désinstaller ${item.name}`}
+                        onClick={() => handleQuickUninstall(item)}
+                        className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               </Card>
             );
           })}

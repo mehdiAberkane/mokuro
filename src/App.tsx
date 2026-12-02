@@ -44,6 +44,7 @@ export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [items, setItems] = useState<InstalledItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [autoInspectUninstall, setAutoInspectUninstall] = useState(false);
   const [scannedAtMs, setScannedAtMs] = useState<number | null>(null);
   const [scanDurationMs, setScanDurationMs] = useState<number | null>(null);
   const [scanState, setScanState] = useState<ScanState>("idle");
@@ -340,6 +341,12 @@ export default function App() {
   }, [items, scannedAtMs, scanDurationMs]);
 
   const handleSelectItem = useCallback((item: InstalledItem) => {
+    setAutoInspectUninstall(false);
+    setSelectedItemId(item.id);
+  }, []);
+
+  const handleRequestUninstall = useCallback((item: InstalledItem) => {
+    setAutoInspectUninstall(true);
     setSelectedItemId(item.id);
   }, []);
 
@@ -379,6 +386,7 @@ export default function App() {
             searchQuery={searchQuery}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
+            onRequestUninstall={handleRequestUninstall}
           />
         );
       case "programs":
@@ -388,6 +396,7 @@ export default function App() {
             searchQuery={searchQuery}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
+            onRequestUninstall={handleRequestUninstall}
           />
         );
       case "games":
@@ -397,6 +406,7 @@ export default function App() {
             searchQuery={searchQuery}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
+            onRequestUninstall={handleRequestUninstall}
           />
         );
       case "storage":
@@ -473,7 +483,12 @@ export default function App() {
       <ItemDetailDrawer
         item={selectedItem}
         privacyMode={privacyMode}
-        onClose={() => setSelectedItemId(null)}
+        autoInspectUninstall={autoInspectUninstall}
+        onRefreshInventory={() => void runScan()}
+        onClose={() => {
+          setSelectedItemId(null);
+          setAutoInspectUninstall(false);
+        }}
       />
     </>
   );

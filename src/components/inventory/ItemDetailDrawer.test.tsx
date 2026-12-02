@@ -1,0 +1,94 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { InstalledItem } from "../../types/inventory";
+import { ItemDetailDrawer } from "./ItemDetailDrawer";
+
+const mockOpenItemLocation = vi.fn();
+const mockInspectItemUninstall = vi.fn();
+const mockExecuteItemUninstall = vi.fn();
+
+vi.mock("../../services/inventoryService", () => ({
+  openItemLocation: (...args: unknown[]) => mockOpenItemLocation(...args),
+  inspectItemUninstall: (...args: unknown[]) => mockInspectItemUninstall(...args),
+  executeItemUninstall: (...args: unknown[]) => mockExecuteItemUninstall(...args),
+}));
+
+const ITEM: InstalledItem = {
+  id: "reg:hklm64:MockStudio",
+  name: "Mock Studio",
+  kind: "program",
+  source: "registry_hklm_64",
+  publisher: "MockCorp",
+  version: "3.2.0",
+  installLocation: "C:\\Program Files\\Mock Studio",
+  drive: "C:",
+  sizeBytes: 512 * 1024 * 1024,
+  sizeSource: "disk_exact",
+  installDate: "2026-08-01",
+  lastUsedAt: null,
+  uninstallString: "\"C:\\Program Files\\Mock Studio\\unins000.exe\" /SILENT",
+  displayIcon: null,
+  steamAppId: null,
+};
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("ItemDetailDrawer secure quick actions", () => {
+  it("opens install folder by ItemId and walks through verified uninstall confirmation", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const onRefresh = vi.fn();
+
+    mockOpenItemLocation.mockResolvedValueOnce(undefined);
+    mockInspectItemUninstall.mockResolvedValueOnce({
+      executable: "C:\\Program Files\\Mock Studio\\unins000.exe",
+      args: ["/SILENT"],
+      workingDir: "C:\\Program Files\\Mock Studio",
+      isMsiexec: false,
+      isSteamUri: false,
+    });
+    mockExecuteItemUninstall.mockResolvedValueOnce(undefined);
+
+    render(
+      <ItemDetailDrawer
+        item={ITEM}
+        onRefreshInventory={onRefresh}
+        onClose={onClose}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Ouvrir le dossier" }));
+    expect(mockOpenItemLocation).toHaveBeenCalledWith("reg:hklm64:MockStudio");
+
+    await user.click(screen.getByRole("button", { name: "Désinstaller…" }));
+    expect(mockInspectItemUninstall).toHaveBeenCalledWith("reg:hklm64:MockStudio");
+    expect(await screen.findByText("Confirmation de désinstallation (vérifiée)")).toBeTruthy();
+    expect(screen.getByText("C:\\Program Files\\Mock Studio\\unins000.exe")).toBeTruthy();
+    expect(screen.getByText("/SILENT")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Confirmer et lancer" }));
+    expect(mockExecuteItemUninstall).toHaveBeenCalledWith("reg:hklm64:MockStudio");
+
+    const refreshBtn = await screen.findByRole("button", { name: "Rafraîchir" });
+    await user.click(refreshBtn);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("displays security rejection error returned by Rust when uninstall is blocked", async () => {
+    const user = userEvent.setup();
+    mockInspectItemUninstall.mockRejectedValueOnce(
+      new Error("Exécution bloquée : l'interpréteur cmd.exe est interdit."),
+    );
+
+    render(<ItemDetailDrawer item={ITEM} onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Désinstaller…" }));
+    expect(
+      await screen.findByText("Exécution bloquée : l'interpréteur cmd.exe est interdit."),
+    ).toBeTruthy();
+  });
+});
