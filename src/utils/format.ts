@@ -23,6 +23,16 @@ export function formatSourceLabel(source: ItemSource): string {
       return "Utilisateur (HKCU)";
     case "steam":
       return "Steam";
+    case "launcher":
+      return "Launcher PC";
+    case "scoop":
+      return "Scoop";
+    case "chocolatey":
+      return "Chocolatey";
+    case "cargo":
+      return "Cargo";
+    case "portable":
+      return "Portable";
     case "ms_store":
       return "Microsoft Store";
     case "other":

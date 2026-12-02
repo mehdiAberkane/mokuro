@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PageId } from "./types/navigation";
 import type { AppInfo, InstalledItem, ScanState, SizeScanProgress } from "./types/inventory";
 import {
+  addPortableDir,
   fetchAppInfo,
   getCachedInventory,
+  getSettings,
   listenSizeUpdates,
+  removePortableDir,
   scanInstalledPrograms,
 } from "./services/inventoryService";
 import { AppShell } from "./components/layout/AppShell";
@@ -32,6 +35,7 @@ export default function App() {
   const [scanState, setScanState] = useState<ScanState>("idle");
   const [scanError, setScanError] = useState<string | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
+  const [portableDirs, setPortableDirs] = useState<string[]>([]);
 
   const runScan = useCallback(async () => {
     setScanState("scanning");
@@ -58,6 +62,14 @@ export default function App() {
       })
       .catch(() => {
         // Hors contexte Tauri (ex. aperçu navigateur Vite)
+      });
+
+    getSettings()
+      .then((settings) => {
+        if (active) setPortableDirs(settings.customPortableDirs);
+      })
+      .catch(() => {
+        // Hors contexte Tauri
       });
 
     listenSizeUpdates((batch) => {
@@ -130,6 +142,24 @@ export default function App() {
     setSelectedItemId(item.id);
   }, []);
 
+  const handleAddPortableDir = useCallback(
+    async (path: string) => {
+      const updated = await addPortableDir(path);
+      setPortableDirs(updated.customPortableDirs);
+      await runScan();
+    },
+    [runScan],
+  );
+
+  const handleRemovePortableDir = useCallback(
+    async (path: string) => {
+      const updated = await removePortableDir(path);
+      setPortableDirs(updated.customPortableDirs);
+      await runScan();
+    },
+    [runScan],
+  );
+
   const renderPage = () => {
     switch (activePage) {
       case "dashboard":
@@ -166,7 +196,14 @@ export default function App() {
       case "storage":
         return <StoragePage items={items} onSelectItem={handleSelectItem} />;
       case "settings":
-        return <SettingsPage appInfo={appInfo} />;
+        return (
+          <SettingsPage
+            appInfo={appInfo}
+            portableDirs={portableDirs}
+            onAddPortableDir={handleAddPortableDir}
+            onRemovePortableDir={handleRemovePortableDir}
+          />
+        );
     }
   };
 

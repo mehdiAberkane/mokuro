@@ -11,8 +11,17 @@ export type ItemSource =
   | "registry_hklm_32"
   | "registry_hkcu"
   | "steam"
+  | "launcher"
+  | "scoop"
+  | "chocolatey"
+  | "cargo"
+  | "portable"
   | "ms_store"
   | "other";
+
+export interface MokuroSettings {
+  customPortableDirs: string[];
+}
 
 export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
 

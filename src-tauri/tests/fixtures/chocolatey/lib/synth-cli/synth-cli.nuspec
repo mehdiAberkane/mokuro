@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>synth-cli</id>
+    <title>Synth CLI Tool</title>
+    <version>3.5.2</version>
+    <authors>Synthetic Maintainers</authors>
+  </metadata>
+</package>

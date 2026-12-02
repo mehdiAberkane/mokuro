@@ -1,7 +1,10 @@
+pub mod cli_managers;
+pub mod launchers;
+pub mod portable;
 pub mod registry;
 pub mod steam;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::models::InstalledItem;
 
@@ -32,6 +35,44 @@ impl InventoryProvider for SteamLibraryProvider {
 
     fn scan(&self) -> Vec<InstalledItem> {
         steam::scan_steam_games()
+    }
+}
+
+pub struct CliManagersProvider;
+
+impl InventoryProvider for CliManagersProvider {
+    fn provider_name(&self) -> &'static str {
+        "cli_managers"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        cli_managers::scan_cli_managers()
+    }
+}
+
+pub struct AdditionalLaunchersProvider;
+
+impl InventoryProvider for AdditionalLaunchersProvider {
+    fn provider_name(&self) -> &'static str {
+        "additional_launchers"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        launchers::scan_additional_launchers()
+    }
+}
+
+pub struct PortableDirsProvider {
+    pub dirs: Vec<String>,
+}
+
+impl InventoryProvider for PortableDirsProvider {
+    fn provider_name(&self) -> &'static str {
+        "portable_dirs"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        portable::scan_portable_dirs(&self.dirs)
     }
 }
 
@@ -102,7 +143,41 @@ pub fn merge_registry_and_steam(
     merged
 }
 
-/// Orchestre la collecte et la déduplication à partir de fournisseurs injectés.
+/// Ajoute les éléments des sources complémentaires (CLI, portables, launchers) sans dupliquer
+/// un identifiant déjà présent ni un emplacement déjà recensé (pour les jeux de launchers).
+pub fn append_extra_items(
+    mut base: Vec<InstalledItem>,
+    extra: Vec<InstalledItem>,
+) -> Vec<InstalledItem> {
+    let mut seen_ids: HashSet<String> = base.iter().map(|i| i.id.clone()).collect();
+    let mut seen_locations: HashSet<String> = base
+        .iter()
+        .filter_map(|i| i.install_location.as_deref().map(str::to_ascii_lowercase))
+        .collect();
+
+    for item in extra {
+        if !seen_ids.insert(item.id.clone()) {
+            continue;
+        }
+        // Pour les launchers additionnels, éviter les doublons avec une entrée Registre sur le même dossier
+        if item.source == crate::models::ItemSource::Launcher
+            && let Some(loc) = item.install_location.as_deref()
+            && !seen_locations.insert(loc.to_ascii_lowercase())
+        {
+            continue;
+        }
+        base.push(item);
+    }
+
+    base.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    base
+}
+
+/// Orchestre la collecte et la déduplication à partir de fournisseurs Registre + Steam injectés.
 pub fn scan_with_providers(
     registry_provider: &dyn InventoryProvider,
     steam_provider: &dyn InventoryProvider,
@@ -112,9 +187,19 @@ pub fn scan_with_providers(
     merge_registry_and_steam(registry_items, steam_items)
 }
 
-/// Exécute l'ensemble des scanners actifs et retourne l'inventaire dédupliqué.
-pub fn scan_all_installed() -> Vec<InstalledItem> {
-    scan_with_providers(&WindowsRegistryProvider, &SteamLibraryProvider)
+/// Exécute l'ensemble des scanners actifs (Registre, Steam, CLI, Launchers, Dossiers portables).
+pub fn scan_all_installed(custom_portable_dirs: &[String]) -> Vec<InstalledItem> {
+    let base = scan_with_providers(&WindowsRegistryProvider, &SteamLibraryProvider);
+    let mut extra = Vec::new();
+    extra.extend(CliManagersProvider.scan());
+    extra.extend(AdditionalLaunchersProvider.scan());
+    if !custom_portable_dirs.is_empty() {
+        let portable_provider = PortableDirsProvider {
+            dirs: custom_portable_dirs.to_vec(),
+        };
+        extra.extend(portable_provider.scan());
+    }
+    append_extra_items(base, extra)
 }
 
 #[cfg(test)]
