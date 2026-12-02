@@ -1,10 +1,11 @@
-import { Clock, Gamepad2, HardDrive, Layers, Package, Sparkles } from "lucide-react";
-import type { PageId } from "../types/navigation";
+import { useMemo } from "react";
+import { Clock, Flame, Gamepad2, HardDrive, Package } from "lucide-react";
 import type { InstalledItem, ScanState, SizeScanProgress } from "../types/inventory";
+import { computeInventoryStats } from "../utils/inventoryFilter";
+import { formatBytes, formatRelativeTime } from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
-import { Button } from "../components/ui/Button";
-import { formatBytes, formatRelativeTime } from "../utils/format";
+import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
 
 interface DashboardPageProps {
   items: InstalledItem[];
@@ -13,7 +14,8 @@ interface DashboardPageProps {
   scanState: ScanState;
   sizeProgress: SizeScanProgress;
   searchQuery: string;
-  onNavigate: (page: PageId) => void;
+  selectedItemId: string | null;
+  onSelectItem: (item: InstalledItem) => void;
 }
 
 export function DashboardPage({
@@ -23,36 +25,33 @@ export function DashboardPage({
   scanState,
   sizeProgress,
   searchQuery,
-  onNavigate,
+  selectedItemId,
+  onSelectItem,
 }: DashboardPageProps) {
-  const programsCount = items.filter((item) => item.kind === "program").length;
-  const gamesCount = items.filter((item) => item.kind === "game").length;
-  const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0);
-  const exactSizedCount = items.filter(
-    (item) => item.sizeSource === "disk_exact" || item.sizeSource === "steam_manifest",
-  ).length;
+  const stats = useMemo(() => computeInventoryStats(items), [items]);
+  const hasData = scanState === "ready" || items.length > 0;
 
   const kpiCards = [
     {
-      label: "Logiciels détectés",
-      value: scanState === "ready" || items.length > 0 ? String(programsCount) : "—",
-      hint: "Registre Windows 32 & 64 bits",
+      label: "Logiciels",
+      value: hasData ? String(stats.programsCount) : "—",
+      hint: hasData ? `${formatBytes(stats.programsBytes)} cumulés` : "Registre Windows 32 & 64 bits",
       icon: Package,
       accent: "text-indigo-400 bg-indigo-500/15",
     },
     {
-      label: "Jeux détectés",
-      value: scanState === "ready" || items.length > 0 ? String(gamesCount) : "—",
-      hint: "Steam & launchers PC",
+      label: "Jeux vidéo",
+      value: hasData ? String(stats.gamesCount) : "—",
+      hint: hasData ? `${formatBytes(stats.gamesBytes)} cumulés` : "Steam & launchers PC",
       icon: Gamepad2,
       accent: "text-emerald-400 bg-emerald-500/15",
     },
     {
-      label: "Espace recensé",
-      value: scanState === "ready" || items.length > 0 ? formatBytes(totalBytes) : "—",
+      label: "Espace analysé",
+      value: hasData ? formatBytes(stats.totalBytes) : "—",
       hint: sizeProgress.active
         ? `Calcul disque : ${sizeProgress.completed}/${sizeProgress.total}`
-        : `${exactSizedCount} taille(s) exacte(s) en cache`,
+        : `${stats.exactSizedCount} taille(s) exacte(s)`,
       icon: HardDrive,
       accent: "text-sky-400 bg-sky-500/15",
     },
@@ -64,32 +63,15 @@ export function DashboardPage({
           : scannedAtMs
             ? formatRelativeTime(scannedAtMs)
             : "En attente",
-      hint: scanDurationMs !== null ? `Analysé en ${scanDurationMs} ms` : "Scan automatique au lancement",
+      hint: scanDurationMs !== null ? `Analysé en ${scanDurationMs} ms` : "Cache local + scan live",
       icon: Clock,
       accent: "text-amber-400 bg-amber-500/15",
     },
   ];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      {searchQuery ? (
-        <div className="flex items-center justify-between rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-sm text-indigo-200">
-          <span>
-            Filtre global actif : <strong className="font-semibold">« {searchQuery} »</strong>
-          </span>
-          <Badge tone="indigo">
-            {
-              items.filter(
-                (i) =>
-                  i.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  (i.publisher?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false),
-              ).length
-            }{" "}
-            correspondance(s)
-          </Badge>
-        </div>
-      ) : null}
-
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicateurs clés">
         {kpiCards.map(({ label, value, hint, icon: Icon, accent }) => (
           <Card key={label} className="p-5">
@@ -109,67 +91,103 @@ export function DashboardPage({
         ))}
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="p-6 lg:col-span-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-400">
-                <Sparkles className="h-4 w-4" />
+      {/* Drive Breakdown + Top Heaviest */}
+      {items.length > 0 ? (
+        <section className="grid gap-6 lg:grid-cols-2">
+          <Card className="p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <HardDrive className="h-4 w-4 text-sky-400" />
+                <h2 className="text-sm font-semibold text-white">Répartition par disque</h2>
               </div>
-              <h2 className="text-base font-semibold text-white">
-                Calcul disque asynchrone &amp; cache local actifs
-              </h2>
+              <span className="text-xs text-zinc-500">
+                {stats.driveBreakdown.length} lecteur(s)
+              </span>
             </div>
-            <Badge tone="emerald">MOK-4 actif</Badge>
-          </div>
-          <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-            Mokuro charge instantanément le dernier inventaire depuis le cache local, puis rafraîchit
-            le Registre Windows, les bibliothèques Steam et calcule en arrière-plan la taille réelle
-            sur disque (sans bloquer l&apos;interface ni déclencher les fichiers OneDrive).
-          </p>
-          <div className="mt-5 flex flex-wrap gap-2.5">
-            <Button variant="secondary" size="sm" onClick={() => onNavigate("programs")}>
-              <Package className="h-4 w-4 text-indigo-400" />
-              Voir les logiciels ({programsCount})
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => onNavigate("games")}>
-              <Gamepad2 className="h-4 w-4 text-emerald-400" />
-              Voir les jeux ({gamesCount})
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => onNavigate("storage")}>
-              <HardDrive className="h-4 w-4 text-sky-400" />
-              Analyse du stockage
-            </Button>
-          </div>
-        </Card>
 
-        <Card className="p-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-300">
-              <Layers className="h-4 w-4" />
+            <div className="space-y-3">
+              {stats.driveBreakdown.slice(0, 5).map((entry) => (
+                <div key={entry.drive} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <Badge tone="sky">{entry.drive}</Badge>
+                      <span className="text-zinc-400">{entry.count} élément(s)</span>
+                    </div>
+                    <span className="font-medium text-zinc-200 tabular-nums">
+                      {formatBytes(entry.totalBytes)}{" "}
+                      <span className="text-zinc-500">({entry.percent}%)</span>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-300"
+                      style={{ width: `${Math.max(2, entry.percent)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
-            <h2 className="text-base font-semibold text-white">Sources &amp; modules</h2>
-          </div>
-          <ul className="mt-4 space-y-3 text-sm">
-            <li className="flex items-center justify-between">
-              <span className="text-zinc-300">Registre Windows</span>
-              <Badge tone="emerald">Actif</Badge>
-            </li>
-            <li className="flex items-center justify-between">
-              <span className="text-zinc-300">Bibliothèque Steam</span>
-              <Badge tone="emerald">Actif</Badge>
-            </li>
-            <li className="flex items-center justify-between">
-              <span className="text-zinc-300">Tailles disque réelles</span>
-              <Badge tone="emerald">Actif</Badge>
-            </li>
-            <li className="flex items-center justify-between">
-              <span className="text-zinc-300">Filtres &amp; fiches détail</span>
-              <Badge tone="amber">MOK-5</Badge>
-            </li>
-          </ul>
-        </Card>
-      </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Flame className="h-4 w-4 text-amber-400" />
+                <h2 className="text-sm font-semibold text-white">Les plus volumineux</h2>
+              </div>
+              <span className="text-xs text-zinc-500">Cliquer pour ouvrir la fiche</span>
+            </div>
+
+            <div className="divide-y divide-zinc-800/60">
+              {stats.topHeaviest.slice(0, 5).map((item) => {
+                const isGame = item.kind === "game";
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectItem(item)}
+                    className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-surface-850/70 rounded-lg px-2 -mx-2 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          isGame ? "bg-emerald-400" : "bg-indigo-400"
+                        }`}
+                      />
+                      <span className="truncate text-sm font-medium text-zinc-100">
+                        {item.name}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {item.drive ? <Badge tone="neutral">{item.drive}</Badge> : null}
+                      <span className="text-xs font-semibold text-zinc-200 tabular-nums">
+                        {formatBytes(item.sizeBytes)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        </section>
+      ) : null}
+
+      {/* Full unified explorer */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-white">Inventaire complet</h2>
+          <span className="text-xs text-zinc-500">
+            Cliquez sur une ligne ou une carte pour consulter la fiche détaillée
+          </span>
+        </div>
+        <InventoryExplorer
+          items={items}
+          searchQuery={searchQuery}
+          selectedItemId={selectedItemId}
+          onSelectItem={onSelectItem}
+          emptyTitle="Aucun logiciel ou jeu détecté"
+        />
+      </section>
     </div>
   );
 }
