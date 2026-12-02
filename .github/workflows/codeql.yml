@@ -18,14 +18,20 @@ concurrency:
 
 jobs:
   analyze:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
       security-events: write
     strategy:
       fail-fast: false
       matrix:
-        language: [javascript-typescript, rust, actions]
+        include:
+          - language: javascript-typescript
+            os: ubuntu-latest
+          - language: rust
+            os: windows-latest
+          - language: actions
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
