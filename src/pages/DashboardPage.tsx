@@ -110,15 +110,15 @@ export function DashboardPage({
                 <Sparkles className="h-4 w-4" />
               </div>
               <h2 className="text-base font-semibold text-white">
-                Scanner Registre Windows actif
+                Scanners Windows &amp; Steam actifs
               </h2>
             </div>
-            <Badge tone="emerald">MOK-2 actif</Badge>
+            <Badge tone="emerald">MOK-3 actif</Badge>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-            Mokuro interroge désormais les ruches HKLM (64 et 32 bits) ainsi que HKCU du Registre
-            Windows en arrière-plan, filtre les composants système et normalise les chemins et dates
-            d&apos;installation.
+            Mokuro combine les ruches du Registre Windows (HKLM 64/32 bits et HKCU) et les
+            bibliothèques Steam (<code>libraryfolders.vdf</code> &amp; manifests <code>.acf</code>)
+            avec déduplication automatique et fusion des métadonnées.
           </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
             <Button variant="secondary" size="sm" onClick={() => onNavigate("programs")}>
@@ -150,7 +150,7 @@ export function DashboardPage({
             </li>
             <li className="flex items-center justify-between">
               <span className="text-zinc-300">Bibliothèque Steam</span>
-              <Badge tone="amber">MOK-3</Badge>
+              <Badge tone="emerald">Actif</Badge>
             </li>
             <li className="flex items-center justify-between">
               <span className="text-zinc-300">Tailles disque réelles</span>
