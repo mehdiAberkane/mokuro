@@ -4,13 +4,16 @@ import type { PageId } from "./types/navigation";
 import type { AppInfo, InstalledItem, ScanState, SizeScanProgress } from "./types/inventory";
 import {
   addPortableDir,
+  exportAnonymizedInventory,
   fetchAppInfo,
   getCachedInventory,
   getSettings,
   listenSizeUpdates,
   removePortableDir,
   scanInstalledPrograms,
+  setPrivacyMode,
 } from "./services/inventoryService";
+import { anonymizeInstalledItem } from "./utils/privacy";
 import {
   INITIAL_UPDATE_STATE,
   checkForAppUpdate,
@@ -46,6 +49,7 @@ export default function App() {
   const [scanError, setScanError] = useState<string | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
+  const [privacyMode, setPrivacyModeState] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>(INITIAL_UPDATE_STATE);
   const pendingUpdateRef = useRef<PendingUpdateHandle | null>(null);
 
@@ -186,7 +190,10 @@ export default function App() {
 
     getSettings()
       .then((settings) => {
-        if (active) setPortableDirs(settings.customPortableDirs);
+        if (active) {
+          setPortableDirs(settings.customPortableDirs);
+          setPrivacyModeState(Boolean(settings.privacyMode));
+        }
       })
       .catch(() => {
         // Hors contexte Tauri
@@ -259,12 +266,49 @@ export default function App() {
     };
   }, [runScan, checkForUpdates]);
 
-  const programs = useMemo(() => items.filter((item) => item.kind === "program"), [items]);
-  const games = useMemo(() => items.filter((item) => item.kind === "game"), [items]);
-  const selectedItem = useMemo(
-    () => (selectedItemId ? (items.find((item) => item.id === selectedItemId) ?? null) : null),
-    [items, selectedItemId],
+  const displayItems = useMemo(
+    () => (privacyMode ? items.map(anonymizeInstalledItem) : items),
+    [items, privacyMode],
   );
+  const programs = useMemo(
+    () => displayItems.filter((item) => item.kind === "program"),
+    [displayItems],
+  );
+  const games = useMemo(
+    () => displayItems.filter((item) => item.kind === "game"),
+    [displayItems],
+  );
+  const selectedItem = useMemo(
+    () =>
+      selectedItemId ? (displayItems.find((item) => item.id === selectedItemId) ?? null) : null,
+    [displayItems, selectedItemId],
+  );
+
+  const handleTogglePrivacyMode = useCallback(() => {
+    setPrivacyModeState((prev) => {
+      const next = !prev;
+      void setPrivacyMode(next).catch(() => {
+        // Hors contexte Tauri
+      });
+      return next;
+    });
+  }, []);
+
+  const handleExportAnonymizedJson = useCallback(async () => {
+    try {
+      return await exportAnonymizedInventory();
+    } catch {
+      return JSON.stringify(
+        {
+          items: items.map(anonymizeInstalledItem),
+          scannedAtMs,
+          scanDurationMs,
+        },
+        null,
+        2,
+      );
+    }
+  }, [items, scannedAtMs, scanDurationMs]);
 
   const handleSelectItem = useCallback((item: InstalledItem) => {
     setSelectedItemId(item.id);
@@ -298,7 +342,7 @@ export default function App() {
       case "dashboard":
         return (
           <DashboardPage
-            items={items}
+            items={displayItems}
             scannedAtMs={scannedAtMs}
             scanDurationMs={scanDurationMs}
             scanState={scanState}
@@ -327,7 +371,7 @@ export default function App() {
           />
         );
       case "storage":
-        return <StoragePage items={items} onSelectItem={handleSelectItem} />;
+        return <StoragePage items={displayItems} onSelectItem={handleSelectItem} />;
       case "settings":
         return (
           <SettingsPage
@@ -335,6 +379,9 @@ export default function App() {
             portableDirs={portableDirs}
             onAddPortableDir={handleAddPortableDir}
             onRemovePortableDir={handleRemovePortableDir}
+            privacyMode={privacyMode}
+            onTogglePrivacyMode={handleTogglePrivacyMode}
+            onExportAnonymizedJson={handleExportAnonymizedJson}
             updateState={updateState}
             onCheckForUpdates={() => void checkForUpdates(true)}
             onInstallUpdate={() => void installAvailableUpdate()}
@@ -353,6 +400,8 @@ export default function App() {
         onRefresh={() => void runScan()}
         scanState={scanState}
         sizeProgress={sizeProgress}
+        privacyMode={privacyMode}
+        onTogglePrivacyMode={handleTogglePrivacyMode}
         counts={{ programs: programs.length, games: games.length }}
         version={appInfo?.version ?? "0.1.0"}
       >

@@ -21,6 +21,7 @@ export type ItemSource =
 
 export interface MokuroSettings {
   customPortableDirs: string[];
+  privacyMode: boolean;
 }
 
 export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";

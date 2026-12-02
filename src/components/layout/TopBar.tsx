@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { RefreshCw, Search, X } from "lucide-react";
+import { Eye, EyeOff, RefreshCw, Search, X } from "lucide-react";
 import type { PageMeta } from "../../types/navigation";
 import { Button } from "../ui/Button";
 
@@ -9,6 +9,8 @@ interface TopBarProps {
   onSearchChange: (value: string) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
+  privacyMode: boolean;
+  onTogglePrivacyMode: () => void;
 }
 
 export function TopBar({
@@ -17,6 +19,8 @@ export function TopBar({
   onSearchChange,
   onRefresh,
   isRefreshing,
+  privacyMode,
+  onTogglePrivacyMode,
 }: TopBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -72,6 +76,24 @@ export function TopBar({
             </kbd>
           )}
         </div>
+
+        <Button
+          variant={privacyMode ? "primary" : "secondary"}
+          size="md"
+          onClick={onTogglePrivacyMode}
+          aria-pressed={privacyMode}
+          aria-label="Basculer le mode Confidentialité / Capture"
+          title={
+            privacyMode
+              ? "Mode Confidentialité actif : les profils locaux sont remplacés par %USERPROFILE%"
+              : "Activer le mode Confidentialité / Capture (%USERPROFILE%)"
+          }
+        >
+          {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          <span className="hidden xl:inline">
+            {privacyMode ? "Masqué" : "Capture"}
+          </span>
+        </Button>
 
         <Button
           variant="primary"

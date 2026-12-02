@@ -2,6 +2,7 @@ pub mod cache;
 pub mod disk_size;
 pub mod fs_guard;
 pub mod models;
+pub mod privacy;
 pub mod scanners;
 pub mod settings;
 
@@ -75,6 +76,14 @@ fn resolve_settings_path(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join(SETTINGS_FILE_NAME))
 }
 
+/// Dossier isolé pour le cache d'icônes, aligné sur `assetProtocol.scope` (`$APPLOCALDATA/icon-cache/**`).
+pub fn resolve_icon_cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join("icon-cache"))
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     build_app_info()
@@ -119,6 +128,37 @@ async fn remove_portable_dir(app: AppHandle, path: String) -> Result<MokuroSetti
     })
     .await
     .map_err(|err| format!("Échec de mise à jour des paramètres : {err}"))?
+}
+
+#[tauri::command]
+async fn set_privacy_mode(app: AppHandle, enabled: bool) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.privacy_mode = enabled;
+        current.save_to_path(&settings_path)?;
+        Ok(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour du mode confidentialité : {err}"))?
+}
+
+#[tauri::command]
+async fn export_anonymized_inventory(app: AppHandle) -> Result<String, String> {
+    let cache_path = resolve_cache_path(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = cache_path
+            .as_deref()
+            .and_then(|p| InventoryCache::load_from_path(p).snapshot)
+            .ok_or_else(|| "Aucun inventaire disponible à exporter.".to_string())?;
+
+        let safe_snapshot = privacy::anonymize_snapshot(&snapshot);
+        serde_json::to_string_pretty(&safe_snapshot)
+            .map_err(|e| format!("Échec de sérialisation de l'export anonymisé : {e}"))
+    })
+    .await
+    .map_err(|err| format!("Échec de la tâche d'export : {err}"))?
 }
 
 #[tauri::command]
@@ -298,6 +338,8 @@ pub fn run() {
             get_settings,
             add_portable_dir,
             remove_portable_dir,
+            set_privacy_mode,
+            export_anonymized_inventory,
             get_cached_inventory,
             scan_installed_programs
         ])

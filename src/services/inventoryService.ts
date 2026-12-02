@@ -23,6 +23,14 @@ export async function removePortableDir(path: string): Promise<MokuroSettings> {
   return invoke<MokuroSettings>("remove_portable_dir", { path });
 }
 
+export async function setPrivacyMode(enabled: boolean): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("set_privacy_mode", { enabled });
+}
+
+export async function exportAnonymizedInventory(): Promise<string> {
+  return invoke<string>("export_anonymized_inventory");
+}
+
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {
   return invoke<InventorySnapshot | null>("get_cached_inventory");
 }
