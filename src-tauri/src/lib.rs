@@ -1,10 +1,39 @@
+pub mod cache;
+pub mod disk_size;
 pub mod models;
 pub mod scanners;
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use models::InventorySnapshot;
+use cache::InventoryCache;
+use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
+use models::{InventorySnapshot, ItemSizeUpdate, SizeSource, SizeUpdateBatch};
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+const CACHE_FILE_NAME: &str = "inventory-cache.json";
+const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
+const SIZE_BATCH_FLUSH: usize = 6;
+
+#[derive(Default)]
+struct ScanCoordinator {
+    active_cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl ScanCoordinator {
+    fn start_new_generation(&self) -> Arc<AtomicBool> {
+        let new_flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.active_cancel.lock()
+            && let Some(prev) = guard.replace(Arc::clone(&new_flag))
+        {
+            prev.store(true, Ordering::Relaxed);
+        }
+        new_flag
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct AppInfo {
@@ -28,34 +57,187 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn resolve_cache_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_cache_dir()
+        .ok()
+        .map(|dir| dir.join(CACHE_FILE_NAME))
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     build_app_info()
 }
 
 #[tauri::command]
-async fn scan_installed_programs() -> Result<InventorySnapshot, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let start = Instant::now();
-        let items = scanners::scan_all_installed();
-        let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-
-        InventorySnapshot {
-            items,
-            scanned_at_ms: now_unix_ms(),
-            scan_duration_ms,
-        }
+async fn get_cached_inventory(app: AppHandle) -> Result<Option<InventorySnapshot>, String> {
+    let cache_path = resolve_cache_path(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = cache_path?;
+        InventoryCache::load_from_path(&path).snapshot
     })
     .await
-    .map_err(|err| format!("Échec de la tâche de scan : {err}"))
+    .map_err(|err| format!("Échec de lecture du cache : {err}"))
+}
+
+#[tauri::command]
+async fn scan_installed_programs(
+    app: AppHandle,
+    coordinator: State<'_, ScanCoordinator>,
+) -> Result<InventorySnapshot, String> {
+    let cancel_flag = coordinator.start_new_generation();
+    let cache_path = resolve_cache_path(&app);
+    let cache_path_for_bg = cache_path.clone();
+
+    let (snapshot, targets) = tauri::async_runtime::spawn_blocking(move || {
+        let start = Instant::now();
+        let now_ms = now_unix_ms();
+
+        let mut cache = cache_path
+            .as_deref()
+            .map(InventoryCache::load_from_path)
+            .unwrap_or_default();
+
+        let mut items = scanners::scan_all_installed();
+        cache.apply_cached_sizes(&mut items, now_ms);
+
+        let targets: Vec<SizeTarget> = items
+            .iter()
+            .filter(|item| needs_disk_measurement(item))
+            .filter_map(|item| {
+                item.install_location.as_ref().map(|path| SizeTarget {
+                    id: item.id.clone(),
+                    path: path.clone(),
+                })
+            })
+            .collect();
+
+        let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let snapshot = InventorySnapshot {
+            items,
+            scanned_at_ms: now_ms,
+            scan_duration_ms,
+        };
+
+        cache.snapshot = Some(snapshot.clone());
+        if let Some(path) = cache_path.as_deref() {
+            let _ = cache.save_to_path(path);
+        }
+
+        (snapshot, targets)
+    })
+    .await
+    .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
+
+    // Lancer le calcul asynchrone des tailles réelles en arrière-plan sans bloquer la réponse
+    if !targets.is_empty() {
+        let app_bg = app.clone();
+        let snapshot_bg = snapshot.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let total = targets.len();
+            let pending_batch: Mutex<Vec<ItemSizeUpdate>> = Mutex::new(Vec::new());
+            let measured_all: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
+
+            let _ = app_bg.emit(
+                SIZE_EVENT_NAME,
+                SizeUpdateBatch {
+                    updates: Vec::new(),
+                    completed: 0,
+                    total,
+                    done: false,
+                },
+            );
+
+            measure_targets_parallel(
+                targets,
+                Arc::clone(&cancel_flag),
+                |measured, completed, total_count| {
+                    if let Some(m) = measured {
+                        if let Ok(mut all) = measured_all.lock() {
+                            all.push((m.id.clone(), m.path, m.size_bytes));
+                        }
+                        if let Ok(mut batch) = pending_batch.lock() {
+                            batch.push(ItemSizeUpdate {
+                                id: m.id,
+                                size_bytes: m.size_bytes,
+                                size_source: SizeSource::DiskExact,
+                            });
+                        }
+                    }
+
+                    let should_flush = completed == total_count
+                        || pending_batch
+                            .lock()
+                            .map(|b| b.len() >= SIZE_BATCH_FLUSH)
+                            .unwrap_or(false);
+
+                    if should_flush {
+                        let updates = pending_batch
+                            .lock()
+                            .map(|mut b| std::mem::take(&mut *b))
+                            .unwrap_or_default();
+
+                        let _ = app_bg.emit(
+                            SIZE_EVENT_NAME,
+                            SizeUpdateBatch {
+                                updates,
+                                completed,
+                                total: total_count,
+                                done: completed >= total_count,
+                            },
+                        );
+                    }
+                },
+            );
+
+            if cancel_flag.load(Ordering::Relaxed) {
+                return;
+            }
+
+            // Persister les nouvelles tailles mesurées dans le cache local
+            if let Some(path) = cache_path_for_bg.as_deref() {
+                let mut cache = InventoryCache::load_from_path(path);
+                let finished_ms = now_unix_ms();
+                let mut updated_snapshot = snapshot_bg;
+
+                if let Ok(all) = measured_all.lock() {
+                    for (id, dir_path, size_bytes) in all.iter() {
+                        cache.record_dir_size(dir_path, *size_bytes, finished_ms);
+                        if let Some(item) = updated_snapshot.items.iter_mut().find(|i| &i.id == id)
+                        {
+                            item.size_bytes = Some(*size_bytes);
+                            item.size_source = SizeSource::DiskExact;
+                        }
+                    }
+                }
+
+                cache.snapshot = Some(updated_snapshot);
+                let _ = cache.save_to_path(path);
+            }
+        });
+    } else {
+        let _ = app.emit(
+            SIZE_EVENT_NAME,
+            SizeUpdateBatch {
+                updates: Vec::new(),
+                completed: 0,
+                total: 0,
+                done: true,
+            },
+        );
+    }
+
+    Ok(snapshot)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ScanCoordinator::default())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            get_cached_inventory,
             scan_installed_programs
         ])
         .run(tauri::generate_context!())

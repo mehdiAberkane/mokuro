@@ -1,4 +1,4 @@
-import type { ItemSource } from "../types/inventory";
+import type { ItemSource, SizeSource } from "../types/inventory";
 
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
@@ -27,6 +27,19 @@ export function formatSourceLabel(source: ItemSource): string {
       return "Microsoft Store";
     case "other":
       return "Autre";
+  }
+}
+
+export function formatSizeSourceLabel(source: SizeSource): string {
+  switch (source) {
+    case "disk_exact":
+      return "Disque (exact)";
+    case "steam_manifest":
+      return "Manifest Steam";
+    case "registry_estimated":
+      return "Estimée (Registre)";
+    case "unknown":
+      return "Inconnue";
   }
 }
 
