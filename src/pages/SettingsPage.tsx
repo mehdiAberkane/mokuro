@@ -1,15 +1,20 @@
 import { useState, type FormEvent } from "react";
 import { FolderPlus, Info, Layers, ShieldCheck, Trash2 } from "lucide-react";
 import type { AppInfo } from "../types/inventory";
+import type { UpdateState } from "../services/updaterService";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
+import { UpdatesCard } from "../components/UpdatesCard";
 
 interface SettingsPageProps {
   appInfo: AppInfo | null;
   portableDirs: string[];
   onAddPortableDir: (path: string) => Promise<void>;
   onRemovePortableDir: (path: string) => Promise<void>;
+  updateState: UpdateState;
+  onCheckForUpdates: () => void;
+  onInstallUpdate: () => void;
 }
 
 const ACTIVE_SOURCES = [
@@ -25,6 +30,9 @@ export function SettingsPage({
   portableDirs,
   onAddPortableDir,
   onRemovePortableDir,
+  updateState,
+  onCheckForUpdates,
+  onInstallUpdate,
 }: SettingsPageProps) {
   const [dirInput, setDirInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +69,14 @@ export function SettingsPage({
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
+      {/* In-app updates */}
+      <UpdatesCard
+        appVersion={appInfo?.version ?? "0.1.0"}
+        updateState={updateState}
+        onCheckForUpdates={onCheckForUpdates}
+        onInstallUpdate={onInstallUpdate}
+      />
+
       {/* Custom Portable Folders */}
       <Card className="p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">

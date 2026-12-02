@@ -37,7 +37,23 @@ cargo audit
 
 ### Sécurité & CI GitHub (`main` + auto-merge)
 
-- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `checks` (build TS/Vite, ESLint, `npm audit`, `cargo fmt/clippy/test/audit`), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
-- **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust`, `actions`).
+- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `checks` (build TS/Vite, ESLint, Vitest, `npm audit`, `cargo fmt/clippy/test/audit`), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
+- **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust` sur `windows-latest`, `actions`).
+- **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`), génération de `latest.json` (updater intégré) et `SHA256SUMS.txt`, publication sur GitHub Releases à chaque tag `vX.Y.Z`.
 - **[`.github/dependabot.yml`](.github/dependabot.yml)** : mises à jour hebdomadaires groupées avec cooldown de 7 jours (`github-actions`, `npm`, `cargo`).
 - **GitHub Security** : *Secret Scanning*, *Push Protection*, *Vulnerability Alerts* et *Dependabot Security Updates* activés.
+
+## Publier une nouvelle release Windows
+
+```powershell
+# 1. Mettre à jour la version partout (package.json, tauri.conf.json, Cargo.toml + locks)
+npm run release:bump 0.2.0
+
+# 2. Commiter, taguer et pousser (déclenche .github/workflows/release.yml)
+git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+git commit -m "chore: release v0.2.0"
+git tag v0.2.0
+git push origin main v0.2.0
+```
+
+Une fois la GitHub Release publiée, toute instance de Mokuro installée sur Windows détecte automatiquement la mise à jour depuis **Paramètres → Mises à jour de l'application**.
