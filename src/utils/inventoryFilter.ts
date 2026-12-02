@@ -1,0 +1,221 @@
+import type { InstalledItem, ItemKind, ItemSource } from "../types/inventory";
+
+export type ViewMode = "table" | "grid";
+export type SortField = "name" | "size" | "installDate" | "lastUsed" | "publisher";
+export type SortDirection = "asc" | "desc";
+export type SizeBucket = "all" | "gt_10gb" | "1gb_10gb" | "100mb_1gb" | "lt_100mb" | "unknown";
+
+export interface InventoryFilterState {
+  searchQuery: string;
+  kind: "all" | ItemKind;
+  source: "all" | ItemSource;
+  drive: "all" | string;
+  publisher: "all" | string;
+  sizeBucket: SizeBucket;
+  sortField: SortField;
+  sortDirection: SortDirection;
+}
+
+export interface DriveBreakdown {
+  drive: string;
+  count: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export interface InventoryStats {
+  totalCount: number;
+  programsCount: number;
+  gamesCount: number;
+  totalBytes: number;
+  programsBytes: number;
+  gamesBytes: number;
+  exactSizedCount: number;
+  driveBreakdown: DriveBreakdown[];
+  topHeaviest: InstalledItem[];
+}
+
+export interface FilterFacets {
+  drives: string[];
+  sources: ItemSource[];
+  publishers: string[];
+}
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+function matchesSizeBucket(sizeBytes: number | null, bucket: SizeBucket): boolean {
+  if (bucket === "all") return true;
+  if (bucket === "unknown") return sizeBytes === null;
+  if (sizeBytes === null) return false;
+
+  switch (bucket) {
+    case "gt_10gb":
+      return sizeBytes >= 10 * GB;
+    case "1gb_10gb":
+      return sizeBytes >= GB && sizeBytes < 10 * GB;
+    case "100mb_1gb":
+      return sizeBytes >= 100 * MB && sizeBytes < GB;
+    case "lt_100mb":
+      return sizeBytes < 100 * MB;
+  }
+}
+
+function compareNullableStrings(
+  a: string | null,
+  b: string | null,
+  direction: SortDirection,
+): number {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const cmp = a.localeCompare(b, "fr", { sensitivity: "base" });
+  return direction === "asc" ? cmp : -cmp;
+}
+
+function compareNullableNumbers(
+  a: number | null,
+  b: number | null,
+  direction: SortDirection,
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return direction === "asc" ? a - b : b - a;
+}
+
+export function filterAndSortItems(
+  items: InstalledItem[],
+  filter: InventoryFilterState,
+): InstalledItem[] {
+  const q = filter.searchQuery.trim().toLowerCase();
+
+  const filtered = items.filter((item) => {
+    if (filter.kind !== "all" && item.kind !== filter.kind) return false;
+    if (filter.source !== "all" && item.source !== filter.source) return false;
+    if (filter.drive !== "all" && (item.drive ?? "Inconnu") !== filter.drive) return false;
+    if (filter.publisher !== "all" && item.publisher !== filter.publisher) return false;
+    if (!matchesSizeBucket(item.sizeBytes, filter.sizeBucket)) return false;
+
+    if (q) {
+      const haystack = [
+        item.name,
+        item.publisher ?? "",
+        item.version ?? "",
+        item.installLocation ?? "",
+        item.drive ?? "",
+        item.steamAppId ? String(item.steamAppId) : "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+
+    return true;
+  });
+
+  return [...filtered].sort((a, b) => {
+    let cmp = 0;
+    switch (filter.sortField) {
+      case "name":
+        cmp = compareNullableStrings(a.name, b.name, filter.sortDirection);
+        break;
+      case "size":
+        cmp = compareNullableNumbers(a.sizeBytes, b.sizeBytes, filter.sortDirection);
+        break;
+      case "installDate":
+        cmp = compareNullableStrings(a.installDate, b.installDate, filter.sortDirection);
+        break;
+      case "lastUsed":
+        cmp = compareNullableStrings(a.lastUsedAt, b.lastUsedAt, filter.sortDirection);
+        break;
+      case "publisher":
+        cmp = compareNullableStrings(a.publisher, b.publisher, filter.sortDirection);
+        break;
+    }
+
+    if (cmp !== 0) return cmp;
+    return a.name.localeCompare(b.name, "fr", { sensitivity: "base" });
+  });
+}
+
+export function extractFilterFacets(items: InstalledItem[]): FilterFacets {
+  const drivesSet = new Set<string>();
+  const sourcesSet = new Set<ItemSource>();
+  const publisherCounts = new Map<string, number>();
+
+  for (const item of items) {
+    if (item.drive) drivesSet.add(item.drive);
+    sourcesSet.add(item.source);
+    if (item.publisher) {
+      publisherCounts.set(item.publisher, (publisherCounts.get(item.publisher) ?? 0) + 1);
+    }
+  }
+
+  const drives = [...drivesSet].sort((a, b) => a.localeCompare(b));
+  const sources = [...sourcesSet].sort((a, b) => a.localeCompare(b));
+  const publishers = [...publisherCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr", { sensitivity: "base" }))
+    .map(([name]) => name);
+
+  return { drives, sources, publishers };
+}
+
+export function computeInventoryStats(items: InstalledItem[]): InventoryStats {
+  let programsCount = 0;
+  let gamesCount = 0;
+  let programsBytes = 0;
+  let gamesBytes = 0;
+  let exactSizedCount = 0;
+
+  const byDrive = new Map<string, { count: number; totalBytes: number }>();
+
+  for (const item of items) {
+    const size = item.sizeBytes ?? 0;
+    if (item.kind === "game") {
+      gamesCount += 1;
+      gamesBytes += size;
+    } else {
+      programsCount += 1;
+      programsBytes += size;
+    }
+
+    if (item.sizeSource === "disk_exact" || item.sizeSource === "steam_manifest") {
+      exactSizedCount += 1;
+    }
+
+    const driveKey = item.drive ?? "Non localisé";
+    const current = byDrive.get(driveKey) ?? { count: 0, totalBytes: 0 };
+    current.count += 1;
+    current.totalBytes += size;
+    byDrive.set(driveKey, current);
+  }
+
+  const totalBytes = programsBytes + gamesBytes;
+
+  const driveBreakdown: DriveBreakdown[] = [...byDrive.entries()]
+    .map(([drive, data]) => ({
+      drive,
+      count: data.count,
+      totalBytes: data.totalBytes,
+      percent: totalBytes > 0 ? Math.round((data.totalBytes / totalBytes) * 100) : 0,
+    }))
+    .sort((a, b) => b.totalBytes - a.totalBytes || b.count - a.count);
+
+  const topHeaviest = [...items]
+    .filter((item) => (item.sizeBytes ?? 0) > 0)
+    .sort((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0))
+    .slice(0, 6);
+
+  return {
+    totalCount: items.length,
+    programsCount,
+    gamesCount,
+    totalBytes,
+    programsBytes,
+    gamesBytes,
+    exactSizedCount,
+    driveBreakdown,
+    topHeaviest,
+  };
+}

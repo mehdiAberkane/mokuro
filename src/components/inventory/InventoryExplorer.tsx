@@ -1,0 +1,535 @@
+import { useMemo, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  FilterX,
+  Gamepad2,
+  LayoutGrid,
+  List,
+  Package,
+  SlidersHorizontal,
+} from "lucide-react";
+import type { InstalledItem, ItemKind, ItemSource } from "../../types/inventory";
+import {
+  extractFilterFacets,
+  filterAndSortItems,
+  type SizeBucket,
+  type SortDirection,
+  type SortField,
+  type ViewMode,
+} from "../../utils/inventoryFilter";
+import {
+  formatBytes,
+  formatSizeSourceLabel,
+  formatSourceLabel,
+} from "../../utils/format";
+import { Card } from "../ui/Card";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { EmptyState } from "../ui/EmptyState";
+
+interface InventoryExplorerProps {
+  items: InstalledItem[];
+  searchQuery: string;
+  lockedKind?: ItemKind;
+  initialDriveFilter?: string;
+  selectedItemId: string | null;
+  onSelectItem: (item: InstalledItem) => void;
+  emptyTitle?: string;
+  emptyDescription?: string;
+}
+
+const SIZE_BUCKET_OPTIONS: Array<{ value: SizeBucket; label: string }> = [
+  { value: "all", label: "Toutes les tailles" },
+  { value: "gt_10gb", label: "> 10 Go" },
+  { value: "1gb_10gb", label: "1 Go – 10 Go" },
+  { value: "100mb_1gb", label: "100 Mo – 1 Go" },
+  { value: "lt_100mb", label: "< 100 Mo" },
+  { value: "unknown", label: "Taille inconnue" },
+];
+
+const SORT_OPTIONS: Array<{ value: SortField; label: string }> = [
+  { value: "size", label: "Taille" },
+  { value: "name", label: "Nom" },
+  { value: "installDate", label: "Date d'installation" },
+  { value: "lastUsed", label: "Dernière utilisation" },
+  { value: "publisher", label: "Éditeur" },
+];
+
+export function InventoryExplorer({
+  items,
+  searchQuery,
+  lockedKind,
+  initialDriveFilter = "all",
+  selectedItemId,
+  onSelectItem,
+  emptyTitle = "Aucun élément trouvé",
+  emptyDescription = "Ajustez vos filtres ou cliquez sur « Rafraîchir » pour lancer un nouveau scan.",
+}: InventoryExplorerProps) {
+  const [kindFilter, setKindFilter] = useState<"all" | ItemKind>(lockedKind ?? "all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | ItemSource>("all");
+  const [driveFilter, setDriveFilter] = useState<"all" | string>(initialDriveFilter);
+  const [publisherFilter, setPublisherFilter] = useState<"all" | string>("all");
+  const [sizeBucket, setSizeBucket] = useState<SizeBucket>("all");
+  const [sortField, setSortField] = useState<SortField>("size");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
+  const [viewMode, setViewMode] = useState<ViewMode>("table");
+
+  // Synchronise un éventuel filtre de lecteur externe (ex. clic sur un disque dans Dashboard)
+  const effectiveKind = lockedKind ?? kindFilter;
+
+  const baseItems = useMemo(
+    () => (lockedKind ? items.filter((i) => i.kind === lockedKind) : items),
+    [items, lockedKind],
+  );
+
+  const facets = useMemo(() => extractFilterFacets(baseItems), [baseItems]);
+
+  const filteredItems = useMemo(
+    () =>
+      filterAndSortItems(baseItems, {
+        searchQuery,
+        kind: effectiveKind,
+        source: sourceFilter,
+        drive: driveFilter,
+        publisher: publisherFilter,
+        sizeBucket,
+        sortField,
+        sortDirection,
+      }),
+    [
+      baseItems,
+      searchQuery,
+      effectiveKind,
+      sourceFilter,
+      driveFilter,
+      publisherFilter,
+      sizeBucket,
+      sortField,
+      sortDirection,
+    ],
+  );
+
+  const filteredBytes = useMemo(
+    () => filteredItems.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0),
+    [filteredItems],
+  );
+
+  const hasActiveFilters =
+    (!lockedKind && kindFilter !== "all") ||
+    sourceFilter !== "all" ||
+    driveFilter !== "all" ||
+    publisherFilter !== "all" ||
+    sizeBucket !== "all";
+
+  const resetFilters = () => {
+    if (!lockedKind) setKindFilter("all");
+    setSourceFilter("all");
+    setDriveFilter("all");
+    setPublisherFilter("all");
+    setSizeBucket("all");
+  };
+
+  const toggleColumnSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDirection(field === "name" || field === "publisher" ? "asc" : "desc");
+    }
+  };
+
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) {
+      return <ArrowUpDown className="h-3.5 w-3.5 text-zinc-600" />;
+    }
+    return sortDirection === "asc" ? (
+      <ArrowUp className="h-3.5 w-3.5 text-indigo-400" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-indigo-400" />
+    );
+  };
+
+  const selectClass =
+    "h-8 rounded-lg border border-zinc-800 bg-surface-950/90 px-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none cursor-pointer";
+
+  return (
+    <div className="space-y-4">
+      {/* Filter & toolbar bar */}
+      <Card className="p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 pr-1 text-xs font-medium text-zinc-400">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-400" />
+              Filtres
+            </span>
+
+            {!lockedKind ? (
+              <div className="inline-flex rounded-lg border border-zinc-800 bg-surface-950/90 p-0.5">
+                {(
+                  [
+                    { id: "all", label: "Tous" },
+                    { id: "program", label: "Logiciels" },
+                    { id: "game", label: "Jeux" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setKindFilter(tab.id)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      kindFilter === tab.id
+                        ? "bg-indigo-600 text-white"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <select
+              aria-label="Filtrer par source"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value as "all" | ItemSource)}
+              className={selectClass}
+            >
+              <option value="all">Toutes les sources</option>
+              {facets.sources.map((src) => (
+                <option key={src} value={src}>
+                  {formatSourceLabel(src)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrer par lecteur"
+              value={driveFilter}
+              onChange={(e) => setDriveFilter(e.target.value)}
+              className={selectClass}
+            >
+              <option value="all">Tous les disques</option>
+              {facets.drives.map((drive) => (
+                <option key={drive} value={drive}>
+                  Disque {drive}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrer par taille"
+              value={sizeBucket}
+              onChange={(e) => setSizeBucket(e.target.value as SizeBucket)}
+              className={selectClass}
+            >
+              {SIZE_BUCKET_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            {facets.publishers.length > 0 ? (
+              <select
+                aria-label="Filtrer par éditeur"
+                value={publisherFilter}
+                onChange={(e) => setPublisherFilter(e.target.value)}
+                className={`${selectClass} max-w-44`}
+              >
+                <option value="all">Tous les éditeurs</option>
+                {facets.publishers.slice(0, 60).map((pub) => (
+                  <option key={pub} value={pub}>
+                    {pub}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+
+            {hasActiveFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8 px-2.5">
+                <FilterX className="h-3.5 w-3.5" />
+                Réinitialiser
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="Trier par"
+              value={sortField}
+              onChange={(e) => setSortField(e.target.value as SortField)}
+              className={selectClass}
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Tri : {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))}
+              aria-label={
+                sortDirection === "asc" ? "Passer en ordre décroissant" : "Passer en ordre croissant"
+              }
+              className="h-8 w-8 px-0"
+            >
+              {sortDirection === "asc" ? (
+                <ArrowUp className="h-3.5 w-3.5" />
+              ) : (
+                <ArrowDown className="h-3.5 w-3.5" />
+              )}
+            </Button>
+
+            <div className="inline-flex rounded-lg border border-zinc-800 bg-surface-950/90 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("table")}
+                aria-label="Vue tableau"
+                aria-pressed={viewMode === "table"}
+                className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                  viewMode === "table"
+                    ? "bg-surface-700 text-white"
+                    : "text-zinc-500 hover:text-zinc-200"
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                aria-label="Vue grille"
+                aria-pressed={viewMode === "grid"}
+                className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-surface-700 text-white"
+                    : "text-zinc-500 hover:text-zinc-200"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2.5 text-xs text-zinc-400">
+          <span>
+            <strong className="text-zinc-100 tabular-nums">{filteredItems.length}</strong>{" "}
+            résultat(s) sur <span className="tabular-nums">{baseItems.length}</span>
+          </span>
+          <span>
+            Volume filtré :{" "}
+            <strong className="text-zinc-200 tabular-nums">{formatBytes(filteredBytes)}</strong>
+          </span>
+        </div>
+      </Card>
+
+      {/* Results */}
+      {filteredItems.length === 0 ? (
+        <EmptyState
+          icon={lockedKind === "game" ? Gamepad2 : Package}
+          title={
+            searchQuery
+              ? `Aucun résultat pour « ${searchQuery} »`
+              : emptyTitle
+          }
+          description={emptyDescription}
+          action={
+            hasActiveFilters ? (
+              <Button variant="secondary" size="sm" onClick={resetFilters}>
+                <FilterX className="h-4 w-4" />
+                Réinitialiser les filtres
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : viewMode === "table" ? (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-zinc-800/80 bg-surface-950/60 text-xs uppercase tracking-wider text-zinc-500">
+                <tr>
+                  <th className="px-4 py-3 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("name")}
+                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                    >
+                      <span>Nom</span>
+                      {renderSortIcon("name")}
+                    </button>
+                  </th>
+                  <th className="px-4 py-3 font-medium">Version</th>
+                  <th className="px-4 py-3 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("size")}
+                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                    >
+                      <span>Taille</span>
+                      {renderSortIcon("size")}
+                    </button>
+                  </th>
+                  <th className="px-4 py-3 font-medium">Disque</th>
+                  <th className="px-4 py-3 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("installDate")}
+                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                    >
+                      <span>Installé</span>
+                      {renderSortIcon("installDate")}
+                    </button>
+                  </th>
+                  <th className="px-4 py-3 font-medium">Source</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/60">
+                {filteredItems.map((item) => {
+                  const isGame = item.kind === "game";
+                  const isSelected = selectedItemId === item.id;
+                  return (
+                    <tr
+                      key={item.id}
+                      onClick={() => onSelectItem(item)}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected
+                          ? "bg-indigo-500/15"
+                          : "hover:bg-surface-850/90"
+                      }`}
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
+                              isGame
+                                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-400"
+                                : "border-indigo-500/25 bg-indigo-500/10 text-indigo-400"
+                            }`}
+                          >
+                            {isGame ? (
+                              <Gamepad2 className="h-4 w-4" />
+                            ) : (
+                              <Package className="h-4 w-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-zinc-100">{item.name}</div>
+                            <div className="truncate text-xs text-zinc-500">
+                              {item.publisher ?? item.installLocation ?? "—"}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-zinc-400">
+                        {item.version ?? "—"}
+                      </td>
+                      <td
+                        className="px-4 py-3 tabular-nums text-zinc-200"
+                        title={formatSizeSourceLabel(item.sizeSource)}
+                      >
+                        <div className="font-medium">{formatBytes(item.sizeBytes)}</div>
+                        <div className="text-[11px] text-zinc-500">
+                          {formatSizeSourceLabel(item.sizeSource)}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {item.drive ? (
+                          <Badge tone="sky">{item.drive}</Badge>
+                        ) : (
+                          <span className="text-xs text-zinc-600">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-zinc-400">
+                        {item.installDate ?? "—"}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge tone={isGame ? "emerald" : "neutral"}>
+                          {formatSourceLabel(item.source)}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : (
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredItems.map((item) => {
+            const isGame = item.kind === "game";
+            const isSelected = selectedItemId === item.id;
+            return (
+              <Card
+                key={item.id}
+                interactive
+                onClick={() => onSelectItem(item)}
+                className={`cursor-pointer p-4 space-y-3 ${
+                  isSelected ? "border-indigo-500/60 bg-indigo-500/10" : ""
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                        isGame
+                          ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-400"
+                          : "border-indigo-500/25 bg-indigo-500/10 text-indigo-400"
+                      }`}
+                    >
+                      {isGame ? (
+                        <Gamepad2 className="h-4 w-4" />
+                      ) : (
+                        <Package className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-semibold text-zinc-100" title={item.name}>
+                        {item.name}
+                      </h3>
+                      <p className="truncate text-xs text-zinc-500">
+                        {item.publisher ?? "Éditeur inconnu"}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge tone={isGame ? "emerald" : "neutral"} className="shrink-0">
+                    {formatSourceLabel(item.source)}
+                  </Badge>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-zinc-800/70 pt-2.5 text-xs">
+                  <div>
+                    <span className="font-semibold text-zinc-100 tabular-nums">
+                      {formatBytes(item.sizeBytes)}
+                    </span>
+                    <span className="ml-1.5 text-zinc-500">
+                      ({formatSizeSourceLabel(item.sizeSource)})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {item.drive ? <Badge tone="sky">{item.drive}</Badge> : null}
+                    {item.version ? (
+                      <span className="font-mono text-zinc-500">v{item.version}</span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <p
+                  className="truncate font-mono text-[11px] text-zinc-500"
+                  title={item.installLocation ?? undefined}
+                >
+                  {item.installLocation ?? "Emplacement non renseigné"}
+                </p>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
