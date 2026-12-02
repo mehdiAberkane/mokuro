@@ -441,7 +441,11 @@ export default function App() {
         {renderPage()}
       </AppShell>
 
-      <ItemDetailDrawer item={selectedItem} onClose={() => setSelectedItemId(null)} />
+      <ItemDetailDrawer
+        item={selectedItem}
+        privacyMode={privacyMode}
+        onClose={() => setSelectedItemId(null)}
+      />
     </>
   );
 }

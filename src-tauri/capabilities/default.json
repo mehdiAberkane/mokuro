@@ -1,13 +1,23 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main Mokuro window",
+  "description": "Zero-trust capability for the main Mokuro window (explicit command ACLs, no opener:default)",
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "opener:default",
     "updater:allow-check",
     "updater:allow-download-and-install",
-    "process:allow-restart"
+    "process:allow-restart",
+    "allow-get-app-info",
+    "allow-get-settings",
+    "allow-add-portable-dir",
+    "allow-remove-portable-dir",
+    "allow-set-privacy-mode",
+    "allow-export-anonymized-inventory",
+    "allow-get-cached-inventory",
+    "allow-scan-installed-programs",
+    "allow-open-item-location",
+    "allow-inspect-item-uninstall",
+    "allow-execute-item-uninstall"
   ]
 }

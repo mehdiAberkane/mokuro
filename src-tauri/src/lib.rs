@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod cache;
 pub mod disk_size;
 pub mod fs_guard;
@@ -6,14 +7,16 @@ pub mod privacy;
 pub mod scanners;
 pub mod settings;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use actions::{UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory};
 use cache::InventoryCache;
 use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
-use models::{InventorySnapshot, ItemSizeUpdate, SizeSource, SizeUpdateBatch};
+use models::{InstalledItem, InventorySnapshot, ItemSizeUpdate, SizeSource, SizeUpdateBatch};
 use serde::Serialize;
 use settings::MokuroSettings;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -37,6 +40,31 @@ impl ScanCoordinator {
             prev.store(true, Ordering::Relaxed);
         }
         new_flag
+    }
+}
+
+/// État autoritaire côté Rust indexant les éléments découverts par `ItemId` :
+/// les commandes IPC sensibles n'acceptent jamais de chemin ou commande libre du frontend.
+#[derive(Default)]
+struct InventoryStore {
+    by_id: RwLock<HashMap<String, InstalledItem>>,
+}
+
+impl InventoryStore {
+    fn replace_all(&self, items: &[InstalledItem]) {
+        if let Ok(mut map) = self.by_id.write() {
+            map.clear();
+            for item in items {
+                map.insert(item.id.clone(), item.clone());
+            }
+        }
+    }
+
+    fn get(&self, item_id: &str) -> Option<InstalledItem> {
+        self.by_id
+            .read()
+            .ok()
+            .and_then(|map| map.get(item_id).cloned())
     }
 }
 
@@ -162,20 +190,72 @@ async fn export_anonymized_inventory(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn get_cached_inventory(app: AppHandle) -> Result<Option<InventorySnapshot>, String> {
-    let cache_path = resolve_cache_path(&app);
+async fn open_item_location(
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<(), String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || open_item_directory(&item))
+        .await
+        .map_err(|err| format!("Échec d'ouverture du dossier : {err}"))?
+}
+
+#[tauri::command]
+async fn inspect_item_uninstall(
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<UninstallPlan, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || build_uninstall_plan(&item, true))
+        .await
+        .map_err(|err| format!("Échec d'inspection du désinstalleur : {err}"))?
+}
+
+#[tauri::command]
+async fn execute_item_uninstall(
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<(), String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
+        let plan = build_uninstall_plan(&item, true)?;
+        execute_uninstall_plan(&plan)
+    })
+    .await
+    .map_err(|err| format!("Échec du lancement de la désinstallation : {err}"))?
+}
+
+#[tauri::command]
+async fn get_cached_inventory(
+    app: AppHandle,
+    store: State<'_, InventoryStore>,
+) -> Result<Option<InventorySnapshot>, String> {
+    let cache_path = resolve_cache_path(&app);
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let path = cache_path?;
         InventoryCache::load_from_path(&path).snapshot
     })
     .await
-    .map_err(|err| format!("Échec de lecture du cache : {err}"))
+    .map_err(|err| format!("Échec de lecture du cache : {err}"))?;
+
+    if let Some(ref snap) = snapshot {
+        store.replace_all(&snap.items);
+    }
+
+    Ok(snapshot)
 }
 
 #[tauri::command]
 async fn scan_installed_programs(
     app: AppHandle,
     coordinator: State<'_, ScanCoordinator>,
+    store: State<'_, InventoryStore>,
 ) -> Result<InventorySnapshot, String> {
     let cancel_flag = coordinator.start_new_generation();
     let cache_path = resolve_cache_path(&app);
@@ -226,6 +306,8 @@ async fn scan_installed_programs(
     })
     .await
     .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
+
+    store.replace_all(&snapshot.items);
 
     if !targets.is_empty() {
         let app_bg = app.clone();
@@ -330,7 +412,7 @@ async fn scan_installed_programs(
 pub fn run() {
     tauri::Builder::default()
         .manage(ScanCoordinator::default())
-        .plugin(tauri_plugin_opener::init())
+        .manage(InventoryStore::default())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -340,6 +422,9 @@ pub fn run() {
             remove_portable_dir,
             set_privacy_mode,
             export_anonymized_inventory,
+            open_item_location,
+            inspect_item_uninstall,
+            execute_item_uninstall,
             get_cached_inventory,
             scan_installed_programs
         ])

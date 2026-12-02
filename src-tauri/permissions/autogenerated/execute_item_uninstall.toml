@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-execute-item-uninstall"
+description = "Enables the execute_item_uninstall command without any pre-configured scope."
+commands.allow = ["execute_item_uninstall"]
+
+[[permission]]
+identifier = "deny-execute-item-uninstall"
+description = "Denies the execute_item_uninstall command without any pre-configured scope."
+commands.deny = ["execute_item_uninstall"]

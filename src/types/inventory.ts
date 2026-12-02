@@ -24,6 +24,14 @@ export interface MokuroSettings {
   privacyMode: boolean;
 }
 
+export interface UninstallPlan {
+  executable: string;
+  args: string[];
+  workingDir: string;
+  isMsiexec: boolean;
+  isSteamUri: boolean;
+}
+
 export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
 
 export interface InstalledItem {

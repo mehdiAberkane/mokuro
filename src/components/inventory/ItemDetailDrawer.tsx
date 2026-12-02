@@ -1,19 +1,29 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Calendar,
   Check,
   Clock,
   Copy,
+  ExternalLink,
   FolderOpen,
   Gamepad2,
   HardDrive,
   Info,
   Package,
+  ShieldAlert,
   Tag,
   Terminal,
+  Trash2,
   X,
 } from "lucide-react";
-import type { InstalledItem } from "../../types/inventory";
+import type { InstalledItem, UninstallPlan } from "../../types/inventory";
+import {
+  executeItemUninstall,
+  inspectItemUninstall,
+  openItemLocation,
+} from "../../services/inventoryService";
+import { anonymizePathText } from "../../utils/privacy";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import {
@@ -24,11 +34,29 @@ import {
 
 interface ItemDetailDrawerProps {
   item: InstalledItem | null;
+  privacyMode?: boolean;
   onClose: () => void;
 }
 
-export function ItemDetailDrawer({ item, onClose }: ItemDetailDrawerProps) {
+export function ItemDetailDrawer({
+  item,
+  privacyMode = false,
+  onClose,
+}: ItemDetailDrawerProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [uninstallPlan, setUninstallPlan] = useState<UninstallPlan | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const itemId = item?.id ?? null;
+
+  useEffect(() => {
+    setActionError(null);
+    setActionSuccess(null);
+    setUninstallPlan(null);
+    setActionBusy(false);
+  }, [itemId]);
 
   useEffect(() => {
     if (!item) return;
@@ -56,6 +84,52 @@ export function ItemDetailDrawer({ item, onClose }: ItemDetailDrawerProps) {
       // Clipboard indisponible
     }
   };
+
+  const handleOpenFolder = async () => {
+    setActionBusy(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await openItemLocation(item.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleInspectUninstall = async () => {
+    setActionBusy(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const plan = await inspectItemUninstall(item.id);
+      setUninstallPlan(plan);
+    } catch (err) {
+      setUninstallPlan(null);
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleConfirmUninstall = async () => {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await executeItemUninstall(item.id);
+      setUninstallPlan(null);
+      setActionSuccess(
+        "Désinstalleur lancé. Cliquez sur « Rafraîchir » une fois l'opération terminée.",
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const displayText = (value: string) => (privacyMode ? anonymizePathText(value) : value);
 
   return (
     <div
@@ -110,6 +184,113 @@ export function ItemDetailDrawer({ item, onClose }: ItemDetailDrawerProps) {
 
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-6">
+          {/* Quick secure actions */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {item.installLocation ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={actionBusy}
+                onClick={() => void handleOpenFolder()}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Ouvrir le dossier</span>
+              </Button>
+            ) : null}
+
+            {item.uninstallString ? (
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={actionBusy}
+                onClick={() => void handleInspectUninstall()}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Désinstaller…</span>
+              </Button>
+            ) : null}
+          </div>
+
+          {actionError ? (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <p className="break-words">{actionError}</p>
+            </div>
+          ) : null}
+
+          {actionSuccess ? (
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <p>{actionSuccess}</p>
+            </div>
+          ) : null}
+
+          {/* Explicit zero-trust uninstall confirmation showing executable & args separately */}
+          {uninstallPlan ? (
+            <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-200">
+                <AlertTriangle className="h-4 w-4 text-amber-400" />
+                <span>Confirmation de désinstallation (vérifiée)</span>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div>
+                  <p className="text-amber-200/75">Binaire exécuté</p>
+                  <p className="mt-0.5 break-all rounded-lg border border-zinc-800/80 bg-surface-950/80 px-2.5 py-1.5 font-mono text-zinc-100">
+                    {displayText(uninstallPlan.executable)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-amber-200/75">
+                    Arguments ({uninstallPlan.args.length})
+                  </p>
+                  {uninstallPlan.args.length === 0 ? (
+                    <p className="mt-0.5 text-zinc-400 italic">Aucun argument</p>
+                  ) : (
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {uninstallPlan.args.map((arg, idx) => (
+                        <code
+                          key={`${arg}-${idx}`}
+                          className="break-all rounded-md border border-zinc-700/80 bg-surface-950/80 px-2 py-1 font-mono text-[11px] text-zinc-200"
+                        >
+                          {displayText(arg)}
+                        </code>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-amber-200/75">Répertoire de travail verrouillé</p>
+                  <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-300">
+                    {displayText(uninstallPlan.workingDir)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={actionBusy}
+                  onClick={() => void handleConfirmUninstall()}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Confirmer et lancer</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionBusy}
+                  onClick={() => setUninstallPlan(null)}
+                >
+                  Annuler
+                </Button>
+              </div>
+            </section>
+          ) : null}
+
           {/* Storage & Size */}
           <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">
             <div className="flex items-center justify-between">

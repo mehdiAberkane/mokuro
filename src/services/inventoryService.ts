@@ -5,6 +5,7 @@ import type {
   InventorySnapshot,
   MokuroSettings,
   SizeUpdateBatch,
+  UninstallPlan,
 } from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -29,6 +30,18 @@ export async function setPrivacyMode(enabled: boolean): Promise<MokuroSettings> 
 
 export async function exportAnonymizedInventory(): Promise<string> {
   return invoke<string>("export_anonymized_inventory");
+}
+
+export async function openItemLocation(itemId: string): Promise<void> {
+  return invoke<void>("open_item_location", { itemId });
+}
+
+export async function inspectItemUninstall(itemId: string): Promise<UninstallPlan> {
+  return invoke<UninstallPlan>("inspect_item_uninstall", { itemId });
+}
+
+export async function executeItemUninstall(itemId: string): Promise<void> {
+  return invoke<void>("execute_item_uninstall", { itemId });
 }
 
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {

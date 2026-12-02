@@ -1,3 +1,18 @@
 fn main() {
-    tauri_build::build()
+    let app_manifest = tauri_build::AppManifest::new().commands(&[
+        "get_app_info",
+        "get_settings",
+        "add_portable_dir",
+        "remove_portable_dir",
+        "set_privacy_mode",
+        "export_anonymized_inventory",
+        "get_cached_inventory",
+        "scan_installed_programs",
+        "open_item_location",
+        "inspect_item_uninstall",
+        "execute_item_uninstall",
+    ]);
+
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))
+        .expect("failed to run tauri-build");
 }
