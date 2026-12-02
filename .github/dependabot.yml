@@ -18,6 +18,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # typescript-eslint requiert typescript < 6.1.0 (TypeScript 7.x incompatible en peerDependency)
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       npm-minor:
         update-types: [minor, patch]
