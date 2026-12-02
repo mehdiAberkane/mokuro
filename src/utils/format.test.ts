@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { formatBytes, formatSizeSourceLabel, formatSourceLabel } from "./format";
+
+describe("format utilities", () => {
+  it("formats byte sizes cleanly in French", () => {
+    expect(formatBytes(null)).toBe("Inconnue");
+    expect(formatBytes(undefined)).toBe("Inconnue");
+    expect(formatBytes(0)).toBe("0 o");
+    expect(formatBytes(512)).toBe("512 o");
+    expect(formatBytes(1536)).toBe("1,5 Ko");
+    expect(formatBytes(250 * 1024 * 1024)).toBe("250 Mo");
+    expect(formatBytes(42.5 * 1024 * 1024 * 1024)).toBe("42,5 Go");
+  });
+
+  it("maps sources and size sources to readable labels", () => {
+    expect(formatSourceLabel("registry_hklm_64")).toBe("Registre 64-bit");
+    expect(formatSourceLabel("steam")).toBe("Steam");
+    expect(formatSizeSourceLabel("disk_exact")).toBe("Disque (exact)");
+    expect(formatSizeSourceLabel("steam_manifest")).toBe("Manifest Steam");
+  });
+});

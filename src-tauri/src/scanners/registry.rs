@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
+use serde::Deserialize;
+
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
     infer_dir_from_icon_or_cmd, normalize_install_date, normalize_path,
 };
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RawRegistryEntry {
     pub display_name: Option<String>,
     pub publisher: Option<String>,

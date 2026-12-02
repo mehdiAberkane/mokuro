@@ -257,9 +257,9 @@ fn detect_steam_root_paths() -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// Scanne les bibliothèques Steam et retourne les jeux installés via les `appmanifest_*.acf`.
-pub fn scan_steam_games() -> Vec<InstalledItem> {
-    let steam_roots = detect_steam_root_paths();
+/// Scanne les bibliothèques Steam à partir d'une liste de dossiers racines fournie
+/// (pratique pour la détection système Windows comme pour les tests d'intégration sur fixtures).
+pub fn scan_steam_from_roots(steam_roots: &[PathBuf]) -> Vec<InstalledItem> {
     if steam_roots.is_empty() {
         return Vec::new();
     }
@@ -282,7 +282,7 @@ pub fn scan_steam_games() -> Vec<InstalledItem> {
             root.join("config").join("libraryfolders.vdf"),
         ];
 
-        add_library(root);
+        add_library(root.clone());
 
         for vdf_path in vdf_candidates {
             if let Ok(content) = fs::read_to_string(&vdf_path) {
@@ -326,6 +326,12 @@ pub fn scan_steam_games() -> Vec<InstalledItem> {
     }
 
     games
+}
+
+/// Scanne les bibliothèques Steam et retourne les jeux installés via les `appmanifest_*.acf`.
+pub fn scan_steam_games() -> Vec<InstalledItem> {
+    let steam_roots = detect_steam_root_paths();
+    scan_steam_from_roots(&steam_roots)
 }
 
 #[cfg(test)]

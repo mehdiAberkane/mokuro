@@ -1,0 +1,20 @@
+"AppState"
+{
+	"appid"		"900100"
+	"Universe"		"1"
+	"name"		"Nebula Drift"
+	"StateFlags"		"4"
+	"installdir"		"Nebula Drift"
+	"LastUpdated"		"1759363200"
+	"LastPlayed"		"1764288000"
+	"SizeOnDisk"		"48318382080"
+	"buildid"		"184422"
+	"InstalledDepots"
+	{
+		"900101"
+		{
+			"manifest"		"123456789"
+			"size"		"48318382080"
+		}
+	}
+}

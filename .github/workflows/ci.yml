@@ -45,6 +45,9 @@ jobs:
       - name: Lint (ESLint)
         run: npm run lint
 
+      - name: Tests frontend (Vitest)
+        run: npm test
+
       - name: Audit des dépendances npm
         run: npm audit --audit-level=high
 

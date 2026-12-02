@@ -11,7 +11,9 @@ pub enum ItemKind {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemSource {
+    #[serde(rename = "registry_hklm_64", alias = "registry_hklm64")]
     RegistryHklm64,
+    #[serde(rename = "registry_hklm_32", alias = "registry_hklm32")]
     RegistryHklm32,
     RegistryHkcu,
     Steam,
