@@ -1,5 +1,6 @@
 pub mod cli_managers;
 pub mod launchers;
+pub mod ms_store;
 pub mod portable;
 pub mod registry;
 pub mod steam;
@@ -59,6 +60,18 @@ impl InventoryProvider for AdditionalLaunchersProvider {
 
     fn scan(&self) -> Vec<InstalledItem> {
         launchers::scan_additional_launchers()
+    }
+}
+
+pub struct MsStoreProvider;
+
+impl InventoryProvider for MsStoreProvider {
+    fn provider_name(&self) -> &'static str {
+        "ms_store"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        ms_store::scan_ms_store_apps()
     }
 }
 
@@ -159,9 +172,11 @@ pub fn append_extra_items(
         if !seen_ids.insert(item.id.clone()) {
             continue;
         }
-        // Pour les launchers additionnels, éviter les doublons avec une entrée Registre sur le même dossier
-        if item.source == crate::models::ItemSource::Launcher
-            && let Some(loc) = item.install_location.as_deref()
+        // Pour les launchers additionnels et Microsoft Store, éviter les doublons sur le même dossier
+        if matches!(
+            item.source,
+            crate::models::ItemSource::Launcher | crate::models::ItemSource::MsStore
+        ) && let Some(loc) = item.install_location.as_deref()
             && !seen_locations.insert(loc.to_ascii_lowercase())
         {
             continue;
@@ -187,12 +202,13 @@ pub fn scan_with_providers(
     merge_registry_and_steam(registry_items, steam_items)
 }
 
-/// Exécute l'ensemble des scanners actifs (Registre, Steam, CLI, Launchers, Dossiers portables).
+/// Exécute l'ensemble des scanners actifs (Registre, Steam, CLI, Launchers, Microsoft Store, Portables).
 pub fn scan_all_installed(custom_portable_dirs: &[String]) -> Vec<InstalledItem> {
     let base = scan_with_providers(&WindowsRegistryProvider, &SteamLibraryProvider);
     let mut extra = Vec::new();
     extra.extend(CliManagersProvider.scan());
     extra.extend(AdditionalLaunchersProvider.scan());
+    extra.extend(MsStoreProvider.scan());
     if !custom_portable_dirs.is_empty() {
         let portable_provider = PortableDirsProvider {
             dirs: custom_portable_dirs.to_vec(),

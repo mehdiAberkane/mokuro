@@ -6,6 +6,10 @@ use mokuro_lib::models::{InstalledItem, ItemKind, ItemSource, SizeSource};
 use mokuro_lib::scanners::cli_managers::{
     scan_cargo_home, scan_chocolatey_lib_dir, scan_scoop_apps_dir,
 };
+use mokuro_lib::scanners::launchers::{
+    RawGogGame, parse_gog_game_record, scan_epic_manifests_dir, scan_xbox_games_dir,
+};
+use mokuro_lib::scanners::ms_store::{RawAppxPackage, parse_appx_package};
 use mokuro_lib::scanners::portable::scan_portable_root;
 use mokuro_lib::scanners::registry::{
     RawRegistryEntry, deduplicate_registry_items, parse_registry_entry,
@@ -210,4 +214,124 @@ fn scans_scoop_chocolatey_cargo_and_portable_dirs_hermetically() {
     assert_eq!(combined.len(), 5);
 
     let _ = fs::remove_dir_all(&portable_root);
+}
+
+#[test]
+fn scans_epic_gog_xbox_and_ms_store_hermetically_with_dedup() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("mokuro_mok9_integration_{nanos}"));
+    let epic_dir = root.join("epic_manifests");
+    let xbox_dir = root.join("XboxGames");
+    let xbox_game_content = xbox_dir.join("HaloInfinite").join("Content");
+    let store_app_dir = root.join("WindowsApps").join("Synth.QuickCalc");
+
+    fs::create_dir_all(&epic_dir).unwrap();
+    fs::create_dir_all(&xbox_game_content).unwrap();
+    fs::create_dir_all(store_app_dir.join("Assets")).unwrap();
+
+    // 1. Epic .item (1 jeu + 1 DLC ignoré)
+    fs::write(
+        epic_dir.join("game1.item"),
+        r#"{
+            "AppName": "OrionMain",
+            "MainGameAppName": "OrionMain",
+            "DisplayName": "Orion Odyssey",
+            "InstallLocation": "Z:\\Epic\\OrionOdyssey",
+            "InstallSize": 25000000000,
+            "AppVersionString": "1.2.0",
+            "LaunchExecutable": "Orion.exe",
+            "bIsIncompleteInstall": false
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        epic_dir.join("dlc1.item"),
+        r#"{
+            "AppName": "OrionSoundtrack",
+            "MainGameAppName": "OrionMain",
+            "DisplayName": "Orion Soundtrack",
+            "InstallLocation": "Z:\\Epic\\OrionOdyssey"
+        }"#,
+    )
+    .unwrap();
+
+    let epic_items = scan_epic_manifests_dir(&epic_dir, false);
+    assert_eq!(epic_items.len(), 1);
+    assert_eq!(epic_items[0].name, "Orion Odyssey");
+    assert_eq!(epic_items[0].size_bytes, Some(25_000_000_000));
+
+    // 2. GOG Galaxy
+    let gog_item = parse_gog_game_record(
+        RawGogGame {
+            game_id: "998877".to_string(),
+            game_name: Some("Cyber Synth GOG".to_string()),
+            path: Some("Z:\\GOG\\CyberSynth".to_string()),
+            version: Some("2.1".to_string()),
+            exe: Some("Z:\\GOG\\CyberSynth\\game.exe".to_string()),
+            uninstall_command: None,
+            depends_on: None,
+        },
+        false,
+    )
+    .expect("gog game");
+
+    // 3. Xbox / Game Pass
+    fs::write(
+        xbox_game_content.join("MicrosoftGame.config"),
+        r#"<Game configVersion="1">
+            <Identity Name="Microsoft.HaloInfinite" Version="6.10025.0.0" />
+            <ShellVisuals DefaultDisplayName="Halo Infinite" PublisherDisplayName="Xbox Game Studios" />
+        </Game>"#,
+    )
+    .unwrap();
+    let xbox_items = scan_xbox_games_dir(&xbox_dir);
+    assert_eq!(xbox_items.len(), 1);
+    assert_eq!(xbox_items[0].name, "Halo Infinite");
+    assert_eq!(xbox_items[0].kind, ItemKind::Game);
+
+    // 4. Microsoft Store AppX/MSIX (1 app valide + 1 doublon d'emplacement Xbox)
+    fs::write(
+        store_app_dir.join("Assets").join("Logo.scale-100.png"),
+        [0x89, b'P', b'N', b'G'],
+    )
+    .unwrap();
+    fs::write(
+        store_app_dir.join("AppxManifest.xml"),
+        r#"<Package><Properties><DisplayName>Quick Calc</DisplayName><PublisherDisplayName>Synth Inc</PublisherDisplayName><Logo>Assets\Logo.png</Logo></Properties></Package>"#,
+    )
+    .unwrap();
+    let store_app = parse_appx_package(RawAppxPackage {
+        package_full_name: "Synth.QuickCalc_3.1.0.0_x64__xyz".to_string(),
+        display_name: None,
+        package_root_folder: Some(store_app_dir.to_string_lossy().to_string()),
+    })
+    .expect("ms store app");
+    assert_eq!(store_app.source, ItemSource::MsStore);
+    assert_eq!(store_app.name, "Quick Calc");
+
+    // Doublon MS Store pointant vers le même dossier qu'un jeu Xbox -> dédupliqué
+    let duplicate_xbox_store = parse_appx_package(RawAppxPackage {
+        package_full_name: "Microsoft.HaloInfinite_6.10025.0.0_x64__8wekyb3d8bbwe".to_string(),
+        display_name: Some("Halo Infinite".to_string()),
+        package_root_folder: xbox_items[0].install_location.clone(),
+    })
+    .expect("duplicate store entry");
+
+    let combined = append_extra_items(
+        Vec::new(),
+        [
+            epic_items,
+            vec![gog_item],
+            xbox_items,
+            vec![store_app, duplicate_xbox_store],
+        ]
+        .concat(),
+    );
+    // 4 éléments uniques (Orion Odyssey, Cyber Synth GOG, Halo Infinite, Quick Calc)
+    assert_eq!(combined.len(), 4);
+
+    let _ = fs::remove_dir_all(&root);
 }
