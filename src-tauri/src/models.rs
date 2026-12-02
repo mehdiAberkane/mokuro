@@ -17,6 +17,11 @@ pub enum ItemSource {
     RegistryHklm32,
     RegistryHkcu,
     Steam,
+    Launcher,
+    Scoop,
+    Chocolatey,
+    Cargo,
+    Portable,
     MsStore,
     Other,
 }

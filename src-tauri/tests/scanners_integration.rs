@@ -1,12 +1,17 @@
 use std::fs;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mokuro_lib::models::{InstalledItem, ItemKind, ItemSource, SizeSource};
+use mokuro_lib::scanners::cli_managers::{
+    scan_cargo_home, scan_chocolatey_lib_dir, scan_scoop_apps_dir,
+};
+use mokuro_lib::scanners::portable::scan_portable_root;
 use mokuro_lib::scanners::registry::{
     RawRegistryEntry, deduplicate_registry_items, parse_registry_entry,
 };
 use mokuro_lib::scanners::steam::{parse_library_folders_vdf, scan_steam_from_roots};
-use mokuro_lib::scanners::{InventoryProvider, scan_with_providers};
+use mokuro_lib::scanners::{InventoryProvider, append_extra_items, scan_with_providers};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -136,4 +141,73 @@ fn orchestrates_registry_and_steam_providers_with_deduplication_and_filtering() 
         .expect("Star Forge present");
     assert_eq!(star_forge.name, "Star \"Forge\" Chronicles");
     assert_eq!(star_forge.last_used_at, None);
+}
+
+#[test]
+fn scans_scoop_chocolatey_cargo_and_portable_dirs_hermetically() {
+    let scoop_items = scan_scoop_apps_dir(&fixtures_dir().join("scoop").join("apps"));
+    assert_eq!(scoop_items.len(), 1);
+    assert_eq!(scoop_items[0].source, ItemSource::Scoop);
+    assert_eq!(scoop_items[0].name, "synthgrep");
+    assert_eq!(scoop_items[0].version.as_deref(), Some("14.1.1"));
+    assert_eq!(scoop_items[0].publisher.as_deref(), Some("example.org"));
+
+    let choco_items = scan_chocolatey_lib_dir(&fixtures_dir().join("chocolatey").join("lib"));
+    assert_eq!(choco_items.len(), 1);
+    assert_eq!(choco_items[0].source, ItemSource::Chocolatey);
+    assert_eq!(choco_items[0].name, "Synth CLI Tool");
+    assert_eq!(choco_items[0].version.as_deref(), Some("3.5.2"));
+    assert_eq!(
+        choco_items[0].publisher.as_deref(),
+        Some("Synthetic Maintainers")
+    );
+
+    let cargo_items = scan_cargo_home(&fixtures_dir().join("cargo"));
+    assert_eq!(cargo_items.len(), 1);
+    assert_eq!(cargo_items[0].source, ItemSource::Cargo);
+    assert_eq!(cargo_items[0].name, "synth-cargo-tool");
+    assert_eq!(cargo_items[0].version.as_deref(), Some("0.9.4"));
+
+    // Dossier portable synthétique créé en temp_dir (évite de commiter des faux .exe dans Git)
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let portable_root = std::env::temp_dir().join(format!("mokuro_portable_fixture_{nanos}"));
+    let app_dir = portable_root.join("MiniViewer");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(app_dir.join("MiniViewer.exe"), vec![0u8; 2048]).unwrap();
+    fs::write(app_dir.join("unins000.exe"), vec![0u8; 512]).unwrap();
+    fs::write(portable_root.join("SoloTool.exe"), vec![0u8; 4096]).unwrap();
+
+    let portable_items = scan_portable_root(&portable_root);
+    assert_eq!(portable_items.len(), 2);
+
+    let folder_app = portable_items
+        .iter()
+        .find(|i| i.name == "MiniViewer")
+        .expect("MiniViewer folder portable app");
+    assert_eq!(folder_app.source, ItemSource::Portable);
+    assert!(
+        folder_app
+            .display_icon
+            .as_deref()
+            .unwrap_or_default()
+            .ends_with("MiniViewer.exe")
+    );
+
+    let solo_app = portable_items
+        .iter()
+        .find(|i| i.name == "SoloTool")
+        .expect("SoloTool standalone exe");
+    assert_eq!(solo_app.size_bytes, Some(4096));
+    assert_eq!(solo_app.size_source, SizeSource::DiskExact);
+
+    let combined = append_extra_items(
+        scoop_items,
+        [choco_items, cargo_items, portable_items].concat(),
+    );
+    assert_eq!(combined.len(), 5);
+
+    let _ = fs::remove_dir_all(&portable_root);
 }

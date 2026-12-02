@@ -1,9 +1,26 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppInfo, InventorySnapshot, SizeUpdateBatch } from "../types/inventory";
+import type {
+  AppInfo,
+  InventorySnapshot,
+  MokuroSettings,
+  SizeUpdateBatch,
+} from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("get_app_info");
+}
+
+export async function getSettings(): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("get_settings");
+}
+
+export async function addPortableDir(path: string): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("add_portable_dir", { path });
+}
+
+export async function removePortableDir(path: string): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("remove_portable_dir", { path });
 }
 
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {

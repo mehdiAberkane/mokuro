@@ -2,6 +2,7 @@ pub mod cache;
 pub mod disk_size;
 pub mod models;
 pub mod scanners;
+pub mod settings;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,9 +13,11 @@ use cache::InventoryCache;
 use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
 use models::{InventorySnapshot, ItemSizeUpdate, SizeSource, SizeUpdateBatch};
 use serde::Serialize;
+use settings::MokuroSettings;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const CACHE_FILE_NAME: &str = "inventory-cache.json";
+const SETTINGS_FILE_NAME: &str = "settings.json";
 const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
 const SIZE_BATCH_FLUSH: usize = 6;
 
@@ -64,9 +67,57 @@ fn resolve_cache_path(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join(CACHE_FILE_NAME))
 }
 
+fn resolve_settings_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join(SETTINGS_FILE_NAME))
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     build_app_info()
+}
+
+#[tauri::command]
+async fn get_settings(app: AppHandle) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        settings_path
+            .as_deref()
+            .map(MokuroSettings::load_from_path)
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|err| format!("Échec de lecture des paramètres : {err}"))
+}
+
+#[tauri::command]
+async fn add_portable_dir(app: AppHandle, path: String) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.add_portable_dir(&path)?;
+        current.save_to_path(&settings_path)?;
+        Ok(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour des paramètres : {err}"))?
+}
+
+#[tauri::command]
+async fn remove_portable_dir(app: AppHandle, path: String) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.remove_portable_dir(&path);
+        current.save_to_path(&settings_path)?;
+        Ok(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour des paramètres : {err}"))?
 }
 
 #[tauri::command]
@@ -88,6 +139,7 @@ async fn scan_installed_programs(
     let cancel_flag = coordinator.start_new_generation();
     let cache_path = resolve_cache_path(&app);
     let cache_path_for_bg = cache_path.clone();
+    let settings_path = resolve_settings_path(&app);
 
     let (snapshot, targets) = tauri::async_runtime::spawn_blocking(move || {
         let start = Instant::now();
@@ -98,7 +150,12 @@ async fn scan_installed_programs(
             .map(InventoryCache::load_from_path)
             .unwrap_or_default();
 
-        let mut items = scanners::scan_all_installed();
+        let settings = settings_path
+            .as_deref()
+            .map(MokuroSettings::load_from_path)
+            .unwrap_or_default();
+
+        let mut items = scanners::scan_all_installed(&settings.custom_portable_dirs);
         cache.apply_cached_sizes(&mut items, now_ms);
 
         let targets: Vec<SizeTarget> = items
@@ -129,7 +186,6 @@ async fn scan_installed_programs(
     .await
     .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
 
-    // Lancer le calcul asynchrone des tailles réelles en arrière-plan sans bloquer la réponse
     if !targets.is_empty() {
         let app_bg = app.clone();
         let snapshot_bg = snapshot.clone();
@@ -194,7 +250,6 @@ async fn scan_installed_programs(
                 return;
             }
 
-            // Persister les nouvelles tailles mesurées dans le cache local
             if let Some(path) = cache_path_for_bg.as_deref() {
                 let mut cache = InventoryCache::load_from_path(path);
                 let finished_ms = now_unix_ms();
@@ -237,6 +292,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            get_settings,
+            add_portable_dir,
+            remove_portable_dir,
             get_cached_inventory,
             scan_installed_programs
         ])

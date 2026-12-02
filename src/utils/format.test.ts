@@ -15,6 +15,11 @@ describe("format utilities", () => {
   it("maps sources and size sources to readable labels", () => {
     expect(formatSourceLabel("registry_hklm_64")).toBe("Registre 64-bit");
     expect(formatSourceLabel("steam")).toBe("Steam");
+    expect(formatSourceLabel("scoop")).toBe("Scoop");
+    expect(formatSourceLabel("chocolatey")).toBe("Chocolatey");
+    expect(formatSourceLabel("cargo")).toBe("Cargo");
+    expect(formatSourceLabel("portable")).toBe("Portable");
+    expect(formatSourceLabel("launcher")).toBe("Launcher PC");
     expect(formatSizeSourceLabel("disk_exact")).toBe("Disque (exact)");
     expect(formatSizeSourceLabel("steam_manifest")).toBe("Manifest Steam");
   });
