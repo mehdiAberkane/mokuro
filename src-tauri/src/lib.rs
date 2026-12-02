@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod disk_size;
+pub mod fs_guard;
 pub mod models;
 pub mod scanners;
 pub mod settings;

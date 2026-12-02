@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::disk_size::is_safe_scannable_dir;
+use crate::fs_guard::is_safe_scannable_dir;
 use crate::models::normalize_path;
 
 pub const MAX_CUSTOM_PORTABLE_DIRS: usize = 32;
