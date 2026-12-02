@@ -1,6 +1,6 @@
 import { Clock, Gamepad2, HardDrive, Layers, Package, Sparkles } from "lucide-react";
 import type { PageId } from "../types/navigation";
-import type { InstalledItem, ScanState } from "../types/inventory";
+import type { InstalledItem, ScanState, SizeScanProgress } from "../types/inventory";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -11,6 +11,7 @@ interface DashboardPageProps {
   scannedAtMs: number | null;
   scanDurationMs: number | null;
   scanState: ScanState;
+  sizeProgress: SizeScanProgress;
   searchQuery: string;
   onNavigate: (page: PageId) => void;
 }
@@ -20,32 +21,38 @@ export function DashboardPage({
   scannedAtMs,
   scanDurationMs,
   scanState,
+  sizeProgress,
   searchQuery,
   onNavigate,
 }: DashboardPageProps) {
   const programsCount = items.filter((item) => item.kind === "program").length;
   const gamesCount = items.filter((item) => item.kind === "game").length;
   const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0);
+  const exactSizedCount = items.filter(
+    (item) => item.sizeSource === "disk_exact" || item.sizeSource === "steam_manifest",
+  ).length;
 
   const kpiCards = [
     {
       label: "Logiciels détectés",
-      value: scanState === "ready" ? String(programsCount) : "—",
+      value: scanState === "ready" || items.length > 0 ? String(programsCount) : "—",
       hint: "Registre Windows 32 & 64 bits",
       icon: Package,
       accent: "text-indigo-400 bg-indigo-500/15",
     },
     {
       label: "Jeux détectés",
-      value: scanState === "ready" ? String(gamesCount) : "—",
+      value: scanState === "ready" || items.length > 0 ? String(gamesCount) : "—",
       hint: "Steam & launchers PC",
       icon: Gamepad2,
       accent: "text-emerald-400 bg-emerald-500/15",
     },
     {
       label: "Espace recensé",
-      value: scanState === "ready" ? formatBytes(totalBytes) : "—",
-      hint: "Tailles déclarées (calcul disque dans MOK-4)",
+      value: scanState === "ready" || items.length > 0 ? formatBytes(totalBytes) : "—",
+      hint: sizeProgress.active
+        ? `Calcul disque : ${sizeProgress.completed}/${sizeProgress.total}`
+        : `${exactSizedCount} taille(s) exacte(s) en cache`,
       icon: HardDrive,
       accent: "text-sky-400 bg-sky-500/15",
     },
@@ -110,15 +117,15 @@ export function DashboardPage({
                 <Sparkles className="h-4 w-4" />
               </div>
               <h2 className="text-base font-semibold text-white">
-                Scanners Windows &amp; Steam actifs
+                Calcul disque asynchrone &amp; cache local actifs
               </h2>
             </div>
-            <Badge tone="emerald">MOK-3 actif</Badge>
+            <Badge tone="emerald">MOK-4 actif</Badge>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-            Mokuro combine les ruches du Registre Windows (HKLM 64/32 bits et HKCU) et les
-            bibliothèques Steam (<code>libraryfolders.vdf</code> &amp; manifests <code>.acf</code>)
-            avec déduplication automatique et fusion des métadonnées.
+            Mokuro charge instantanément le dernier inventaire depuis le cache local, puis rafraîchit
+            le Registre Windows, les bibliothèques Steam et calcule en arrière-plan la taille réelle
+            sur disque (sans bloquer l&apos;interface ni déclencher les fichiers OneDrive).
           </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
             <Button variant="secondary" size="sm" onClick={() => onNavigate("programs")}>
@@ -154,7 +161,7 @@ export function DashboardPage({
             </li>
             <li className="flex items-center justify-between">
               <span className="text-zinc-300">Tailles disque réelles</span>
-              <Badge tone="amber">MOK-4</Badge>
+              <Badge tone="emerald">Actif</Badge>
             </li>
             <li className="flex items-center justify-between">
               <span className="text-zinc-300">Filtres &amp; fiches détail</span>

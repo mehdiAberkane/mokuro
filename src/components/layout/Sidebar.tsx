@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { PageId } from "../../types/navigation";
-import type { ScanState } from "../../types/inventory";
+import type { ScanState, SizeScanProgress } from "../../types/inventory";
 import { Badge } from "../ui/Badge";
 
 interface NavEntry {
@@ -32,6 +32,7 @@ interface SidebarProps {
     games: number;
   };
   scanState: ScanState;
+  sizeProgress: SizeScanProgress;
   version: string;
 }
 
@@ -40,6 +41,7 @@ export function Sidebar({
   onNavigate,
   counts,
   scanState,
+  sizeProgress,
   version,
 }: SidebarProps) {
   return (
@@ -157,29 +159,43 @@ export function Sidebar({
 
       {/* Footer status */}
       <div className="border-t border-zinc-800/80 p-3">
-        <div className="flex items-center justify-between rounded-lg bg-surface-950/70 px-3 py-2.5 border border-zinc-800/70">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                scanState === "scanning"
-                  ? "animate-pulse bg-amber-400"
-                  : scanState === "error"
-                    ? "bg-rose-400"
-                    : scanState === "ready"
-                      ? "bg-emerald-400"
-                      : "bg-zinc-500"
-              }`}
-            />
-            <span className="truncate text-xs text-zinc-400">
-              {scanState === "scanning"
-                ? "Analyse en cours…"
-                : scanState === "error"
-                  ? "Erreur de scan"
-                  : scanState === "ready"
-                    ? "Inventaire à jour"
-                    : "Prêt pour l'analyse"}
-            </span>
+        <div className="rounded-lg border border-zinc-800/70 bg-surface-950/70 px-3 py-2.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  scanState === "scanning" || sizeProgress.active
+                    ? "animate-pulse bg-amber-400"
+                    : scanState === "error"
+                      ? "bg-rose-400"
+                      : scanState === "ready"
+                        ? "bg-emerald-400"
+                        : "bg-zinc-500"
+                }`}
+              />
+              <span className="truncate text-xs text-zinc-400">
+                {scanState === "scanning"
+                  ? "Analyse en cours…"
+                  : sizeProgress.active
+                    ? `Tailles : ${sizeProgress.completed}/${sizeProgress.total}`
+                    : scanState === "error"
+                      ? "Erreur de scan"
+                      : scanState === "ready"
+                        ? "Inventaire à jour"
+                        : "Prêt pour l'analyse"}
+              </span>
+            </div>
           </div>
+          {sizeProgress.active && sizeProgress.total > 0 ? (
+            <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className="h-full rounded-full bg-indigo-500 transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.round((sizeProgress.completed / sizeProgress.total) * 100))}%`,
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
     </aside>

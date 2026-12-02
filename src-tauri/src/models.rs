@@ -56,6 +56,23 @@ pub struct InventorySnapshot {
     pub scan_duration_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSizeUpdate {
+    pub id: String,
+    pub size_bytes: u64,
+    pub size_source: SizeSource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeUpdateBatch {
+    pub updates: Vec<ItemSizeUpdate>,
+    pub completed: usize,
+    pub total: usize,
+    pub done: bool,
+}
+
 /// Normalise une chaîne optionnelle (trim, vide -> None).
 pub fn clean_opt_string(raw: Option<&str>) -> Option<String> {
     raw.map(|s| s.trim().trim_matches('\0').trim())

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { PAGE_META, type PageId } from "../../types/navigation";
-import type { ScanState } from "../../types/inventory";
+import type { ScanState, SizeScanProgress } from "../../types/inventory";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
@@ -11,6 +11,7 @@ interface AppShellProps {
   onSearchChange: (value: string) => void;
   onRefresh: () => void;
   scanState: ScanState;
+  sizeProgress: SizeScanProgress;
   counts: {
     programs: number;
     games: number;
@@ -26,6 +27,7 @@ export function AppShell({
   onSearchChange,
   onRefresh,
   scanState,
+  sizeProgress,
   counts,
   version,
   children,
@@ -37,6 +39,7 @@ export function AppShell({
         onNavigate={onNavigate}
         counts={counts}
         scanState={scanState}
+        sizeProgress={sizeProgress}
         version={version}
       />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

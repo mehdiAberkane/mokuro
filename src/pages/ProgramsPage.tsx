@@ -3,7 +3,7 @@ import type { InstalledItem } from "../types/inventory";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
-import { formatBytes, formatSourceLabel } from "../utils/format";
+import { formatBytes, formatSizeSourceLabel, formatSourceLabel } from "../utils/format";
 
 interface ProgramsPageProps {
   items: InstalledItem[];
@@ -69,8 +69,14 @@ export function ProgramsPage({ items, searchQuery }: ProgramsPageProps) {
                   <td className="px-4 py-3 font-mono text-xs text-zinc-400">
                     {item.version ?? "—"}
                   </td>
-                  <td className="px-4 py-3 tabular-nums text-zinc-300">
-                    {formatBytes(item.sizeBytes)}
+                  <td
+                    className="px-4 py-3 tabular-nums text-zinc-300"
+                    title={formatSizeSourceLabel(item.sizeSource)}
+                  >
+                    <div>{formatBytes(item.sizeBytes)}</div>
+                    <div className="text-[11px] text-zinc-500">
+                      {formatSizeSourceLabel(item.sizeSource)}
+                    </div>
                   </td>
                   <td
                     className="max-w-xs truncate px-4 py-3 font-mono text-xs text-zinc-400"

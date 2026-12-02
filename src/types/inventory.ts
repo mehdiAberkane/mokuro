@@ -40,4 +40,23 @@ export interface InventorySnapshot {
   scanDurationMs: number;
 }
 
+export interface ItemSizeUpdate {
+  id: string;
+  sizeBytes: number;
+  sizeSource: SizeSource;
+}
+
+export interface SizeUpdateBatch {
+  updates: ItemSizeUpdate[];
+  completed: number;
+  total: number;
+  done: boolean;
+}
+
+export interface SizeScanProgress {
+  completed: number;
+  total: number;
+  active: boolean;
+}
+
 export type ScanState = "idle" | "scanning" | "ready" | "error";
