@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownToLine, X } from "lucide-react";
 import type { PageId } from "./types/navigation";
 import type { AppInfo, InstalledItem, ScanState, SizeScanProgress } from "./types/inventory";
 import {
@@ -10,8 +11,17 @@ import {
   removePortableDir,
   scanInstalledPrograms,
 } from "./services/inventoryService";
+import {
+  INITIAL_UPDATE_STATE,
+  checkForAppUpdate,
+  downloadAndInstallAppUpdate,
+  relaunchApp,
+  type PendingUpdateHandle,
+  type UpdateState,
+} from "./services/updaterService";
 import { AppShell } from "./components/layout/AppShell";
 import { ItemDetailDrawer } from "./components/inventory/ItemDetailDrawer";
+import { Button } from "./components/ui/Button";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProgramsPage } from "./pages/ProgramsPage";
 import { GamesPage } from "./pages/GamesPage";
@@ -36,6 +46,8 @@ export default function App() {
   const [scanError, setScanError] = useState<string | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
+  const [updateState, setUpdateState] = useState<UpdateState>(INITIAL_UPDATE_STATE);
+  const pendingUpdateRef = useRef<PendingUpdateHandle | null>(null);
 
   const runScan = useCallback(async () => {
     setScanState("scanning");
@@ -49,6 +61,114 @@ export default function App() {
     } catch (error) {
       setScanState("error");
       setScanError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  const checkForUpdates = useCallback(async (manual: boolean) => {
+    setUpdateState((prev) => ({
+      ...prev,
+      status: "checking",
+      error: null,
+      bannerDismissed: manual ? false : prev.bannerDismissed,
+    }));
+
+    try {
+      const update = await checkForAppUpdate();
+      if (update) {
+        pendingUpdateRef.current = update;
+        setUpdateState({
+          status: "available",
+          availableUpdate: {
+            version: update.version,
+            currentVersion: update.currentVersion,
+            date: update.date,
+            body: update.body,
+          },
+          downloadedBytes: 0,
+          totalBytes: null,
+          progressPercent: null,
+          error: null,
+          bannerDismissed: false,
+        });
+      } else {
+        pendingUpdateRef.current = null;
+        setUpdateState((prev) => ({
+          ...prev,
+          status: manual ? "up-to-date" : "idle",
+          availableUpdate: null,
+          error: null,
+        }));
+      }
+    } catch (error) {
+      if (!manual) {
+        // Vérification silencieuse au démarrage : ne pas déranger hors-ligne ou en mode dev
+        setUpdateState((prev) => ({ ...prev, status: "idle" }));
+        return;
+      }
+      setUpdateState((prev) => ({
+        ...prev,
+        status: "error",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Impossible de vérifier les mises à jour pour le moment.",
+      }));
+    }
+  }, []);
+
+  const installAvailableUpdate = useCallback(async () => {
+    const handle = pendingUpdateRef.current;
+    if (!handle) return;
+
+    setUpdateState((prev) => ({
+      ...prev,
+      status: "downloading",
+      downloadedBytes: 0,
+      totalBytes: null,
+      progressPercent: 0,
+      error: null,
+    }));
+
+    let downloaded = 0;
+    let total: number | null = null;
+
+    try {
+      await downloadAndInstallAppUpdate(handle, (event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? null;
+          setUpdateState((prev) => ({
+            ...prev,
+            status: "downloading",
+            totalBytes: total,
+            progressPercent: total ? 0 : null,
+          }));
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          const pct = total && total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : null;
+          setUpdateState((prev) => ({
+            ...prev,
+            downloadedBytes: downloaded,
+            progressPercent: pct,
+          }));
+        } else if (event.event === "Finished") {
+          setUpdateState((prev) => ({
+            ...prev,
+            status: "installing",
+            progressPercent: 100,
+          }));
+        }
+      });
+
+      await relaunchApp();
+    } catch (error) {
+      setUpdateState((prev) => ({
+        ...prev,
+        status: "error",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Échec du téléchargement ou de l'installation de la mise à jour.",
+      }));
     }
   }, []);
 
@@ -125,11 +245,19 @@ export default function App() {
         }
       });
 
+    // Vérification silencieuse de mise à jour quelques secondes après l'ouverture
+    const updateTimer = window.setTimeout(() => {
+      if (active) {
+        void checkForUpdates(false);
+      }
+    }, 2500);
+
     return () => {
       active = false;
+      window.clearTimeout(updateTimer);
       unlisten?.();
     };
-  }, [runScan]);
+  }, [runScan, checkForUpdates]);
 
   const programs = useMemo(() => items.filter((item) => item.kind === "program"), [items]);
   const games = useMemo(() => items.filter((item) => item.kind === "game"), [items]);
@@ -159,6 +287,11 @@ export default function App() {
     },
     [runScan],
   );
+
+  const showUpdateBanner =
+    updateState.availableUpdate !== null &&
+    !updateState.bannerDismissed &&
+    activePage !== "settings";
 
   const renderPage = () => {
     switch (activePage) {
@@ -202,6 +335,9 @@ export default function App() {
             portableDirs={portableDirs}
             onAddPortableDir={handleAddPortableDir}
             onRemovePortableDir={handleRemovePortableDir}
+            updateState={updateState}
+            onCheckForUpdates={() => void checkForUpdates(true)}
+            onInstallUpdate={() => void installAvailableUpdate()}
           />
         );
     }
@@ -220,6 +356,34 @@ export default function App() {
         counts={{ programs: programs.length, games: games.length }}
         version={appInfo?.version ?? "0.1.0"}
       >
+        {showUpdateBanner && updateState.availableUpdate ? (
+          <div className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/12 px-4 py-3 text-sm text-sky-100">
+            <div className="flex items-center gap-2.5">
+              <ArrowDownToLine className="h-4 w-4 shrink-0 text-sky-400" />
+              <span>
+                Nouvelle version{" "}
+                <strong className="font-semibold">v{updateState.availableUpdate.version}</strong>{" "}
+                disponible !
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="primary" size="sm" onClick={() => setActivePage("settings")}>
+                Mettre à jour
+              </Button>
+              <button
+                type="button"
+                aria-label="Masquer la notification de mise à jour"
+                onClick={() =>
+                  setUpdateState((prev) => ({ ...prev, bannerDismissed: true }))
+                }
+                className="rounded-lg p-1 text-sky-300/70 hover:bg-sky-500/20 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {scanError ? (
           <div className="mx-auto mb-4 max-w-7xl rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
             Impossible de scanner le système : {scanError}

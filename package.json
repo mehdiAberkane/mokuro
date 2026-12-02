@@ -9,11 +9,15 @@
     "lint": "eslint .",
     "test": "vitest run",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "release:check": "node scripts/release-version.mjs --check",
+    "release:bump": "node scripts/release-version.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide-react": "^1.83.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

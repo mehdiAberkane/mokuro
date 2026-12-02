@@ -1,0 +1,127 @@
+# Compile et signe les installeurs Windows (.exe NSIS et .msi) lors de la poussée d'un tag vX.Y.Z,
+# génère latest.json (manifeste updater Tauri signé) + SHA256SUMS.txt et publie la GitHub Release.
+#
+# Sécurité de la clé de signature :
+# - Actions épinglées par SHA de commit ; aucun cache partagé restauré.
+# - La clé privée vit uniquement dans l'environnement GitHub "release" (restreint aux tags v*.*.*).
+# - Tout le code tiers (npm, Vite, Cargo, build.rs, proc-macros) s'exécute SANS la clé ;
+#   seules les étapes de validation et de packaging/signature reçoivent les secrets.
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions: {}
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+      pull-requests: read
+
+  build-windows:
+    needs: checks
+    environment: release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Générer les notes de version depuis le tag précédent
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG_NAME^" 2>/dev/null || true)
+          git log --no-merges --format='- %s' "${previous:+$previous..}$TAG_NAME" \
+            | grep -v '^- Release v' > "$RUNNER_TEMP/notes.md" || true
+          [ -s "$RUNNER_TEMP/notes.md" ] || echo "- Première version Windows de Mokuro." > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Installer les dépendances npm (sans scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Vérifier que le tag correspond à la version du dépôt
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: node scripts/release-version.mjs --check "$TAG_NAME"
+
+      - name: Vérifier la clé et le mot de passe de signature Minisign
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY absent ou vide"; exit 1; }
+          [ -n "$PASSWORD" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD absent ou vide"; exit 1; }
+          echo probe > "$RUNNER_TEMP/probe.txt"
+          npx tauri signer sign -k "$KEY" -p "$PASSWORD" "$RUNNER_TEMP/probe.txt" >/dev/null
+          rm -f "$RUNNER_TEMP/probe.txt" "$RUNNER_TEMP/probe.txt.sig"
+          echo "Clé de signature Minisign validée."
+
+      - name: Compiler l'interface et le binaire Rust sans clé de signature
+        shell: bash
+        run: |
+          npm run build
+          npx tauri build --no-bundle --config src-tauri/tauri.sign.conf.json
+
+      - name: Empaqueter et signer les installeurs Windows (NSIS + MSI)
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis,msi --config src-tauri/tauri.sign.conf.json
+
+      - name: Préparer les artefacts, latest.json et SHA256SUMS.txt
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/release-assets"
+          mkdir -p "$OUT_DIR"
+          cp src-tauri/target/release/bundle/nsis/*.exe "$OUT_DIR/"
+          cp src-tauri/target/release/bundle/nsis/*.exe.sig "$OUT_DIR/"
+          cp src-tauri/target/release/bundle/msi/*.msi "$OUT_DIR/"
+          cp src-tauri/target/release/bundle/msi/*.msi.sig "$OUT_DIR/"
+          node scripts/build-updater-manifest.mjs "$TAG_NAME" "$REPO" "$OUT_DIR" "$RUNNER_TEMP/notes.md"
+          (
+            cd "$OUT_DIR"
+            sha256sum *.exe *.msi > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Publier la GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/release-assets"
+          gh release create "$TAG_NAME" \
+            "$OUT_DIR"/*.exe \
+            "$OUT_DIR"/*.exe.sig \
+            "$OUT_DIR"/*.msi \
+            "$OUT_DIR"/*.msi.sig \
+            "$OUT_DIR/latest.json" \
+            "$OUT_DIR/SHA256SUMS.txt" \
+            --title "Mokuro $TAG_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"
