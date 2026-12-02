@@ -4,108 +4,28 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
+use crate::fs_guard::{
+    allocated_file_size_bytes, is_safe_scannable_dir, should_skip_entry_metadata,
+};
 use crate::models::{InstalledItem, SizeSource};
 
 /// Profondeur maximale de parcours d'un répertoire d'installation.
 const MAX_SCAN_DEPTH: usize = 32;
 /// Plafond d'entrées parcourues par dossier pour garantir une terminaison rapide.
 const MAX_ENTRIES_PER_DIR: usize = 250_000;
-/// Nombre maximal de threads workers pour le calcul disque parallèle.
+/// Temps maximal accordé à la mesure d'un seul répertoire.
+const MAX_DURATION_PER_DIR: Duration = Duration::from_secs(15);
+/// Nombre maximal de threads workers pour le calcul disque parallèle (concurrence I/O bornée).
 const WORKER_COUNT: usize = 4;
 
-#[cfg(windows)]
-const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
-#[cfg(windows)]
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-#[cfg(windows)]
-const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
-#[cfg(windows)]
-const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
-
-/// Vérifie qu'un dossier d'installation est suffisamment spécifique pour être mesuré sans danger
-/// (bloque les racines de lecteurs, dossiers système Windows et racines de profils utilisateurs).
-pub fn is_safe_scannable_dir(raw_path: &str) -> bool {
-    let trimmed = raw_path.trim().trim_matches('"').trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-
-    let normalized = trimmed.replace('/', "\\");
-    let lower = normalized.trim_end_matches('\\').to_ascii_lowercase();
-
-    // Bloquer les racines de lecteur (ex: "C:", "D:")
-    let bytes = lower.as_bytes();
-    if bytes.len() <= 2 || (bytes.len() == 3 && bytes[1] == b':' && bytes[2] == b'\\') {
-        return false;
-    }
-
-    // Bloquer les chemins UNC réseau (\\server\share) pour éviter des blocages I/O réseau
-    if lower.starts_with("\\\\") {
-        return false;
-    }
-
-    // Extraire les segments après la lettre de lecteur (ex: "c:\program files\foo" -> ["program files", "foo"])
-    let without_drive = if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        lower[2..].trim_start_matches('\\')
-    } else {
-        lower.trim_start_matches('\\')
-    };
-
-    let segments: Vec<&str> = without_drive
-        .split('\\')
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    if segments.is_empty() {
-        return false;
-    }
-
-    // Dossiers système ou racines partagées strictement interdits
-    !matches!(
-        segments.as_slice(),
-        ["windows"]
-            | ["windows", ..]
-            | ["program files"]
-            | ["program files (x86)"]
-            | ["programdata"]
-            | ["users"]
-            | ["users", _]
-            | ["users", _, "appdata"]
-            | ["users", _, "appdata", "local"]
-            | ["users", _, "appdata", "locallow"]
-            | ["users", _, "appdata", "roaming"]
-            | ["users", _, "appdata", "local", "programs"]
-            | ["users", _, "desktop"]
-            | ["users", _, "documents"]
-            | ["users", _, "downloads"]
-            | ["$recycle.bin"]
-            | ["system volume information"]
-    )
-}
-
-/// Vérifie si une entrée de métadonnées doit être ignorée (reparse point / symlink ou fichier Cloud).
-#[cfg(windows)]
-fn is_skippable_windows_attrs(meta: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    let attrs = meta.file_attributes();
-    (attrs
-        & (FILE_ATTRIBUTE_REPARSE_POINT
-            | FILE_ATTRIBUTE_OFFLINE
-            | FILE_ATTRIBUTE_RECALL_ON_OPEN
-            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
-        != 0
-}
-
-#[cfg(not(windows))]
-fn is_skippable_windows_attrs(_meta: &fs::Metadata) -> bool {
-    false
-}
-
-/// Calcule la taille réelle (en octets) d'un répertoire de manière itérative et sécurisée :
-/// - ne suit jamais les liens symboliques ni les jonctions NTFS (anti-boucle) ;
-/// - ignore les placeholders Cloud OneDrive sans déclencher de téléchargement ;
-/// - respecte une profondeur max et un plafond d'entrées, ainsi qu'un drapeau d'annulation.
+/// Calcule la taille réelle allouée sur disque (en octets) d'un répertoire :
+/// - vérifié par `fs_guard::is_safe_scannable_dir` (rejet racines / dossiers système) ;
+/// - ne suit jamais les liens symboliques ni les Reparse Points NTFS (anti-boucle) ;
+/// - lit uniquement les métadonnées sans ouvrir les fichiers (zéro rappel OneDrive/iCloud) ;
+/// - utilise `GetCompressedFileSizeW` pour les fichiers compressés NTFS / sparse ;
+/// - borné en profondeur, nombre d'entrées, durée et annulable proprement.
 pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
     let root_str = root.to_str()?;
     if !is_safe_scannable_dir(root_str) {
@@ -113,13 +33,11 @@ pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
     }
 
     let root_meta = fs::symlink_metadata(root).ok()?;
-    if !root_meta.is_dir()
-        || root_meta.file_type().is_symlink()
-        || is_skippable_windows_attrs(&root_meta)
-    {
+    if !root_meta.is_dir() || should_skip_entry_metadata(&root_meta) {
         return None;
     }
 
+    let started = Instant::now();
     let mut total: u64 = 0;
     let mut visited: usize = 0;
     let mut stack: Vec<(PathBuf, usize)> = Vec::with_capacity(64);
@@ -129,8 +47,8 @@ pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        if depth > MAX_SCAN_DEPTH {
-            continue;
+        if depth > MAX_SCAN_DEPTH || started.elapsed() > MAX_DURATION_PER_DIR {
+            break;
         }
 
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -156,14 +74,15 @@ pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
-            if is_skippable_windows_attrs(&meta) {
+            if should_skip_entry_metadata(&meta) {
                 continue;
             }
 
+            let entry_path = entry.path();
             if ft.is_file() {
-                total = total.saturating_add(meta.len());
+                total = total.saturating_add(allocated_file_size_bytes(&entry_path, &meta));
             } else if ft.is_dir() && depth < MAX_SCAN_DEPTH {
-                stack.push((entry.path(), depth + 1));
+                stack.push((entry_path, depth + 1));
             }
         }
     }
@@ -263,29 +182,6 @@ pub fn measure_targets_parallel<F>(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn rejects_dangerous_or_generic_directories() {
-        assert!(!is_safe_scannable_dir("C:\\"));
-        assert!(!is_safe_scannable_dir("D:"));
-        assert!(!is_safe_scannable_dir("C:\\Windows"));
-        assert!(!is_safe_scannable_dir("C:\\Windows\\System32"));
-        assert!(!is_safe_scannable_dir("C:\\Program Files"));
-        assert!(!is_safe_scannable_dir("C:\\Program Files (x86)"));
-        assert!(!is_safe_scannable_dir("C:\\ProgramData"));
-        assert!(!is_safe_scannable_dir("C:\\Users\\Alice"));
-        assert!(!is_safe_scannable_dir("C:\\Users\\Alice\\AppData\\Local"));
-        assert!(!is_safe_scannable_dir(
-            "C:\\Users\\Alice\\AppData\\Local\\Programs"
-        ));
-        assert!(!is_safe_scannable_dir("\\\\fileserver\\share\\app"));
-
-        assert!(is_safe_scannable_dir("C:\\Program Files\\7-Zip"));
-        assert!(is_safe_scannable_dir("D:\\Games\\Cyberpunk 2077"));
-        assert!(is_safe_scannable_dir(
-            "C:\\Users\\Alice\\AppData\\Local\\Programs\\VS Code"
-        ));
-    }
 
     #[test]
     fn computes_real_directory_size_recursively() {
