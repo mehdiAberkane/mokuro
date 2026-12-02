@@ -8,6 +8,7 @@ import {
   fetchAppInfo,
   getCachedInventory,
   getSettings,
+  listenIconUpdates,
   listenSizeUpdates,
   removePortableDir,
   scanInstalledPrograms,
@@ -178,7 +179,8 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    let unlisten: (() => void) | null = null;
+    let unlistenSizes: (() => void) | null = null;
+    let unlistenIcons: (() => void) | null = null;
 
     fetchAppInfo()
       .then((info) => {
@@ -225,7 +227,33 @@ export default function App() {
     })
       .then((fn) => {
         if (active) {
-          unlisten = fn;
+          unlistenSizes = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Hors contexte Tauri
+      });
+
+    listenIconUpdates((batch) => {
+      if (!active || batch.updates.length === 0) return;
+
+      const byId = new Map(batch.updates.map((u) => [u.id, u.iconCachePath]));
+      setItems((prev) =>
+        prev.map((item) => {
+          const iconCachePath = byId.get(item.id);
+          if (!iconCachePath) return item;
+          return {
+            ...item,
+            iconCachePath,
+          };
+        }),
+      );
+    })
+      .then((fn) => {
+        if (active) {
+          unlistenIcons = fn;
         } else {
           fn();
         }
@@ -262,7 +290,8 @@ export default function App() {
     return () => {
       active = false;
       window.clearTimeout(updateTimer);
-      unlisten?.();
+      unlistenSizes?.();
+      unlistenIcons?.();
     };
   }, [runScan, checkForUpdates]);
 

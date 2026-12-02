@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
+  IconUpdateBatch,
   InventorySnapshot,
   MokuroSettings,
   SizeUpdateBatch,
@@ -56,6 +57,14 @@ export async function listenSizeUpdates(
   handler: (batch: SizeUpdateBatch) => void,
 ): Promise<UnlistenFn> {
   return listen<SizeUpdateBatch>("inventory:sizes-updated", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listenIconUpdates(
+  handler: (batch: IconUpdateBatch) => void,
+): Promise<UnlistenFn> {
+  return listen<IconUpdateBatch>("inventory:icons-updated", (event) => {
     handler(event.payload);
   });
 }

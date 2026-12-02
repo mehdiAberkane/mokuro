@@ -6,6 +6,7 @@ import { formatBytes } from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
+import { ItemIcon } from "../components/inventory/ItemIcon";
 
 interface StoragePageProps {
   items: InstalledItem[];
@@ -108,10 +109,13 @@ export function StoragePage({ items, onSelectItem }: StoragePageProps) {
                 onClick={() => onSelectItem(item)}
                 className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-surface-850/70 rounded-lg px-2 -mx-2 cursor-pointer"
               >
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-zinc-100">{item.name}</div>
-                  <div className="truncate text-xs text-zinc-500">
-                    {item.installLocation ?? item.publisher ?? "—"}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ItemIcon item={item} size="sm" />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium text-zinc-100">{item.name}</div>
+                    <div className="truncate text-xs text-zinc-500">
+                      {item.installLocation ?? item.publisher ?? "—"}
+                    </div>
                   </div>
                 </div>
                 <span className="shrink-0 text-sm font-semibold text-zinc-200 tabular-nums">
