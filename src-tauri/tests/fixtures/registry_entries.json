@@ -1,0 +1,64 @@
+[
+  {
+    "subkey": "{SYNTH-EDITOR-64}",
+    "source": "registry_hklm_64",
+    "entry": {
+      "displayName": "Synth Code Editor",
+      "publisher": "Acme DevTools",
+      "displayVersion": "2.4.0",
+      "installLocation": "C:\\Program Files\\SynthEditor\\",
+      "installDate": "20260612",
+      "estimatedSizeKb": 358400,
+      "uninstallString": "\"C:\\Program Files\\SynthEditor\\uninstall.exe\""
+    }
+  },
+  {
+    "subkey": "{SYNTH-EDITOR-32}",
+    "source": "registry_hklm_32",
+    "entry": {
+      "displayName": "Synth Code Editor",
+      "displayVersion": "2.4.0",
+      "uninstallString": "\"C:\\Program Files\\SynthEditor\\uninstall.exe\""
+    }
+  },
+  {
+    "subkey": "IconInferredTool",
+    "source": "registry_hkcu",
+    "entry": {
+      "displayName": "Pixel Archiver",
+      "publisher": "OpenTools Lab",
+      "displayVersion": "4.1.2",
+      "displayIcon": "\"C:\\Users\\SyntheticUser\\AppData\\Local\\Programs\\PixelArchiver\\archiver.exe\",0",
+      "uninstallString": "\"C:\\Users\\SyntheticUser\\AppData\\Local\\Programs\\PixelArchiver\\unins000.exe\""
+    }
+  },
+  {
+    "subkey": "Steam App 900100",
+    "source": "registry_hklm_64",
+    "entry": {
+      "displayName": "Nebula Drift",
+      "publisher": "Starlight Interactive",
+      "installLocation": "D:\\SyntheticSteam\\steamapps\\common\\Nebula Drift",
+      "displayIcon": "C:\\Program Files (x86)\\Steam\\steam\\games\\900100.ico",
+      "uninstallString": "\"C:\\Program Files (x86)\\Steam\\steam.exe\" steam://uninstall/900100"
+    }
+  },
+  {
+    "subkey": "HiddenRuntimeComponent",
+    "source": "registry_hklm_64",
+    "entry": {
+      "displayName": "Internal Telemetry Driver",
+      "systemComponent": 1,
+      "uninstallString": "MsiExec.exe /X{00000000-0000-0000-0000-000000000001}"
+    }
+  },
+  {
+    "subkey": "SecurityHotfix999999",
+    "source": "registry_hklm_64",
+    "entry": {
+      "displayName": "Security Update for SynthEditor (KB999999)",
+      "releaseType": "Security Update",
+      "uninstallString": "MsiExec.exe /X{00000000-0000-0000-0000-000000000002}"
+    }
+  }
+]

@@ -1,0 +1,15 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"Z:\\SyntheticPrimarySteam"
+		"label"		""
+		"contentid"		"1000000000000000001"
+	}
+	"1"
+	{
+		"path"		"Z:\\SyntheticSecondarySteam"
+		"label"		"Games SSD"
+		"contentid"		"1000000000000000002"
+	}
+}

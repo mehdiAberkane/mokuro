@@ -1,0 +1,16 @@
+"AppState"
+{
+	"appid"		"900200"
+	"Universe"		"1"
+	"name"		"Star \"Forge\" Chronicles"
+	"StateFlags"		"4"
+	"installdir"		"Star Forge Chronicles"
+	"LastUpdated"		"1762732800"
+	"LastPlayed"		"0"
+	"SizeOnDisk"		"19327352832"
+	"buildid"		"778899"
+	"UserConfig"
+	{
+		"name"		"ShouldNotOverwriteTopLevelName"
+	}
+}

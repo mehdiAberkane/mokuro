@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { InstalledItem } from "../../types/inventory";
+import { InventoryExplorer } from "./InventoryExplorer";
+import { ItemDetailDrawer } from "./ItemDetailDrawer";
+
+afterEach(() => {
+  cleanup();
+});
+
+const ITEMS: InstalledItem[] = [
+  {
+    id: "reg:hklm64:Editor",
+    name: "Mock Studio",
+    kind: "program",
+    source: "registry_hklm_64",
+    publisher: "MockCorp",
+    version: "3.2.0",
+    installLocation: "C:\\Program Files\\Mock Studio",
+    drive: "C:",
+    sizeBytes: 512 * 1024 * 1024,
+    sizeSource: "disk_exact",
+    installDate: "2026-08-01",
+    lastUsedAt: null,
+    uninstallString: "C:\\Program Files\\Mock Studio\\unins000.exe",
+    displayIcon: null,
+    steamAppId: null,
+  },
+  {
+    id: "steam:900200",
+    name: "Star Forge",
+    kind: "game",
+    source: "steam",
+    publisher: "IndieLab",
+    version: "build 778899",
+    installLocation: "D:\\SteamLibrary\\steamapps\\common\\Star Forge",
+    drive: "D:",
+    sizeBytes: 18 * 1024 * 1024 * 1024,
+    sizeSource: "steam_manifest",
+    installDate: "2026-11-10",
+    lastUsedAt: "2026-11-28",
+    uninstallString: "steam://uninstall/900200",
+    displayIcon: null,
+    steamAppId: 900200,
+  },
+];
+
+describe("InventoryExplorer & ItemDetailDrawer", () => {
+  it("filters items, switches between table and grid view, and triggers item selection", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+
+    render(
+      <InventoryExplorer
+        items={ITEMS}
+        searchQuery=""
+        selectedItemId={null}
+        onSelectItem={onSelect}
+      />,
+    );
+
+    expect(screen.getByText("Mock Studio")).toBeTruthy();
+    expect(screen.getByText("Star Forge")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Jeux" }));
+    expect(screen.queryByText("Mock Studio")).toBeNull();
+    expect(screen.getByText("Star Forge")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Vue grille" }));
+    await user.click(screen.getByText("Star Forge"));
+    expect(onSelect).toHaveBeenCalledWith(ITEMS[1]);
+  });
+
+  it("renders item details in drawer and closes on Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    render(<ItemDetailDrawer item={ITEMS[1]} onClose={onClose} />);
+
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("900200")).toBeTruthy();
+    expect(screen.getByText("D:\\SteamLibrary\\steamapps\\common\\Star Forge")).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

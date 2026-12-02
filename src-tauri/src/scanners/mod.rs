@@ -5,6 +5,36 @@ use std::collections::HashMap;
 
 use crate::models::InstalledItem;
 
+/// Abstraction commune des sources d'inventaire (permet l'injection de fixtures en test).
+pub trait InventoryProvider: Send + Sync {
+    fn provider_name(&self) -> &'static str;
+    fn scan(&self) -> Vec<InstalledItem>;
+}
+
+pub struct WindowsRegistryProvider;
+
+impl InventoryProvider for WindowsRegistryProvider {
+    fn provider_name(&self) -> &'static str {
+        "windows_registry"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        registry::scan_windows_registry()
+    }
+}
+
+pub struct SteamLibraryProvider;
+
+impl InventoryProvider for SteamLibraryProvider {
+    fn provider_name(&self) -> &'static str {
+        "steam"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        steam::scan_steam_games()
+    }
+}
+
 /// Fusionne les entrées du Registre Windows et les jeux Steam en éliminant tout doublon.
 /// Les manifests Steam font foi pour la source, le chemin et la taille (`SizeOnDisk`),
 /// tandis que le Registre enrichit les métadonnées manquantes (éditeur, icône, désinstalleur).
@@ -72,11 +102,19 @@ pub fn merge_registry_and_steam(
     merged
 }
 
+/// Orchestre la collecte et la déduplication à partir de fournisseurs injectés.
+pub fn scan_with_providers(
+    registry_provider: &dyn InventoryProvider,
+    steam_provider: &dyn InventoryProvider,
+) -> Vec<InstalledItem> {
+    let registry_items = registry_provider.scan();
+    let steam_items = steam_provider.scan();
+    merge_registry_and_steam(registry_items, steam_items)
+}
+
 /// Exécute l'ensemble des scanners actifs et retourne l'inventaire dédupliqué.
 pub fn scan_all_installed() -> Vec<InstalledItem> {
-    let registry_items = registry::scan_windows_registry();
-    let steam_items = steam::scan_steam_games();
-    merge_registry_and_steam(registry_items, steam_items)
+    scan_with_providers(&WindowsRegistryProvider, &SteamLibraryProvider)
 }
 
 #[cfg(test)]
