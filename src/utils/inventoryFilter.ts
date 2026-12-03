@@ -1,9 +1,11 @@
 import type { InstalledItem, ItemKind, ItemSource } from "../types/inventory";
+import { daysSinceIsoDate } from "./storageAnalytics";
 
 export type ViewMode = "table" | "grid";
 export type SortField = "name" | "size" | "installDate" | "lastUsed" | "publisher";
 export type SortDirection = "asc" | "desc";
 export type SizeBucket = "all" | "gt_10gb" | "1gb_10gb" | "100mb_1gb" | "lt_100mb" | "unknown";
+export type ActivityFilter = "all" | "recent_30d" | "dormant_90d" | "never_detected";
 
 export interface InventoryFilterState {
   searchQuery: string;
@@ -12,6 +14,7 @@ export interface InventoryFilterState {
   drive: "all" | string;
   publisher: "all" | string;
   sizeBucket: SizeBucket;
+  activity?: ActivityFilter;
   sortField: SortField;
   sortDirection: SortDirection;
 }
@@ -84,11 +87,28 @@ function compareNullableNumbers(
   return direction === "asc" ? a - b : b - a;
 }
 
+function matchesActivityFilter(
+  item: InstalledItem,
+  activity: ActivityFilter,
+  nowMs: number,
+): boolean {
+  if (activity === "all") return true;
+  if (activity === "never_detected") return item.lastUsedAt === null;
+
+  const days = daysSinceIsoDate(item.lastUsedAt, nowMs);
+  if (days === null) return false;
+
+  if (activity === "recent_30d") return days <= 30;
+  return days >= 90;
+}
+
 export function filterAndSortItems(
   items: InstalledItem[],
   filter: InventoryFilterState,
+  nowMs: number = Date.now(),
 ): InstalledItem[] {
   const q = filter.searchQuery.trim().toLowerCase();
+  const activity = filter.activity ?? "all";
 
   const filtered = items.filter((item) => {
     if (filter.kind !== "all" && item.kind !== filter.kind) return false;
@@ -96,6 +116,7 @@ export function filterAndSortItems(
     if (filter.drive !== "all" && (item.drive ?? "Inconnu") !== filter.drive) return false;
     if (filter.publisher !== "all" && item.publisher !== filter.publisher) return false;
     if (!matchesSizeBucket(item.sizeBytes, filter.sizeBucket)) return false;
+    if (!matchesActivityFilter(item, activity, nowMs)) return false;
 
     if (q) {
       const haystack = [

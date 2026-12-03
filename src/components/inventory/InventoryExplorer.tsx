@@ -20,11 +20,13 @@ import { openItemLocation } from "../../services/inventoryService";
 import {
   extractFilterFacets,
   filterAndSortItems,
+  type ActivityFilter,
   type SizeBucket,
   type SortDirection,
   type SortField,
   type ViewMode,
 } from "../../utils/inventoryFilter";
+import { daysSinceIsoDate } from "../../utils/storageAnalytics";
 import {
   formatBytes,
   formatSizeSourceLabel,
@@ -57,6 +59,13 @@ const SIZE_BUCKET_OPTIONS: Array<{ value: SizeBucket; label: string }> = [
   { value: "unknown", label: "Taille inconnue" },
 ];
 
+const ACTIVITY_FILTER_OPTIONS: Array<{ value: ActivityFilter; label: string }> = [
+  { value: "all", label: "Toute activité" },
+  { value: "recent_30d", label: "Actifs (< 30 j)" },
+  { value: "dormant_90d", label: "Dormants (≥ 90 j)" },
+  { value: "never_detected", label: "Non détectée" },
+];
+
 const SORT_OPTIONS: Array<{ value: SortField; label: string }> = [
   { value: "size", label: "Taille" },
   { value: "name", label: "Nom" },
@@ -81,6 +90,7 @@ export function InventoryExplorer({
   const [driveFilter, setDriveFilter] = useState<"all" | string>(initialDriveFilter);
   const [publisherFilter, setPublisherFilter] = useState<"all" | string>("all");
   const [sizeBucket, setSizeBucket] = useState<SizeBucket>("all");
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [sortField, setSortField] = useState<SortField>("size");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [viewMode, setViewMode] = useState<ViewMode>("table");
@@ -138,6 +148,7 @@ export function InventoryExplorer({
         drive: driveFilter,
         publisher: publisherFilter,
         sizeBucket,
+        activity: activityFilter,
         sortField,
         sortDirection,
       }),
@@ -149,6 +160,7 @@ export function InventoryExplorer({
       driveFilter,
       publisherFilter,
       sizeBucket,
+      activityFilter,
       sortField,
       sortDirection,
     ],
@@ -164,7 +176,8 @@ export function InventoryExplorer({
     sourceFilter !== "all" ||
     driveFilter !== "all" ||
     publisherFilter !== "all" ||
-    sizeBucket !== "all";
+    sizeBucket !== "all" ||
+    activityFilter !== "all";
 
   const resetFilters = () => {
     if (!lockedKind) setKindFilter("all");
@@ -172,6 +185,7 @@ export function InventoryExplorer({
     setDriveFilter("all");
     setPublisherFilter("all");
     setSizeBucket("all");
+    setActivityFilter("all");
   };
 
   const toggleColumnSort = (field: SortField) => {
@@ -268,6 +282,19 @@ export function InventoryExplorer({
               className={selectClass}
             >
               {SIZE_BUCKET_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrer par activité"
+              value={activityFilter}
+              onChange={(e) => setActivityFilter(e.target.value as ActivityFilter)}
+              className={selectClass}
+            >
+              {ACTIVITY_FILTER_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -444,6 +471,16 @@ export function InventoryExplorer({
                       {renderSortIcon("installDate")}
                     </button>
                   </th>
+                  <th className="px-4 py-3 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort("lastUsed")}
+                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                    >
+                      <span>Dernière util.</span>
+                      {renderSortIcon("lastUsed")}
+                    </button>
+                  </th>
                   <th className="px-4 py-3 font-medium">Source</th>
                   <th className="px-4 py-3 font-medium text-right">Actions</th>
                 </tr>
@@ -494,6 +531,32 @@ export function InventoryExplorer({
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-zinc-400">
                         {item.installDate ?? "—"}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs">
+                        {(() => {
+                          if (!item.lastUsedAt) {
+                            return <span className="text-zinc-600">—</span>;
+                          }
+                          const days = daysSinceIsoDate(item.lastUsedAt, Date.now());
+                          if (days !== null && days >= 90) {
+                            return (
+                              <span
+                                className="text-amber-300"
+                                title={`Inactif depuis ${days} jours`}
+                              >
+                                {item.lastUsedAt}
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              className="text-emerald-300"
+                              title={days !== null ? `Utilisé il y a ${days} j` : undefined}
+                            >
+                              {item.lastUsedAt}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3">
                         <Badge tone={isGame ? "emerald" : "neutral"}>

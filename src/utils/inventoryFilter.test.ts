@@ -126,4 +126,38 @@ describe("inventoryFilter", () => {
     expect(stats.driveBreakdown[0].drive).toBe("D:");
     expect(stats.topHeaviest[0].id).toBe("steam:900100");
   });
+
+  it("filters by recent, dormant and never-detected usage activity", () => {
+    const nowMs = Date.UTC(2026, 11, 2); // 2026-12-02
+    const itemsWithDormant: InstalledItem[] = [
+      ...SYNTHETIC_ITEMS,
+      {
+        ...SYNTHETIC_ITEMS[0],
+        id: "reg:hklm64:OldTool",
+        name: "Old Tool",
+        lastUsedAt: "2026-02-10",
+      },
+    ];
+
+    const recent = filterAndSortItems(
+      itemsWithDormant,
+      { ...DEFAULT_FILTER, activity: "recent_30d" },
+      nowMs,
+    );
+    expect(recent.map((i) => i.id)).toEqual(["steam:900100"]);
+
+    const dormant = filterAndSortItems(
+      itemsWithDormant,
+      { ...DEFAULT_FILTER, activity: "dormant_90d" },
+      nowMs,
+    );
+    expect(dormant.map((i) => i.id)).toEqual(["reg:hklm64:OldTool"]);
+
+    const never = filterAndSortItems(
+      itemsWithDormant,
+      { ...DEFAULT_FILTER, activity: "never_detected" },
+      nowMs,
+    );
+    expect(never.map((i) => i.id)).toEqual(["reg:hklm64:SynthEditor", "reg:hkcu:TinyTool"]);
+  });
 });
