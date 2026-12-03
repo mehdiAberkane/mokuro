@@ -7,6 +7,7 @@ pub mod models;
 pub mod privacy;
 pub mod scanners;
 pub mod settings;
+pub mod usage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -291,6 +292,8 @@ async fn scan_installed_programs(
             .unwrap_or_default();
 
         let mut items = scanners::scan_all_installed(&settings.custom_portable_dirs);
+        let usage_signals = usage::collect_local_usage_signals();
+        usage::enrich_items_with_usage(&mut items, &usage_signals, true);
         cache.apply_cached_sizes(&mut items, now_ms);
         if let Some(dir) = icon_cache_dir.as_deref() {
             apply_cached_icons(dir, &mut items);
