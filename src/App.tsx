@@ -30,6 +30,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ProgramsPage } from "./pages/ProgramsPage";
 import { GamesPage } from "./pages/GamesPage";
 import { StoragePage } from "./pages/StoragePage";
+import { LeftoversPage } from "./pages/LeftoversPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
@@ -411,6 +412,8 @@ export default function App() {
         );
       case "storage":
         return <StoragePage items={displayItems} onSelectItem={handleSelectItem} />;
+      case "leftovers":
+        return <LeftoversPage privacyMode={privacyMode} />;
       case "settings":
         return (
           <SettingsPage

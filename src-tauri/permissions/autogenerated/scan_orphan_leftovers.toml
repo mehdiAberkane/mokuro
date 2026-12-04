@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-orphan-leftovers"
+description = "Enables the scan_orphan_leftovers command without any pre-configured scope."
+commands.allow = ["scan_orphan_leftovers"]
+
+[[permission]]
+identifier = "deny-scan-orphan-leftovers"
+description = "Denies the scan_orphan_leftovers command without any pre-configured scope."
+commands.deny = ["scan_orphan_leftovers"]

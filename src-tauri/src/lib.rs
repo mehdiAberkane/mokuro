@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod cache;
 pub mod disk_size;
+pub mod footprint;
 pub mod fs_guard;
 pub mod icons;
 pub mod models;
@@ -18,6 +19,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use actions::{UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory};
 use cache::InventoryCache;
 use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
+use footprint::{
+    DEFAULT_MIN_ORPHAN_BYTES, FootprintRoots, ItemFootprint, OrphanScanReport, OrphanStore,
+    compute_item_footprint, open_orphan_directory, scan_orphan_leftovers as run_orphan_scan,
+    send_orphan_to_recycle_bin,
+};
 use icons::{IconTarget, apply_cached_icons, extract_icons_parallel};
 use models::{
     IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
@@ -73,6 +79,14 @@ impl InventoryStore {
             .read()
             .ok()
             .and_then(|map| map.get(item_id).cloned())
+    }
+
+    fn all(&self) -> Vec<InstalledItem> {
+        self.by_id
+            .read()
+            .ok()
+            .map(|map| map.values().cloned().collect())
+            .unwrap_or_default()
     }
 }
 
@@ -237,6 +251,87 @@ async fn execute_item_uninstall(
     })
     .await
     .map_err(|err| format!("Échec du lancement de la désinstallation : {err}"))?
+}
+
+#[tauri::command]
+async fn get_item_footprint(
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<ItemFootprint, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        let cancel = AtomicBool::new(false);
+        compute_item_footprint(&item, &roots, &cancel)
+    })
+    .await
+    .map_err(|err| format!("Échec du calcul de l'empreinte disque : {err}"))
+}
+
+#[tauri::command]
+async fn scan_orphan_leftovers(
+    store: State<'_, InventoryStore>,
+    orphan_store: State<'_, OrphanStore>,
+) -> Result<OrphanScanReport, String> {
+    let installed = store.all();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cancel = AtomicBool::new(false);
+        run_orphan_scan(
+            &installed,
+            &roots,
+            DEFAULT_MIN_ORPHAN_BYTES,
+            now_secs,
+            &cancel,
+        )
+    })
+    .await
+    .map_err(|err| format!("Échec de l'analyse des résidus orphelins : {err}"))?;
+
+    orphan_store.replace_all(&report.items);
+    Ok(report)
+}
+
+#[tauri::command]
+async fn open_orphan_location(
+    orphan_id: String,
+    orphan_store: State<'_, OrphanStore>,
+) -> Result<(), String> {
+    let orphan = orphan_store
+        .get(&orphan_id)
+        .ok_or_else(|| "Résidu introuvable dans l'analyse courante.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        open_orphan_directory(&orphan.path, &roots)
+    })
+    .await
+    .map_err(|err| format!("Échec d'ouverture du dossier résiduel : {err}"))?
+}
+
+#[tauri::command]
+async fn trash_orphan_leftover(
+    orphan_id: String,
+    orphan_store: State<'_, OrphanStore>,
+) -> Result<(), String> {
+    let orphan = orphan_store
+        .get(&orphan_id)
+        .ok_or_else(|| "Résidu introuvable dans l'analyse courante.".to_string())?;
+    let path = orphan.path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        send_orphan_to_recycle_bin(&path, &roots)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'envoi vers la Corbeille : {err}"))??;
+
+    orphan_store.remove(&orphan_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -503,6 +598,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(ScanCoordinator::default())
         .manage(InventoryStore::default())
+        .manage(OrphanStore::default())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -515,6 +611,10 @@ pub fn run() {
             open_item_location,
             inspect_item_uninstall,
             execute_item_uninstall,
+            get_item_footprint,
+            scan_orphan_leftovers,
+            open_orphan_location,
+            trash_orphan_leftover,
             get_cached_inventory,
             scan_installed_programs
         ])

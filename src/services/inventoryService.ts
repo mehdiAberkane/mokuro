@@ -4,7 +4,9 @@ import type {
   AppInfo,
   IconUpdateBatch,
   InventorySnapshot,
+  ItemFootprint,
   MokuroSettings,
+  OrphanScanReport,
   SizeUpdateBatch,
   UninstallPlan,
 } from "../types/inventory";
@@ -43,6 +45,22 @@ export async function inspectItemUninstall(itemId: string): Promise<UninstallPla
 
 export async function executeItemUninstall(itemId: string): Promise<void> {
   return invoke<void>("execute_item_uninstall", { itemId });
+}
+
+export async function getItemFootprint(itemId: string): Promise<ItemFootprint> {
+  return invoke<ItemFootprint>("get_item_footprint", { itemId });
+}
+
+export async function scanOrphanLeftovers(): Promise<OrphanScanReport> {
+  return invoke<OrphanScanReport>("scan_orphan_leftovers");
+}
+
+export async function openOrphanLocation(orphanId: string): Promise<void> {
+  return invoke<void>("open_orphan_location", { orphanId });
+}
+
+export async function trashOrphanLeftover(orphanId: string): Promise<void> {
+  return invoke<void>("trash_orphan_leftover", { orphanId });
 }
 
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {

@@ -1,4 +1,5 @@
 import {
+  FolderSearch,
   Gamepad2,
   HardDrive,
   LayoutDashboard,
@@ -22,6 +23,7 @@ const PRIMARY_NAV: NavEntry[] = [
   { id: "programs", label: "Logiciels", icon: Package, countKey: "programs" },
   { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
   { id: "storage", label: "Stockage", icon: HardDrive },
+  { id: "leftovers", label: "Résidus", icon: FolderSearch },
 ];
 
 interface SidebarProps {

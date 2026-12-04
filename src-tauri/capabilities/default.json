@@ -18,6 +18,10 @@
     "allow-scan-installed-programs",
     "allow-open-item-location",
     "allow-inspect-item-uninstall",
-    "allow-execute-item-uninstall"
+    "allow-execute-item-uninstall",
+    "allow-get-item-footprint",
+    "allow-scan-orphan-leftovers",
+    "allow-open-orphan-location",
+    "allow-trash-orphan-leftover"
   ]
 }

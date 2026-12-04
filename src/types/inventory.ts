@@ -32,6 +32,49 @@ export interface UninstallPlan {
   isSteamUri: boolean;
 }
 
+export type FootprintCategory =
+  | "appdata_roaming"
+  | "appdata_local"
+  | "program_data"
+  | "my_games"
+  | "steam_shadercache";
+
+export interface CompanionDir {
+  category: FootprintCategory;
+  label: string;
+  path: string;
+  sizeBytes: number;
+}
+
+export interface ItemFootprint {
+  itemId: string;
+  installBytes: number | null;
+  companionDirs: CompanionDir[];
+  companionTotalBytes: number;
+  combinedTotalBytes: number;
+}
+
+export type OrphanConfidence = "high" | "medium" | "low";
+
+export interface OrphanLeftover {
+  id: string;
+  name: string;
+  category: FootprintCategory;
+  path: string;
+  sizeBytes: number;
+  lastModifiedDate: string | null;
+  inactiveDays: number | null;
+  confidence: OrphanConfidence;
+  reason: string;
+}
+
+export interface OrphanScanReport {
+  items: OrphanLeftover[];
+  totalBytes: number;
+  highConfidenceCount: number;
+  scannedAtMs: number;
+}
+
 export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
 
 export interface InstalledItem {

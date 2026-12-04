@@ -1,4 +1,4 @@
-export type PageId = "dashboard" | "programs" | "games" | "storage" | "settings";
+export type PageId = "dashboard" | "programs" | "games" | "storage" | "leftovers" | "settings";
 
 export interface PageMeta {
   id: PageId;
@@ -31,6 +31,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Stockage",
     title: "Analyse du stockage",
     subtitle: "Répartition de l'espace disque par lecteur, catégorie et volume",
+  },
+  leftovers: {
+    id: "leftovers",
+    label: "Résidus",
+    title: "Résidus orphelins",
+    subtitle: "Dossiers AppData, ProgramData et My Games d'anciennes installations (Corbeille réversible)",
   },
   settings: {
     id: "settings",

@@ -17,9 +17,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { InstalledItem, UninstallPlan } from "../../types/inventory";
+import type { InstalledItem, ItemFootprint, UninstallPlan } from "../../types/inventory";
 import {
   executeItemUninstall,
+  getItemFootprint,
   inspectItemUninstall,
   openItemLocation,
 } from "../../services/inventoryService";
@@ -54,6 +55,8 @@ export function ItemDetailDrawer({
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [uninstallPlan, setUninstallPlan] = useState<UninstallPlan | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [footprint, setFootprint] = useState<ItemFootprint | null>(null);
+  const [footprintLoading, setFootprintLoading] = useState(false);
 
   const itemId = item?.id ?? null;
   const hasUninstallString = Boolean(item?.uninstallString);
@@ -74,14 +77,36 @@ export function ItemDetailDrawer({
   }, []);
 
   useEffect(() => {
+    let active = true;
     setActionError(null);
     setActionSuccess(null);
     setUninstallPlan(null);
     setActionBusy(false);
+    setFootprint(null);
+
+    if (itemId) {
+      setFootprintLoading(true);
+      getItemFootprint(itemId)
+        .then((fp) => {
+          if (active) setFootprint(fp);
+        })
+        .catch(() => {
+          // Hors contexte Tauri ou indisponible
+        })
+        .finally(() => {
+          if (active) setFootprintLoading(false);
+        });
+    } else {
+      setFootprintLoading(false);
+    }
 
     if (itemId && autoInspectUninstall && hasUninstallString) {
       void runInspectUninstall(itemId);
     }
+
+    return () => {
+      active = false;
+    };
   }, [itemId, autoInspectUninstall, hasUninstallString, runInspectUninstall]);
 
   useEffect(() => {
@@ -336,18 +361,54 @@ export function ItemDetailDrawer({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-3">
-                <p className="text-xs text-zinc-500">Taille sur disque</p>
+                <p className="text-xs text-zinc-500">Installation</p>
                 <p className="mt-1 text-base font-semibold text-white tabular-nums">
                   {formatBytes(item.sizeBytes)}
                 </p>
-              </div>
-              <div className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-3">
-                <p className="text-xs text-zinc-500">Précision</p>
-                <p className="mt-1 text-sm font-medium text-zinc-200">
+                <p className="mt-0.5 text-[11px] text-zinc-500">
                   {formatSizeSourceLabel(item.sizeSource)}
                 </p>
               </div>
+              <div className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-3">
+                <p className="text-xs text-zinc-500">Données &amp; Caches</p>
+                <p className="mt-1 text-base font-semibold text-sky-300 tabular-nums">
+                  {footprintLoading
+                    ? "Analyse…"
+                    : footprint
+                      ? formatBytes(footprint.companionTotalBytes)
+                      : "—"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-500">
+                  {footprint && footprint.companionDirs.length > 0
+                    ? `${footprint.companionDirs.length} dossier(s) · Total ${formatBytes(footprint.combinedTotalBytes)}`
+                    : "AppData / Shaders"}
+                </p>
+              </div>
             </div>
+
+            {footprint && footprint.companionDirs.length > 0 ? (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-xs text-zinc-500">Dossiers annexes associés</p>
+                <div className="space-y-1.5">
+                  {footprint.companionDirs.map((dir) => (
+                    <div
+                      key={dir.path}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/70 bg-surface-900/70 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-zinc-200">{dir.label}</div>
+                        <div className="truncate font-mono text-[11px] text-zinc-500">
+                          {displayText(dir.path)}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-semibold text-sky-300 tabular-nums">
+                        {formatBytes(dir.sizeBytes)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
