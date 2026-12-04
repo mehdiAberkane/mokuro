@@ -77,6 +77,15 @@ export interface OrphanScanReport {
 
 export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
 
+export type StartupImpact = "none" | "active" | "disabled";
+
+export interface StartupEntry {
+  name: string;
+  source: string;
+  command: string;
+  enabled: boolean;
+}
+
 export interface InstalledItem {
   id: string;
   name: string;
@@ -94,6 +103,8 @@ export interface InstalledItem {
   displayIcon: string | null;
   iconCachePath?: string | null;
   steamAppId: number | null;
+  startupImpact?: StartupImpact;
+  startupEntries?: StartupEntry[];
 }
 
 export interface InventorySnapshot {

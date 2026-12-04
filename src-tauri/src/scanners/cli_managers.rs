@@ -85,6 +85,8 @@ pub fn scan_scoop_apps_dir(apps_dir: &Path) -> Vec<InstalledItem> {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         });
     }
 
@@ -190,6 +192,8 @@ pub fn scan_chocolatey_lib_dir(lib_dir: &Path) -> Vec<InstalledItem> {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         });
     }
 
@@ -270,6 +274,8 @@ pub fn scan_cargo_home(cargo_home: &Path) -> Vec<InstalledItem> {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         });
     }
 

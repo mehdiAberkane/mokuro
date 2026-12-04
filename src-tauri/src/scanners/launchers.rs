@@ -142,6 +142,8 @@ pub fn parse_epic_manifest_item(
         display_icon,
         icon_cache_path: None,
         steam_app_id: None,
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
     })
 }
 
@@ -233,6 +235,8 @@ pub fn parse_gog_game_record(raw: RawGogGame, require_existing_dir: bool) -> Opt
         display_icon,
         icon_cache_path: None,
         steam_app_id: None,
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
     })
 }
 
@@ -305,6 +309,8 @@ pub fn parse_microsoft_game_config(
         display_icon,
         icon_cache_path: None,
         steam_app_id: None,
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
     })
 }
 
@@ -448,6 +454,8 @@ fn scan_riot_client() -> Vec<InstalledItem> {
                 display_icon: None,
                 icon_cache_path: None,
                 steam_app_id: None,
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             });
         }
     }
@@ -492,6 +500,8 @@ fn scan_itch_apps() -> Vec<InstalledItem> {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         });
     }
 
@@ -576,6 +586,8 @@ fn scan_windows_launcher_registries() -> Vec<InstalledItem> {
                 display_icon: None,
                 icon_cache_path: None,
                 steam_app_id: None,
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             });
         }
     }
@@ -614,6 +626,8 @@ fn scan_windows_launcher_registries() -> Vec<InstalledItem> {
                     display_icon: None,
                     icon_cache_path: None,
                     steam_app_id: None,
+                    startup_impact: Default::default(),
+                    startup_entries: Vec::new(),
                 });
             }
         }

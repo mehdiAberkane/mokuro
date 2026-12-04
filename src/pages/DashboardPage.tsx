@@ -38,7 +38,11 @@ export function DashboardPage({
     {
       label: "Logiciels",
       value: hasData ? String(stats.programsCount) : "—",
-      hint: hasData ? `${formatBytes(stats.programsBytes)} cumulés` : "Registre Windows 32 & 64 bits",
+      hint: hasData
+        ? stats.startupActiveCount > 0
+          ? `${formatBytes(stats.programsBytes)} · ${stats.startupActiveCount} au démarrage`
+          : `${formatBytes(stats.programsBytes)} cumulés`
+        : "Registre Windows 32 & 64 bits",
       icon: Package,
       accent: "text-indigo-400 bg-indigo-500/15",
     },

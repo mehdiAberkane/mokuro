@@ -300,6 +300,8 @@ pub fn parse_appx_package(raw: RawAppxPackage) -> Option<InstalledItem> {
         display_icon,
         icon_cache_path: None,
         steam_app_id: None,
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
     })
 }
 

@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
+  Zap,
 } from "lucide-react";
 import type { InstalledItem, ItemKind, ItemSource } from "../../types/inventory";
 import { openItemLocation } from "../../services/inventoryService";
@@ -24,6 +25,7 @@ import {
   type SizeBucket,
   type SortDirection,
   type SortField,
+  type StartupFilter,
   type ViewMode,
 } from "../../utils/inventoryFilter";
 import { daysSinceIsoDate } from "../../utils/storageAnalytics";
@@ -66,6 +68,13 @@ const ACTIVITY_FILTER_OPTIONS: Array<{ value: ActivityFilter; label: string }> =
   { value: "never_detected", label: "Non détectée" },
 ];
 
+const STARTUP_FILTER_OPTIONS: Array<{ value: StartupFilter; label: string }> = [
+  { value: "all", label: "Tout démarrage" },
+  { value: "active", label: "Actif au démarrage" },
+  { value: "disabled", label: "Démarrage désactivé" },
+  { value: "any", label: "Au démarrage (tous)" },
+];
+
 const SORT_OPTIONS: Array<{ value: SortField; label: string }> = [
   { value: "size", label: "Taille" },
   { value: "name", label: "Nom" },
@@ -91,6 +100,7 @@ export function InventoryExplorer({
   const [publisherFilter, setPublisherFilter] = useState<"all" | string>("all");
   const [sizeBucket, setSizeBucket] = useState<SizeBucket>("all");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
+  const [startupFilter, setStartupFilter] = useState<StartupFilter>("all");
   const [sortField, setSortField] = useState<SortField>("size");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [viewMode, setViewMode] = useState<ViewMode>("table");
@@ -149,6 +159,7 @@ export function InventoryExplorer({
         publisher: publisherFilter,
         sizeBucket,
         activity: activityFilter,
+        startup: startupFilter,
         sortField,
         sortDirection,
       }),
@@ -161,6 +172,7 @@ export function InventoryExplorer({
       publisherFilter,
       sizeBucket,
       activityFilter,
+      startupFilter,
       sortField,
       sortDirection,
     ],
@@ -177,7 +189,8 @@ export function InventoryExplorer({
     driveFilter !== "all" ||
     publisherFilter !== "all" ||
     sizeBucket !== "all" ||
-    activityFilter !== "all";
+    activityFilter !== "all" ||
+    startupFilter !== "all";
 
   const resetFilters = () => {
     if (!lockedKind) setKindFilter("all");
@@ -186,6 +199,7 @@ export function InventoryExplorer({
     setPublisherFilter("all");
     setSizeBucket("all");
     setActivityFilter("all");
+    setStartupFilter("all");
   };
 
   const toggleColumnSort = (field: SortField) => {
@@ -295,6 +309,19 @@ export function InventoryExplorer({
               className={selectClass}
             >
               {ACTIVITY_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrer par démarrage Windows"
+              value={startupFilter}
+              onChange={(e) => setStartupFilter(e.target.value as StartupFilter)}
+              className={selectClass}
+            >
+              {STARTUP_FILTER_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -503,7 +530,17 @@ export function InventoryExplorer({
                         <div className="flex items-center gap-3 min-w-0">
                           <ItemIcon item={item} size="md" />
                           <div className="min-w-0">
-                            <div className="truncate font-medium text-zinc-100">{item.name}</div>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="truncate font-medium text-zinc-100">
+                                {item.name}
+                              </span>
+                              {item.startupImpact === "active" ? (
+                                <Badge tone="amber" className="shrink-0 gap-1">
+                                  <Zap className="h-3 w-3" />
+                                  Actif au démarrage
+                                </Badge>
+                              ) : null}
+                            </div>
                             <div className="truncate text-xs text-zinc-500">
                               {item.publisher ?? item.installLocation ?? "—"}
                             </div>
@@ -640,9 +677,17 @@ export function InventoryExplorer({
                       </p>
                     </div>
                   </div>
-                  <Badge tone={isGame ? "emerald" : "neutral"} className="shrink-0">
-                    {formatSourceLabel(item.source)}
-                  </Badge>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {item.startupImpact === "active" ? (
+                      <Badge tone="amber" className="gap-1">
+                        <Zap className="h-3 w-3" />
+                        Démarrage
+                      </Badge>
+                    ) : null}
+                    <Badge tone={isGame ? "emerald" : "neutral"}>
+                      {formatSourceLabel(item.source)}
+                    </Badge>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-zinc-800/70 pt-2.5 text-xs">

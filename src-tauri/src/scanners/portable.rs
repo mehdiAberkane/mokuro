@@ -257,6 +257,8 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
                 display_icon,
                 icon_cache_path: None,
                 steam_app_id: None,
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             });
         } else if ft.is_file() {
             let is_exe = path
@@ -304,6 +306,8 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
                 display_icon,
                 icon_cache_path: None,
                 steam_app_id: None,
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             });
         }
     }

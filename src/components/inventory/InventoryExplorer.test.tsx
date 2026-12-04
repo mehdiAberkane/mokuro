@@ -105,4 +105,30 @@ describe("InventoryExplorer & ItemDetailDrawer", () => {
     expect(onRequestUninstall).toHaveBeenCalledWith(ITEMS[0]);
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it("displays startup impact badge and filters active startup items", async () => {
+    const user = userEvent.setup();
+    const withStartup: InstalledItem[] = [
+      { ...ITEMS[0], startupImpact: "active" },
+      { ...ITEMS[1], startupImpact: "none" },
+    ];
+
+    render(
+      <InventoryExplorer
+        items={withStartup}
+        searchQuery=""
+        selectedItemId={null}
+        onSelectItem={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText("Actif au démarrage").length).toBeGreaterThanOrEqual(1);
+
+    await user.selectOptions(
+      screen.getByLabelText("Filtrer par démarrage Windows"),
+      "active",
+    );
+    expect(screen.getByText("Mock Studio")).toBeTruthy();
+    expect(screen.queryByText("Star Forge")).toBeNull();
+  });
 });

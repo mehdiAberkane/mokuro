@@ -145,6 +145,8 @@ pub fn parse_registry_entry(
         display_icon,
         icon_cache_path: None,
         steam_app_id,
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
     })
 }
 

@@ -206,6 +206,8 @@ pub fn parse_app_manifest_acf(content: &str, steamapps_dir: &Path) -> Option<Ins
         display_icon: None,
         icon_cache_path: None,
         steam_app_id: Some(app_id),
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
     })
 }
 

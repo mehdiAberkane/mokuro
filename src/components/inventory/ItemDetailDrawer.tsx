@@ -16,6 +16,7 @@ import {
   Terminal,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import type { InstalledItem, ItemFootprint, UninstallPlan } from "../../types/inventory";
 import {
@@ -200,6 +201,14 @@ export function ItemDetailDrawer({
                 </Badge>
                 <Badge tone="neutral">{formatSourceLabel(item.source)}</Badge>
                 {item.version ? <Badge tone="sky">v{item.version}</Badge> : null}
+                {item.startupImpact === "active" ? (
+                  <Badge tone="amber" className="gap-1">
+                    <Zap className="h-3 w-3" />
+                    Actif au démarrage
+                  </Badge>
+                ) : item.startupImpact === "disabled" ? (
+                  <Badge tone="neutral">Démarrage désactivé</Badge>
+                ) : null}
               </div>
             </div>
           </div>
@@ -442,6 +451,52 @@ export function ItemDetailDrawer({
               </p>
             </div>
           </section>
+
+          {/* Startup Windows entries */}
+          {item.startupEntries && item.startupEntries.length > 0 ? (
+            <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  <Zap className="h-3.5 w-3.5 text-amber-400" />
+                  Démarrage Windows
+                </span>
+                <Badge tone={item.startupImpact === "active" ? "amber" : "neutral"}>
+                  {item.startupImpact === "active" ? "Actif" : "Désactivé"}
+                </Badge>
+              </div>
+              <div className="space-y-2">
+                {item.startupEntries.map((entry, idx) => {
+                  const sourceLabel =
+                    entry.source === "registry_run_hkcu"
+                      ? "Registre Run (Utilisateur)"
+                      : entry.source === "registry_run_hklm"
+                        ? "Registre Run (Machine)"
+                        : entry.source === "startup_folder"
+                          ? "Dossier Démarrage"
+                          : "Tâche planifiée";
+                  return (
+                    <div
+                      key={`${entry.source}-${entry.name}-${idx}`}
+                      className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-2.5 space-y-1 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-zinc-200">{entry.name}</span>
+                        <div className="flex items-center gap-1.5">
+                          <Badge tone="neutral">{sourceLabel}</Badge>
+                          <Badge tone={entry.enabled ? "amber" : "neutral"}>
+                            {entry.enabled ? "Activé" : "Désactivé"}
+                          </Badge>
+                        </div>
+                      </div>
+                      <p className="break-all font-mono text-[11px] text-zinc-400">
+                        {displayText(entry.command)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
 
           {/* Dates & Activity */}
           <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">

@@ -626,6 +626,8 @@ mod tests {
                 display_icon: None,
                 icon_cache_path: None,
                 steam_app_id: Some(730),
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             },
             InstalledItem {
                 id: "reg:hklm64:7-Zip".to_string(),
@@ -644,6 +646,8 @@ mod tests {
                 display_icon: Some("\"C:\\Program Files\\7-Zip\\7zFM.exe\",0".to_string()),
                 icon_cache_path: None,
                 steam_app_id: None,
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             },
             InstalledItem {
                 id: "launcher:epic:orion".to_string(),
@@ -662,6 +666,8 @@ mod tests {
                 display_icon: None,
                 icon_cache_path: None,
                 steam_app_id: None,
+                startup_impact: Default::default(),
+                startup_entries: Vec::new(),
             },
         ];
 

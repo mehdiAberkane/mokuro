@@ -604,6 +604,8 @@ mod tests {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         }
     }
 
