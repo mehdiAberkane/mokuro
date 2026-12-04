@@ -1054,6 +1054,8 @@ mod tests {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: Some(900_100),
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         };
 
         let cancel = AtomicBool::new(false);
@@ -1111,6 +1113,8 @@ mod tests {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         }];
 
         let now_secs = SystemTime::now()

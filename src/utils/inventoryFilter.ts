@@ -6,6 +6,7 @@ export type SortField = "name" | "size" | "installDate" | "lastUsed" | "publishe
 export type SortDirection = "asc" | "desc";
 export type SizeBucket = "all" | "gt_10gb" | "1gb_10gb" | "100mb_1gb" | "lt_100mb" | "unknown";
 export type ActivityFilter = "all" | "recent_30d" | "dormant_90d" | "never_detected";
+export type StartupFilter = "all" | "active" | "disabled" | "any";
 
 export interface InventoryFilterState {
   searchQuery: string;
@@ -15,6 +16,7 @@ export interface InventoryFilterState {
   publisher: "all" | string;
   sizeBucket: SizeBucket;
   activity?: ActivityFilter;
+  startup?: StartupFilter;
   sortField: SortField;
   sortDirection: SortDirection;
 }
@@ -34,6 +36,7 @@ export interface InventoryStats {
   programsBytes: number;
   gamesBytes: number;
   exactSizedCount: number;
+  startupActiveCount: number;
   driveBreakdown: DriveBreakdown[];
   topHeaviest: InstalledItem[];
 }
@@ -102,6 +105,14 @@ function matchesActivityFilter(
   return days >= 90;
 }
 
+function matchesStartupFilter(item: InstalledItem, startup: StartupFilter): boolean {
+  if (startup === "all") return true;
+  const impact = item.startupImpact ?? "none";
+  if (startup === "active") return impact === "active";
+  if (startup === "disabled") return impact === "disabled";
+  return impact === "active" || impact === "disabled";
+}
+
 export function filterAndSortItems(
   items: InstalledItem[],
   filter: InventoryFilterState,
@@ -109,6 +120,7 @@ export function filterAndSortItems(
 ): InstalledItem[] {
   const q = filter.searchQuery.trim().toLowerCase();
   const activity = filter.activity ?? "all";
+  const startup = filter.startup ?? "all";
 
   const filtered = items.filter((item) => {
     if (filter.kind !== "all" && item.kind !== filter.kind) return false;
@@ -117,6 +129,7 @@ export function filterAndSortItems(
     if (filter.publisher !== "all" && item.publisher !== filter.publisher) return false;
     if (!matchesSizeBucket(item.sizeBytes, filter.sizeBucket)) return false;
     if (!matchesActivityFilter(item, activity, nowMs)) return false;
+    if (!matchesStartupFilter(item, startup)) return false;
 
     if (q) {
       const haystack = [
@@ -188,6 +201,7 @@ export function computeInventoryStats(items: InstalledItem[]): InventoryStats {
   let programsBytes = 0;
   let gamesBytes = 0;
   let exactSizedCount = 0;
+  let startupActiveCount = 0;
 
   const byDrive = new Map<string, { count: number; totalBytes: number }>();
 
@@ -203,6 +217,9 @@ export function computeInventoryStats(items: InstalledItem[]): InventoryStats {
 
     if (item.sizeSource === "disk_exact" || item.sizeSource === "steam_manifest") {
       exactSizedCount += 1;
+    }
+    if (item.startupImpact === "active") {
+      startupActiveCount += 1;
     }
 
     const driveKey = item.drive ?? "Non localisé";
@@ -236,6 +253,7 @@ export function computeInventoryStats(items: InstalledItem[]): InventoryStats {
     programsBytes,
     gamesBytes,
     exactSizedCount,
+    startupActiveCount,
     driveBreakdown,
     topHeaviest,
   };

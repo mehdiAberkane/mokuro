@@ -35,6 +35,24 @@ pub enum SizeSource {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupImpact {
+    #[default]
+    None,
+    Active,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupEntry {
+    pub name: String,
+    pub source: String,
+    pub command: String,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledItem {
@@ -55,6 +73,10 @@ pub struct InstalledItem {
     #[serde(default)]
     pub icon_cache_path: Option<String>,
     pub steam_app_id: Option<u32>,
+    #[serde(default)]
+    pub startup_impact: StartupImpact,
+    #[serde(default)]
+    pub startup_entries: Vec<StartupEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

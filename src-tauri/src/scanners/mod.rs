@@ -246,6 +246,8 @@ mod tests {
             display_icon: Some("C:\\Program Files (x86)\\Steam\\steam\\games\\cs2.ico".to_string()),
             icon_cache_path: None,
             steam_app_id: Some(730),
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         };
 
         let steam_game = InstalledItem {
@@ -267,6 +269,8 @@ mod tests {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: Some(730),
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         };
 
         let other_app = InstalledItem {
@@ -286,6 +290,8 @@ mod tests {
             display_icon: None,
             icon_cache_path: None,
             steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
         };
 
         let merged = merge_registry_and_steam(vec![reg_game, other_app], vec![steam_game]);

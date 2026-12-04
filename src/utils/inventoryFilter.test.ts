@@ -160,4 +160,25 @@ describe("inventoryFilter", () => {
     );
     expect(never.map((i) => i.id)).toEqual(["reg:hklm64:SynthEditor", "reg:hkcu:TinyTool"]);
   });
+
+  it("filters by Windows startup impact and counts active startup apps", () => {
+    const withStartup: InstalledItem[] = [
+      { ...SYNTHETIC_ITEMS[0], startupImpact: "active" },
+      { ...SYNTHETIC_ITEMS[1], startupImpact: "disabled" },
+      { ...SYNTHETIC_ITEMS[2], startupImpact: "none" },
+    ];
+
+    expect(
+      filterAndSortItems(withStartup, { ...DEFAULT_FILTER, startup: "active" }).map((i) => i.id),
+    ).toEqual(["reg:hklm64:SynthEditor"]);
+    expect(
+      filterAndSortItems(withStartup, { ...DEFAULT_FILTER, startup: "disabled" }).map((i) => i.id),
+    ).toEqual(["steam:900100"]);
+    expect(
+      filterAndSortItems(withStartup, { ...DEFAULT_FILTER, startup: "any" }).map((i) => i.id),
+    ).toEqual(["steam:900100", "reg:hklm64:SynthEditor"]);
+
+    const stats = computeInventoryStats(withStartup);
+    expect(stats.startupActiveCount).toBe(1);
+  });
 });

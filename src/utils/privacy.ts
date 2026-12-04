@@ -22,5 +22,9 @@ export function anonymizeInstalledItem(item: InstalledItem): InstalledItem {
     installLocation: item.installLocation ? anonymizePathText(item.installLocation) : null,
     uninstallString: item.uninstallString ? anonymizePathText(item.uninstallString) : null,
     displayIcon: item.displayIcon ? anonymizePathText(item.displayIcon) : null,
+    startupEntries: item.startupEntries?.map((entry) => ({
+      ...entry,
+      command: anonymizePathText(entry.command),
+    })),
   };
 }
