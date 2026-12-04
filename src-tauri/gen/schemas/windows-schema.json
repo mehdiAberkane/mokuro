@@ -207,6 +207,12 @@
           "markdownDescription": "Enables the get_cached_inventory command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_item_footprint command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-item-footprint",
+          "markdownDescription": "Enables the get_item_footprint command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-settings",
@@ -225,6 +231,12 @@
           "markdownDescription": "Enables the open_item_location command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_orphan_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-orphan-location",
+          "markdownDescription": "Enables the open_orphan_location command without any pre-configured scope."
+        },
+        {
           "description": "Enables the remove_portable_dir command without any pre-configured scope.",
           "type": "string",
           "const": "allow-remove-portable-dir",
@@ -237,10 +249,22 @@
           "markdownDescription": "Enables the scan_installed_programs command without any pre-configured scope."
         },
         {
+          "description": "Enables the scan_orphan_leftovers command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-orphan-leftovers",
+          "markdownDescription": "Enables the scan_orphan_leftovers command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_privacy_mode command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-privacy-mode",
           "markdownDescription": "Enables the set_privacy_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the trash_orphan_leftover command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-trash-orphan-leftover",
+          "markdownDescription": "Enables the trash_orphan_leftover command without any pre-configured scope."
         },
         {
           "description": "Denies the add_portable_dir command without any pre-configured scope.",
@@ -273,6 +297,12 @@
           "markdownDescription": "Denies the get_cached_inventory command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_item_footprint command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-item-footprint",
+          "markdownDescription": "Denies the get_item_footprint command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_settings command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-settings",
@@ -291,6 +321,12 @@
           "markdownDescription": "Denies the open_item_location command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_orphan_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-orphan-location",
+          "markdownDescription": "Denies the open_orphan_location command without any pre-configured scope."
+        },
+        {
           "description": "Denies the remove_portable_dir command without any pre-configured scope.",
           "type": "string",
           "const": "deny-remove-portable-dir",
@@ -303,10 +339,22 @@
           "markdownDescription": "Denies the scan_installed_programs command without any pre-configured scope."
         },
         {
+          "description": "Denies the scan_orphan_leftovers command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-orphan-leftovers",
+          "markdownDescription": "Denies the scan_orphan_leftovers command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_privacy_mode command without any pre-configured scope.",
           "type": "string",
           "const": "deny-set-privacy-mode",
           "markdownDescription": "Denies the set_privacy_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the trash_orphan_leftover command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-trash-orphan-leftover",
+          "markdownDescription": "Denies the trash_orphan_leftover command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

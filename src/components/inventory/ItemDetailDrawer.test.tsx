@@ -7,11 +7,26 @@ import { ItemDetailDrawer } from "./ItemDetailDrawer";
 const mockOpenItemLocation = vi.fn();
 const mockInspectItemUninstall = vi.fn();
 const mockExecuteItemUninstall = vi.fn();
+const mockGetItemFootprint = vi.fn().mockResolvedValue({
+  itemId: "reg:hklm64:MockStudio",
+  installBytes: 512 * 1024 * 1024,
+  companionDirs: [
+    {
+      category: "appdata_roaming",
+      label: "AppData Roaming",
+      path: "C:\\Users\\Alice\\AppData\\Roaming\\MockStudio",
+      sizeBytes: 24 * 1024 * 1024,
+    },
+  ],
+  companionTotalBytes: 24 * 1024 * 1024,
+  combinedTotalBytes: 536 * 1024 * 1024,
+});
 
 vi.mock("../../services/inventoryService", () => ({
   openItemLocation: (...args: unknown[]) => mockOpenItemLocation(...args),
   inspectItemUninstall: (...args: unknown[]) => mockInspectItemUninstall(...args),
   executeItemUninstall: (...args: unknown[]) => mockExecuteItemUninstall(...args),
+  getItemFootprint: (...args: unknown[]) => mockGetItemFootprint(...args),
 }));
 
 const ITEM: InstalledItem = {

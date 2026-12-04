@@ -11,6 +11,10 @@ fn main() {
         "open_item_location",
         "inspect_item_uninstall",
         "execute_item_uninstall",
+        "get_item_footprint",
+        "scan_orphan_leftovers",
+        "open_orphan_location",
+        "trash_orphan_leftover",
     ]);
 
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))
