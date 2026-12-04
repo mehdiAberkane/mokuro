@@ -651,7 +651,6 @@ async fn scan_installed_programs(
     Ok(snapshot)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(ScanCoordinator::default())

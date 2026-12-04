@@ -26,6 +26,7 @@ import {
 import { AppShell } from "./components/layout/AppShell";
 import { ItemDetailDrawer } from "./components/inventory/ItemDetailDrawer";
 import { Button } from "./components/ui/Button";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProgramsPage } from "./pages/ProgramsPage";
 import { GamesPage } from "./pages/GamesPage";
@@ -489,7 +490,9 @@ export default function App() {
             Impossible de scanner le système : {scanError}
           </div>
         ) : null}
-        {renderPage()}
+        <ErrorBoundary key={activePage} onReset={() => void runScan()}>
+          {renderPage()}
+        </ErrorBoundary>
       </AppShell>
 
       <ItemDetailDrawer
