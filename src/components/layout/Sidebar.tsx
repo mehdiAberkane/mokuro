@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   FolderSearch,
   Gamepad2,
   HardDrive,
@@ -23,6 +24,7 @@ const PRIMARY_NAV: NavEntry[] = [
   { id: "programs", label: "Logiciels", icon: Package, countKey: "programs" },
   { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
   { id: "storage", label: "Stockage", icon: HardDrive },
+  { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
   { id: "leftovers", label: "Résidus", icon: FolderSearch },
 ];
 

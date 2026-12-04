@@ -22,6 +22,9 @@
     "allow-get-item-footprint",
     "allow-scan-orphan-leftovers",
     "allow-open-orphan-location",
-    "allow-trash-orphan-leftover"
+    "allow-trash-orphan-leftover",
+    "allow-verify-item-signature",
+    "allow-check-winget-updates",
+    "allow-upgrade-winget-package"
   ]
 }

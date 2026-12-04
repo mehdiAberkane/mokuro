@@ -21,6 +21,7 @@ import { openItemLocation } from "../../services/inventoryService";
 import {
   extractFilterFacets,
   filterAndSortItems,
+  isItemObsolete,
   type ActivityFilter,
   type SizeBucket,
   type SortDirection,
@@ -65,6 +66,7 @@ const ACTIVITY_FILTER_OPTIONS: Array<{ value: ActivityFilter; label: string }> =
   { value: "all", label: "Toute activité" },
   { value: "recent_30d", label: "Actifs (< 30 j)" },
   { value: "dormant_90d", label: "Dormants (≥ 90 j)" },
+  { value: "obsolete_2y", label: "Obsolètes (> 2 ans)" },
   { value: "never_detected", label: "Non détectée" },
 ];
 
@@ -566,8 +568,23 @@ export function InventoryExplorer({
                           <span className="text-xs text-zinc-600">—</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-zinc-400">
-                        {item.installDate ?? "—"}
+                      <td className="px-4 py-3 font-mono text-xs">
+                        {item.installDate ? (
+                          <span
+                            className={
+                              isItemObsolete(item) ? "text-amber-300" : "text-zinc-400"
+                            }
+                            title={
+                              isItemObsolete(item)
+                                ? "Non mis à jour depuis plus de 2 ans"
+                                : undefined
+                            }
+                          >
+                            {item.installDate}
+                          </span>
+                        ) : (
+                          <span className="text-zinc-600">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs">
                         {(() => {

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
+  AuthenticodeInfo,
   IconUpdateBatch,
   InventorySnapshot,
   ItemFootprint,
@@ -9,6 +10,8 @@ import type {
   OrphanScanReport,
   SizeUpdateBatch,
   UninstallPlan,
+  WingetUpdatesReport,
+  WingetUpgradeResult,
 } from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -61,6 +64,18 @@ export async function openOrphanLocation(orphanId: string): Promise<void> {
 
 export async function trashOrphanLeftover(orphanId: string): Promise<void> {
   return invoke<void>("trash_orphan_leftover", { orphanId });
+}
+
+export async function verifyItemSignature(itemId: string): Promise<AuthenticodeInfo> {
+  return invoke<AuthenticodeInfo>("verify_item_signature", { itemId });
+}
+
+export async function checkWingetUpdates(): Promise<WingetUpdatesReport> {
+  return invoke<WingetUpdatesReport>("check_winget_updates");
+}
+
+export async function upgradeWingetPackage(packageId: string): Promise<WingetUpgradeResult> {
+  return invoke<WingetUpgradeResult>("upgrade_winget_package", { packageId });
 }
 
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {

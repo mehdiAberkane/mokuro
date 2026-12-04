@@ -1,0 +1,86 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { InstalledItem } from "../types/inventory";
+import { UpdatesPage } from "./UpdatesPage";
+
+const mockCheckWinget = vi.fn();
+const mockUpgradeWinget = vi.fn();
+
+vi.mock("../services/inventoryService", () => ({
+  checkWingetUpdates: () => mockCheckWinget(),
+  upgradeWingetPackage: (...args: unknown[]) => mockUpgradeWinget(...args),
+}));
+
+const ITEMS: InstalledItem[] = [
+  {
+    id: "reg:hklm64:7-Zip",
+    name: "7-Zip",
+    kind: "program",
+    source: "registry_hklm_64",
+    publisher: "Igor Pavlov",
+    version: "24.08",
+    installLocation: "C:\\Program Files\\7-Zip",
+    drive: "C:",
+    sizeBytes: 6 * 1024 * 1024,
+    sizeSource: "disk_exact",
+    installDate: "2022-01-15", // > 2 ans -> obsolète
+    lastUsedAt: null,
+    uninstallString: "C:\\Program Files\\7-Zip\\Uninstall.exe",
+    displayIcon: null,
+    steamAppId: null,
+  },
+];
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("UpdatesPage", () => {
+  it("lists obsolete programs, fetches winget updates, and upgrades on demand", async () => {
+    const user = userEvent.setup();
+    const onSelectItem = vi.fn();
+    const onRefresh = vi.fn();
+
+    mockCheckWinget.mockResolvedValueOnce({
+      wingetAvailable: true,
+      updates: [
+        {
+          name: "7-Zip 24.08",
+          packageId: "7zip.7zip",
+          currentVersion: "24.08",
+          availableVersion: "24.09",
+          source: "winget",
+          matchedItemId: "reg:hklm64:7-Zip",
+        },
+      ],
+      checkedAtMs: 1_796_300_000_000,
+      error: null,
+    });
+    mockUpgradeWinget.mockResolvedValueOnce({
+      packageId: "7zip.7zip",
+      success: true,
+      message: "7zip.7zip a été mis à jour avec succès.",
+    });
+
+    render(
+      <UpdatesPage
+        items={ITEMS}
+        onSelectItem={onSelectItem}
+        onRefreshInventory={onRefresh}
+      />,
+    );
+
+    // 7-Zip installé en 2022 apparaît d'emblée comme obsolète (> 2 ans)
+    expect(screen.getByText("7-Zip")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
+    expect(await screen.findByText("7zip.7zip")).toBeTruthy();
+    expect(screen.getByText("24.09")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Mettre à jour" }));
+    expect(mockUpgradeWinget).toHaveBeenCalledWith("7zip.7zip");
+    expect(await screen.findByText("7zip.7zip a été mis à jour avec succès.")).toBeTruthy();
+  });
+});
