@@ -12,19 +12,28 @@ import {
   Info,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
+  ShieldQuestion,
   Tag,
   Terminal,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
-import type { InstalledItem, ItemFootprint, UninstallPlan } from "../../types/inventory";
+import type {
+  AuthenticodeInfo,
+  InstalledItem,
+  ItemFootprint,
+  UninstallPlan,
+} from "../../types/inventory";
 import {
   executeItemUninstall,
   getItemFootprint,
   inspectItemUninstall,
   openItemLocation,
+  verifyItemSignature,
 } from "../../services/inventoryService";
+import { isItemObsolete } from "../../utils/inventoryFilter";
 import { anonymizePathText } from "../../utils/privacy";
 import { formatItemSummary } from "../../utils/itemClipboard";
 import { Badge } from "../ui/Badge";
@@ -58,6 +67,8 @@ export function ItemDetailDrawer({
   const [actionBusy, setActionBusy] = useState(false);
   const [footprint, setFootprint] = useState<ItemFootprint | null>(null);
   const [footprintLoading, setFootprintLoading] = useState(false);
+  const [signature, setSignature] = useState<AuthenticodeInfo | null>(null);
+  const [signatureLoading, setSignatureLoading] = useState(false);
 
   const itemId = item?.id ?? null;
   const hasUninstallString = Boolean(item?.uninstallString);
@@ -84,6 +95,7 @@ export function ItemDetailDrawer({
     setUninstallPlan(null);
     setActionBusy(false);
     setFootprint(null);
+    setSignature(null);
 
     if (itemId) {
       setFootprintLoading(true);
@@ -97,8 +109,21 @@ export function ItemDetailDrawer({
         .finally(() => {
           if (active) setFootprintLoading(false);
         });
+
+      setSignatureLoading(true);
+      verifyItemSignature(itemId)
+        .then((sig) => {
+          if (active) setSignature(sig);
+        })
+        .catch(() => {
+          // Hors contexte Tauri ou indisponible
+        })
+        .finally(() => {
+          if (active) setSignatureLoading(false);
+        });
     } else {
       setFootprintLoading(false);
+      setSignatureLoading(false);
     }
 
     if (itemId && autoInspectUninstall && hasUninstallString) {
@@ -450,6 +475,58 @@ export function ItemDetailDrawer({
                 {item.installLocation ?? "Emplacement non renseigné"}
               </p>
             </div>
+          </section>
+
+          {/* Authenticode signature & obsolescence */}
+          <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                {signature?.status === "valid" ? (
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                ) : signature?.status === "invalid" ? (
+                  <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+                ) : (
+                  <ShieldQuestion className="h-3.5 w-3.5 text-amber-400" />
+                )}
+                Signature Authenticode
+              </span>
+              {signatureLoading ? (
+                <Badge tone="neutral">Vérification…</Badge>
+              ) : signature?.status === "valid" ? (
+                <Badge tone="emerald">Signé &amp; vérifié</Badge>
+              ) : signature?.status === "unsigned" ? (
+                <Badge tone="amber">Non signé</Badge>
+              ) : signature?.status === "invalid" ? (
+                <Badge tone="rose">Signature invalide</Badge>
+              ) : (
+                <Badge tone="neutral">Indisponible</Badge>
+              )}
+            </div>
+
+            {signature ? (
+              <div className="space-y-1 text-xs">
+                {signature.signer ? (
+                  <p className="text-zinc-200">
+                    Signataire : <strong className="font-medium text-white">{signature.signer}</strong>
+                  </p>
+                ) : null}
+                <p className="text-zinc-400">{signature.detail}</p>
+                {signature.binaryPath ? (
+                  <p className="truncate font-mono text-[11px] text-zinc-500">
+                    {displayText(signature.binaryPath)}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {isItemObsolete(item) ? (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>
+                  Ce programme n&apos;a pas été mis à jour depuis plus de 2 ans ({item.installDate}).
+                </span>
+              </div>
+            ) : null}
           </section>
 
           {/* Startup Windows entries */}

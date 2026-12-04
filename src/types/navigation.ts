@@ -1,4 +1,11 @@
-export type PageId = "dashboard" | "programs" | "games" | "storage" | "leftovers" | "settings";
+export type PageId =
+  | "dashboard"
+  | "programs"
+  | "games"
+  | "storage"
+  | "leftovers"
+  | "updates"
+  | "settings";
 
 export interface PageMeta {
   id: PageId;
@@ -37,6 +44,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Résidus",
     title: "Résidus orphelins",
     subtitle: "Dossiers AppData, ProgramData et My Games d'anciennes installations (Corbeille réversible)",
+  },
+  updates: {
+    id: "updates",
+    label: "Mises à jour",
+    title: "Centre de mises à jour & Obsolescence",
+    subtitle: "Mises à jour logicielles via winget et détection des programmes non mis à jour depuis plus de 2 ans",
   },
   settings: {
     id: "settings",

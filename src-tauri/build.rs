@@ -15,6 +15,9 @@ fn main() {
         "scan_orphan_leftovers",
         "open_orphan_location",
         "trash_orphan_leftover",
+        "verify_item_signature",
+        "check_winget_updates",
+        "upgrade_winget_package",
     ]);
 
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))

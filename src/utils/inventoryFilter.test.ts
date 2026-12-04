@@ -181,4 +181,24 @@ describe("inventoryFilter", () => {
     const stats = computeInventoryStats(withStartup);
     expect(stats.startupActiveCount).toBe(1);
   });
+
+  it("identifies obsolete programs older than 2 years", () => {
+    const nowMs = Date.UTC(2026, 11, 2);
+    const itemsWithOld: InstalledItem[] = [
+      ...SYNTHETIC_ITEMS,
+      {
+        ...SYNTHETIC_ITEMS[0],
+        id: "reg:hklm64:LegacyApp",
+        name: "Legacy App",
+        installDate: "2023-05-01",
+      },
+    ];
+
+    const obsolete = filterAndSortItems(
+      itemsWithOld,
+      { ...DEFAULT_FILTER, activity: "obsolete_2y" },
+      nowMs,
+    );
+    expect(obsolete.map((i) => i.id)).toEqual(["reg:hklm64:LegacyApp"]);
+  });
 });

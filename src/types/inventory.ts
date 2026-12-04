@@ -75,6 +75,38 @@ export interface OrphanScanReport {
   scannedAtMs: number;
 }
 
+export type SignatureStatus = "valid" | "unsigned" | "invalid" | "unavailable";
+
+export interface AuthenticodeInfo {
+  itemId: string;
+  binaryPath: string | null;
+  status: SignatureStatus;
+  signer: string | null;
+  detail: string;
+}
+
+export interface WingetPackageUpdate {
+  name: string;
+  packageId: string;
+  currentVersion: string;
+  availableVersion: string;
+  source: string;
+  matchedItemId: string | null;
+}
+
+export interface WingetUpdatesReport {
+  wingetAvailable: boolean;
+  updates: WingetPackageUpdate[];
+  checkedAtMs: number;
+  error: string | null;
+}
+
+export interface WingetUpgradeResult {
+  packageId: string;
+  success: boolean;
+  message: string;
+}
+
 export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
 
 export type StartupImpact = "none" | "active" | "disabled";

@@ -21,12 +21,20 @@ const mockGetItemFootprint = vi.fn().mockResolvedValue({
   companionTotalBytes: 24 * 1024 * 1024,
   combinedTotalBytes: 536 * 1024 * 1024,
 });
+const mockVerifyItemSignature = vi.fn().mockResolvedValue({
+  itemId: "reg:hklm64:MockStudio",
+  binaryPath: "C:\\Program Files\\Mock Studio\\studio.exe",
+  status: "valid",
+  signer: "MockCorp Inc.",
+  detail: "Signature Authenticode valide et approuvée par Windows.",
+});
 
 vi.mock("../../services/inventoryService", () => ({
   openItemLocation: (...args: unknown[]) => mockOpenItemLocation(...args),
   inspectItemUninstall: (...args: unknown[]) => mockInspectItemUninstall(...args),
   executeItemUninstall: (...args: unknown[]) => mockExecuteItemUninstall(...args),
   getItemFootprint: (...args: unknown[]) => mockGetItemFootprint(...args),
+  verifyItemSignature: (...args: unknown[]) => mockVerifyItemSignature(...args),
 }));
 
 const ITEM: InstalledItem = {

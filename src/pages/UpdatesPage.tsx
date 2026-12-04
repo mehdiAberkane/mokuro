@@ -1,0 +1,332 @@
+import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowUpCircle,
+  Check,
+  ExternalLink,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import type {
+  InstalledItem,
+  WingetPackageUpdate,
+  WingetUpdatesReport,
+} from "../types/inventory";
+import {
+  checkWingetUpdates,
+  upgradeWingetPackage,
+} from "../services/inventoryService";
+import { isItemObsolete } from "../utils/inventoryFilter";
+import { daysSinceIsoDate } from "../utils/storageAnalytics";
+import { formatBytes } from "../utils/format";
+import { Card } from "../components/ui/Card";
+import { Badge } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { ItemIcon } from "../components/inventory/ItemIcon";
+
+interface UpdatesPageProps {
+  items: InstalledItem[];
+  onSelectItem: (item: InstalledItem) => void;
+  onRefreshInventory: () => void;
+}
+
+export function UpdatesPage({
+  items,
+  onSelectItem,
+  onRefreshInventory,
+}: UpdatesPageProps) {
+  const [report, setReport] = useState<WingetUpdatesReport | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [upgradingId, setUpgradingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const itemsById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items],
+  );
+
+  const obsoleteItems = useMemo(() => {
+    const nowMs = Date.now();
+    return items
+      .filter((item) => isItemObsolete(item, nowMs))
+      .map((item) => ({
+        item,
+        ageDays: daysSinceIsoDate(item.installDate, nowMs) ?? 730,
+      }))
+      .sort((a, b) => b.ageDays - a.ageDays || (b.item.sizeBytes ?? 0) - (a.item.sizeBytes ?? 0));
+  }, [items]);
+
+  const runCheck = async () => {
+    setChecking(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await checkWingetUpdates();
+      setReport(res);
+      if (res.error) {
+        setError(res.error);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleUpgrade = async (pkg: WingetPackageUpdate) => {
+    setUpgradingId(pkg.packageId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await upgradeWingetPackage(pkg.packageId);
+      if (res.success) {
+        setReport((prev) =>
+          prev
+            ? {
+                ...prev,
+                updates: prev.updates.filter((u) => u.packageId !== pkg.packageId),
+              }
+            : prev,
+        );
+        setNotice(res.message);
+      } else {
+        setError(`${pkg.name} : ${res.message}`);
+      }
+    } catch (err) {
+      setError(`${pkg.name} : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpgradingId(null);
+    }
+  };
+
+  const matchedCount = useMemo(
+    () => report?.updates.filter((u) => u.matchedItemId !== null).length ?? 0,
+    [report],
+  );
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header card */}
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <ArrowUpCircle className="h-4 w-4 text-indigo-400" />
+              <h2 className="text-base font-semibold text-white">
+                Centre de mises à jour logicielles (winget)
+              </h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Interroge <code className="font-mono text-zinc-300">winget</code> de manière
+              asynchrone sans shell pour repérer les logiciels obsolètes (
+              <code className="font-mono text-zinc-300">vActuelle → vCible</code>) et lancer la mise
+              à jour à la demande.
+            </p>
+          </div>
+
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={checking || upgradingId !== null}
+            onClick={() => void runCheck()}
+          >
+            <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
+            <span>
+              {checking
+                ? "Vérification winget…"
+                : report
+                  ? "Revérifier (winget)"
+                  : "Rechercher les mises à jour"}
+            </span>
+          </Button>
+        </div>
+      </Card>
+
+      {error ? (
+        <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <p>{error}</p>
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <p>{notice}</p>
+          </div>
+          <Button variant="secondary" size="sm" onClick={onRefreshInventory}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Rafraîchir l&apos;inventaire</span>
+          </Button>
+        </div>
+      ) : null}
+
+      {/* KPIs */}
+      <section className="grid gap-4 sm:grid-cols-3" aria-label="Synthèse mises à jour">
+        <Card className="p-5">
+          <p className="text-xs font-medium text-zinc-400">Mises à jour winget</p>
+          <p className="mt-2 text-2xl font-semibold text-white tabular-nums">
+            {report ? report.updates.length : "—"}
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            {report
+              ? `${matchedCount} reliée(s) à votre inventaire`
+              : "Lancez une vérification winget"}
+          </p>
+        </Card>
+
+        <Card className="p-5">
+          <p className="text-xs font-medium text-zinc-400">Logiciels obsolètes (&gt; 2 ans)</p>
+          <p className="mt-2 text-2xl font-semibold text-amber-300 tabular-nums">
+            {obsoleteItems.length}
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            Date d&apos;installation antérieure à 730 jours
+          </p>
+        </Card>
+
+        <Card className="p-5">
+          <p className="text-xs font-medium text-zinc-400">Vérification Authenticode</p>
+          <p className="mt-2 text-sm font-semibold text-emerald-300">WinVerifyTrust actif</p>
+          <p className="mt-1 text-xs text-zinc-500">
+            Ouvrez la fiche d&apos;un programme pour inspecter sa signature numérique
+          </p>
+        </Card>
+      </section>
+
+      {/* Winget Updates List */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold text-white">Mises à jour détectées par winget</h3>
+        {!report ? (
+          <EmptyState
+            icon={ArrowUpCircle}
+            title="Vérifiez vos logiciels avec winget"
+            description="Cliquez sur « Rechercher les mises à jour » pour comparer les versions installées avec le catalogue officiel winget."
+            action={
+              <Button variant="primary" size="sm" disabled={checking} onClick={() => void runCheck()}>
+                <RefreshCw className="h-4 w-4" />
+                <span>Lancer la vérification winget</span>
+              </Button>
+            }
+          />
+        ) : report.updates.length === 0 ? (
+          <EmptyState
+            icon={ShieldCheck}
+            title="Tous vos paquets winget sont à jour"
+            description="Aucune mise à jour en attente n'a été remontée par winget."
+          />
+        ) : (
+          <div className="space-y-2.5">
+            {report.updates.map((pkg) => {
+              const matchedItem = pkg.matchedItemId
+                ? (itemsById.get(pkg.matchedItemId) ?? null)
+                : null;
+              const isUpgrading = upgradingId === pkg.packageId;
+
+              return (
+                <Card key={pkg.packageId} className="p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      {matchedItem ? <ItemIcon item={matchedItem} size="sm" /> : null}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-white">
+                            {pkg.name}
+                          </span>
+                          <Badge tone="neutral">{pkg.source}</Badge>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                          <code className="font-mono text-zinc-500">{pkg.packageId}</code>
+                          <span className="inline-flex items-center gap-1.5 font-mono">
+                            <span className="text-zinc-400">{pkg.currentVersion}</span>
+                            <ArrowRight className="h-3 w-3 text-indigo-400" />
+                            <span className="font-semibold text-emerald-300">
+                              {pkg.availableVersion}
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {matchedItem ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => onSelectItem(matchedItem)}
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Fiche</span>
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={upgradingId !== null}
+                        onClick={() => void handleUpgrade(pkg)}
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${isUpgrading ? "animate-spin" : ""}`} />
+                        <span>{isUpgrading ? "Mise à jour…" : "Mettre à jour"}</span>
+                      </Button>
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Obsolete > 2 years section */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">
+              Logiciels obsolètes (non mis à jour depuis &gt; 2 ans)
+            </h3>
+          </div>
+          <span className="text-xs text-zinc-500">{obsoleteItems.length} élément(s)</span>
+        </div>
+
+        {obsoleteItems.length === 0 ? (
+          <Card className="p-4 text-xs text-zinc-400">
+            Aucun logiciel installé ou mis à jour il y a plus de 2 ans détecté.
+          </Card>
+        ) : (
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {obsoleteItems.slice(0, 12).map(({ item, ageDays }) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectItem(item)}
+                className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-900/70 p-3.5 text-left transition-colors hover:border-amber-500/40 hover:bg-surface-850 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ItemIcon item={item} size="sm" />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium text-zinc-100">{item.name}</div>
+                    <div className="truncate text-xs text-zinc-500">
+                      Installé le {item.installDate} ({Math.floor(ageDays / 365)} an(s))
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Badge tone="amber">&gt; 2 ans</Badge>
+                  <span className="text-xs font-medium text-zinc-300 tabular-nums">
+                    {formatBytes(item.sizeBytes)}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

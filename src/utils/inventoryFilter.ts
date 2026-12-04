@@ -5,8 +5,20 @@ export type ViewMode = "table" | "grid";
 export type SortField = "name" | "size" | "installDate" | "lastUsed" | "publisher";
 export type SortDirection = "asc" | "desc";
 export type SizeBucket = "all" | "gt_10gb" | "1gb_10gb" | "100mb_1gb" | "lt_100mb" | "unknown";
-export type ActivityFilter = "all" | "recent_30d" | "dormant_90d" | "never_detected";
+export type ActivityFilter =
+  | "all"
+  | "recent_30d"
+  | "dormant_90d"
+  | "never_detected"
+  | "obsolete_2y";
 export type StartupFilter = "all" | "active" | "disabled" | "any";
+
+export const OBSOLETE_DAYS_THRESHOLD = 730;
+
+export function isItemObsolete(item: InstalledItem, nowMs: number = Date.now()): boolean {
+  const days = daysSinceIsoDate(item.installDate, nowMs);
+  return days !== null && days >= OBSOLETE_DAYS_THRESHOLD;
+}
 
 export interface InventoryFilterState {
   searchQuery: string;
@@ -96,6 +108,7 @@ function matchesActivityFilter(
   nowMs: number,
 ): boolean {
   if (activity === "all") return true;
+  if (activity === "obsolete_2y") return isItemObsolete(item, nowMs);
   if (activity === "never_detected") return item.lastUsedAt === null;
 
   const days = daysSinceIsoDate(item.lastUsedAt, nowMs);

@@ -7,6 +7,7 @@ pub mod icons;
 pub mod models;
 pub mod privacy;
 pub mod scanners;
+pub mod security_updates;
 pub mod settings;
 pub mod startup;
 pub mod usage;
@@ -29,6 +30,10 @@ use icons::{IconTarget, apply_cached_icons, extract_icons_parallel};
 use models::{
     IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
     SizeUpdateBatch,
+};
+use security_updates::{
+    AuthenticodeInfo, WingetUpdateStore, WingetUpdatesReport, WingetUpgradeResult,
+    run_winget_package_upgrade, run_winget_updates_check, verify_item_authenticode,
 };
 use serde::Serialize;
 use settings::MokuroSettings;
@@ -336,6 +341,56 @@ async fn trash_orphan_leftover(
 }
 
 #[tauri::command]
+async fn verify_item_signature(
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<AuthenticodeInfo, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || verify_item_authenticode(&item))
+        .await
+        .map_err(|err| format!("Échec de vérification de la signature Authenticode : {err}"))
+}
+
+#[tauri::command]
+async fn check_winget_updates(
+    store: State<'_, InventoryStore>,
+    winget_store: State<'_, WingetUpdateStore>,
+) -> Result<WingetUpdatesReport, String> {
+    let installed = store.all();
+    let report = tauri::async_runtime::spawn_blocking(move || run_winget_updates_check(&installed))
+        .await
+        .map_err(|err| format!("Échec de la vérification des mises à jour winget : {err}"))?;
+
+    winget_store.replace_all(&report.updates);
+    Ok(report)
+}
+
+#[tauri::command]
+async fn upgrade_winget_package(
+    package_id: String,
+    winget_store: State<'_, WingetUpdateStore>,
+) -> Result<WingetUpgradeResult, String> {
+    if !winget_store.contains(&package_id) {
+        return Err(
+            "Paquet winget inconnu dans le dernier scan (relancez une vérification).".to_string(),
+        );
+    }
+
+    let pkg_clone = package_id.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || run_winget_package_upgrade(&pkg_clone))
+            .await
+            .map_err(|err| format!("Échec de la mise à jour winget : {err}"))??;
+
+    if result.success {
+        winget_store.remove(&package_id);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 async fn get_cached_inventory(
     app: AppHandle,
     store: State<'_, InventoryStore>,
@@ -602,6 +657,7 @@ pub fn run() {
         .manage(ScanCoordinator::default())
         .manage(InventoryStore::default())
         .manage(OrphanStore::default())
+        .manage(WingetUpdateStore::default())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -618,6 +674,9 @@ pub fn run() {
             scan_orphan_leftovers,
             open_orphan_location,
             trash_orphan_leftover,
+            verify_item_signature,
+            check_winget_updates,
+            upgrade_winget_package,
             get_cached_inventory,
             scan_installed_programs
         ])
