@@ -10,6 +10,7 @@ import type {
   OrphanScanReport,
   SizeUpdateBatch,
   UninstallPlan,
+  WingetDiscoveryReport,
   WingetUpdatesReport,
   WingetUpgradeResult,
 } from "../types/inventory";
@@ -76,6 +77,10 @@ export async function checkWingetUpdates(): Promise<WingetUpdatesReport> {
 
 export async function upgradeWingetPackage(packageId: string): Promise<WingetUpgradeResult> {
   return invoke<WingetUpgradeResult>("upgrade_winget_package", { packageId });
+}
+
+export async function discoverWingetPackages(): Promise<WingetDiscoveryReport> {
+  return invoke<WingetDiscoveryReport>("discover_winget_packages");
 }
 
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {

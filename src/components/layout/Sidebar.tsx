@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   ArrowUpCircle,
   FolderSearch,
   Gamepad2,
@@ -25,6 +26,7 @@ const PRIMARY_NAV: NavEntry[] = [
   { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
   { id: "storage", label: "Stockage", icon: HardDrive },
   { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
+  { id: "reinstall", label: "Pack & Diff PC", icon: ArrowLeftRight },
   { id: "leftovers", label: "Résidus", icon: FolderSearch },
 ];
 

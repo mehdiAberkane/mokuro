@@ -417,7 +417,7 @@ pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
 }
 
 /// Résout le chemin de `winget.exe` sans passer par aucun shell.
-fn resolve_winget_binary() -> PathBuf {
+pub(crate) fn resolve_winget_binary() -> PathBuf {
     if let Ok(local) = env::var("LOCALAPPDATA") {
         let candidate = PathBuf::from(local)
             .join("Microsoft")
@@ -432,7 +432,7 @@ fn resolve_winget_binary() -> PathBuf {
 
 /// Normalise un nom de logiciel ou un segment d'identifiant `winget` en conservant les préfixes
 /// alphanumériques liés par un tiret (ex. `"7-Zip 24.08 (x64 edition)"` -> `"7zip"`).
-fn normalize_package_key(raw: &str) -> String {
+pub(crate) fn normalize_package_key(raw: &str) -> String {
     let mut cleaned = String::with_capacity(raw.len());
     for word in raw.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | ',')) {
         let trimmed = word.trim();

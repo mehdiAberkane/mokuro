@@ -5,6 +5,7 @@ export type PageId =
   | "storage"
   | "leftovers"
   | "updates"
+  | "reinstall"
   | "settings";
 
 export interface PageMeta {
@@ -50,6 +51,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Mises à jour",
     title: "Centre de mises à jour & Obsolescence",
     subtitle: "Mises à jour logicielles via winget et détection des programmes non mis à jour depuis plus de 2 ans",
+  },
+  reinstall: {
+    id: "reinstall",
+    label: "Pack & Diff PC",
+    title: "Pack de réinstallation & PC Diff",
+    subtitle: "Export winget import / JSON anonymisé et comparateur inter-machines",
   },
   settings: {
     id: "settings",

@@ -6,6 +6,7 @@ pub mod fs_guard;
 pub mod icons;
 pub mod models;
 pub mod privacy;
+pub mod reinstall_pack;
 pub mod scanners;
 pub mod security_updates;
 pub mod settings;
@@ -31,6 +32,7 @@ use models::{
     IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
     SizeUpdateBatch,
 };
+use reinstall_pack::{WingetDiscoveryReport, run_winget_export_discovery};
 use security_updates::{
     AuthenticodeInfo, WingetUpdateStore, WingetUpdatesReport, WingetUpgradeResult,
     run_winget_package_upgrade, run_winget_updates_check, verify_item_authenticode,
@@ -391,6 +393,16 @@ async fn upgrade_winget_package(
 }
 
 #[tauri::command]
+async fn discover_winget_packages(
+    store: State<'_, InventoryStore>,
+) -> Result<WingetDiscoveryReport, String> {
+    let installed = store.all();
+    tauri::async_runtime::spawn_blocking(move || run_winget_export_discovery(&installed))
+        .await
+        .map_err(|err| format!("Échec de la découverte des paquets winget : {err}"))
+}
+
+#[tauri::command]
 async fn get_cached_inventory(
     app: AppHandle,
     store: State<'_, InventoryStore>,
@@ -676,6 +688,7 @@ pub fn run() {
             verify_item_signature,
             check_winget_updates,
             upgrade_winget_package,
+            discover_winget_packages,
             get_cached_inventory,
             scan_installed_programs
         ])

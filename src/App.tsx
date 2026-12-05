@@ -33,6 +33,7 @@ import { GamesPage } from "./pages/GamesPage";
 import { StoragePage } from "./pages/StoragePage";
 import { LeftoversPage } from "./pages/LeftoversPage";
 import { UpdatesPage } from "./pages/UpdatesPage";
+import { ReinstallPackPage } from "./pages/ReinstallPackPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
@@ -422,6 +423,13 @@ export default function App() {
             items={displayItems}
             onSelectItem={handleSelectItem}
             onRefreshInventory={() => void runScan()}
+          />
+        );
+      case "reinstall":
+        return (
+          <ReinstallPackPage
+            items={displayItems}
+            onSelectItem={handleSelectItem}
           />
         );
       case "settings":

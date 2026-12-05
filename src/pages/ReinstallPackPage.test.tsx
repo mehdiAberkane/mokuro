@@ -1,0 +1,104 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { InstalledItem } from "../types/inventory";
+import { ReinstallPackPage } from "./ReinstallPackPage";
+
+const mockDiscoverWinget = vi.fn();
+
+vi.mock("../services/inventoryService", () => ({
+  discoverWingetPackages: () => mockDiscoverWinget(),
+}));
+
+const ITEMS: InstalledItem[] = [
+  {
+    id: "reg:hklm64:7-Zip",
+    name: "7-Zip 24.08 (x64)",
+    kind: "program",
+    source: "registry_hklm_64",
+    publisher: "Igor Pavlov",
+    version: "24.08",
+    installLocation: "C:\\Program Files\\7-Zip",
+    drive: "C:",
+    sizeBytes: 6_000_000,
+    sizeSource: "disk_exact",
+    installDate: "2025-03-01",
+    lastUsedAt: null,
+    uninstallString: null,
+    displayIcon: null,
+    steamAppId: null,
+  },
+];
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("ReinstallPackPage", () => {
+  it("détecte les IDs winget et compare un manifeste distant dans PC Diff", async () => {
+    mockDiscoverWinget.mockResolvedValue({
+      wingetAvailable: true,
+      packages: [
+        {
+          packageIdentifier: "7zip.7zip",
+          source: "winget",
+          matchedItemId: "reg:hklm64:7-Zip",
+        },
+      ],
+      matchedByItemId: {
+        "reg:hklm64:7-Zip": "7zip.7zip",
+      },
+      checkedAtMs: 1_700_000_000_000,
+      error: null,
+    });
+
+    const user = userEvent.setup();
+    render(<ReinstallPackPage items={ITEMS} onSelectItem={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: /Détecter les IDs winget/i }));
+    expect(await screen.findByText("7zip.7zip")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /Comparateur PC Diff/i }));
+
+    const remoteJson = JSON.stringify({
+      format: "mokuro-reinstall-pack",
+      schemaVersion: 1,
+      exportedAt: "2026-12-01T10:00:00.000Z",
+      label: "PC Secondaire",
+      itemCount: 2,
+      items: [
+        {
+          name: "7-Zip 24.09 (x64)",
+          publisher: "Igor Pavlov",
+          version: "24.09",
+          kind: "program",
+          source: "registry_hklm_64",
+          wingetId: "7zip.7zip",
+          steamAppId: null,
+        },
+        {
+          name: "Git",
+          publisher: "The Git Development Community",
+          version: "2.47.1",
+          kind: "program",
+          source: "registry_hklm_64",
+          wingetId: "Git.Git",
+          steamAppId: null,
+        },
+      ],
+    });
+
+    const textarea = screen.getByLabelText(/Coller un manifeste JSON/i);
+    fireEvent.change(textarea, { target: { value: remoteJson } });
+    await user.click(screen.getByRole("button", { name: /Comparer avec ce PC/i }));
+
+    expect(screen.getByText(/Comparaison avec « PC Secondaire »/i)).toBeTruthy();
+    expect(screen.getByText("Git.Git")).toBeTruthy();
+    expect(screen.getByText(/Absent de ce PC/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /Écarts de version/i }));
+    expect(screen.getByText(/Ce PC : 24\.08/i)).toBeTruthy();
+    expect(screen.getByText(/Autre PC : 24\.09/i)).toBeTruthy();
+  });
+});

@@ -177,3 +177,17 @@ export interface SizeScanProgress {
 }
 
 export type ScanState = "idle" | "scanning" | "ready" | "error";
+
+export interface DiscoveredWingetPackage {
+  packageIdentifier: string;
+  source: string;
+  matchedItemId: string | null;
+}
+
+export interface WingetDiscoveryReport {
+  wingetAvailable: boolean;
+  packages: DiscoveredWingetPackage[];
+  matchedByItemId: Record<string, string>;
+  checkedAtMs: number;
+  error: string | null;
+}
