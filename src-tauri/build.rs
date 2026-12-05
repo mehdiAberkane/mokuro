@@ -18,6 +18,7 @@ fn main() {
         "verify_item_signature",
         "check_winget_updates",
         "upgrade_winget_package",
+        "discover_winget_packages",
     ]);
 
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))

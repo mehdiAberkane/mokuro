@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discover-winget-packages"
+description = "Enables the discover_winget_packages command without any pre-configured scope."
+commands.allow = ["discover_winget_packages"]
+
+[[permission]]
+identifier = "deny-discover-winget-packages"
+description = "Denies the discover_winget_packages command without any pre-configured scope."
+commands.deny = ["discover_winget_packages"]

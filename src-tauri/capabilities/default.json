@@ -25,6 +25,7 @@
     "allow-trash-orphan-leftover",
     "allow-verify-item-signature",
     "allow-check-winget-updates",
-    "allow-upgrade-winget-package"
+    "allow-upgrade-winget-package",
+    "allow-discover-winget-packages"
   ]
 }

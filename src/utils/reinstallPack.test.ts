@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest";
+import type { InstalledItem } from "../types/inventory";
+import {
+  MOKURO_PACK_FORMAT,
+  WINGET_SCHEMA_URL,
+  buildMokuroPackManifest,
+  buildWingetImportManifest,
+  compareInventories,
+  parseImportedManifest,
+} from "./reinstallPack";
+
+const LOCAL_ITEMS: InstalledItem[] = [
+  {
+    id: "reg:hklm64:7-Zip",
+    name: "7-Zip 24.08 (x64 edition)",
+    kind: "program",
+    source: "registry_hklm_64",
+    publisher: "Igor Pavlov",
+    version: "24.08",
+    installLocation: "C:\\Users\\Alice\\Programs\\7-Zip",
+    drive: "C:",
+    sizeBytes: 6_000_000,
+    sizeSource: "disk_exact",
+    installDate: "2025-01-10",
+    lastUsedAt: null,
+    uninstallString: "C:\\Users\\Alice\\Programs\\7-Zip\\Uninstall.exe",
+    displayIcon: "C:\\Users\\Alice\\Programs\\7-Zip\\7zFM.exe",
+    steamAppId: null,
+  },
+  {
+    id: "reg:hkcu:VSCode",
+    name: "Microsoft Visual Studio Code",
+    kind: "program",
+    source: "registry_hkcu",
+    publisher: "Microsoft",
+    version: "1.95.0",
+    installLocation: "C:\\Users\\Alice\\AppData\\Local\\Programs\\VSCode",
+    drive: "C:",
+    sizeBytes: 400_000_000,
+    sizeSource: "disk_exact",
+    installDate: "2025-02-01",
+    lastUsedAt: null,
+    uninstallString: "C:\\Users\\Alice\\AppData\\Local\\Programs\\VSCode\\unins000.exe",
+    displayIcon: null,
+    steamAppId: null,
+  },
+  {
+    id: "steam:1091500",
+    name: "Cyberpunk 2077",
+    kind: "game",
+    source: "steam",
+    publisher: "CD PROJEKT RED",
+    version: null,
+    installLocation: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077",
+    drive: "D:",
+    sizeBytes: 70_000_000_000,
+    sizeSource: "disk_exact",
+    installDate: "2024-11-15",
+    lastUsedAt: "2026-10-01",
+    uninstallString: "steam://uninstall/1091500",
+    displayIcon: null,
+    steamAppId: 1091500,
+  },
+];
+
+describe("reinstallPack", () => {
+  it("génère un Pack Mokuro anonymisé sans aucun chemin personnel", () => {
+    const pack = buildMokuroPackManifest(
+      LOCAL_ITEMS,
+      { "reg:hklm64:7-Zip": "7zip.7zip", "reg:hkcu:VSCode": "Microsoft.VisualStudioCode" },
+      "PC Principal",
+      new Date("2026-12-05T12:00:00.000Z"),
+    );
+
+    const serialized = JSON.stringify(pack);
+    expect(pack.format).toBe(MOKURO_PACK_FORMAT);
+    expect(pack.itemCount).toBe(3);
+    expect(pack.label).toBe("PC Principal");
+    expect(serialized).not.toContain("Alice");
+    expect(serialized).not.toContain("Uninstall.exe");
+    expect(serialized).not.toContain("SteamLibrary");
+    expect(pack.items.find((i) => i.wingetId === "7zip.7zip")?.version).toBe("24.08");
+  });
+
+  it("génère un manifeste officiel winget import dédupliqué et groupé par source", () => {
+    const manifest = buildWingetImportManifest(
+      [
+        { packageIdentifier: "Microsoft.VisualStudioCode", source: "winget" },
+        { packageIdentifier: "7zip.7zip", source: "winget" },
+        { packageIdentifier: "7zip.7zip", source: "winget" },
+        { packageIdentifier: "9NBLGGH4NNS1", source: "msstore" },
+        { packageIdentifier: "bad; calc.exe", source: "winget" },
+      ],
+      new Date("2026-12-05T12:00:00.000Z"),
+    );
+
+    expect(manifest.$schema).toBe(WINGET_SCHEMA_URL);
+    expect(manifest.Sources).toHaveLength(2);
+    expect(manifest.Sources[0].SourceDetails.Name).toBe("winget");
+    expect(manifest.Sources[0].Packages).toEqual([
+      { PackageIdentifier: "7zip.7zip" },
+      { PackageIdentifier: "Microsoft.VisualStudioCode" },
+    ]);
+    expect(manifest.Sources[1].SourceDetails.Name).toBe("msstore");
+    expect(manifest.Sources[1].Packages).toEqual([{ PackageIdentifier: "9NBLGGH4NNS1" }]);
+  });
+
+  it("parse un Pack Mokuro et un manifeste winget puis calcule le PC Diff", () => {
+    const remotePack = parseImportedManifest(
+      JSON.stringify({
+        format: MOKURO_PACK_FORMAT,
+        schemaVersion: 1,
+        exportedAt: "2026-12-01T10:00:00.000Z",
+        label: "PC Portable",
+        itemCount: 3,
+        items: [
+          {
+            name: "7-Zip 24.09 (x64)",
+            publisher: "Igor Pavlov",
+            version: "24.09",
+            kind: "program",
+            source: "registry_hklm_64",
+            wingetId: "7zip.7zip",
+            steamAppId: null,
+          },
+          {
+            name: "Microsoft Visual Studio Code",
+            publisher: "Microsoft",
+            version: "1.95.0",
+            kind: "program",
+            source: "registry_hkcu",
+            wingetId: "Microsoft.VisualStudioCode",
+            steamAppId: null,
+          },
+          {
+            name: "Git",
+            publisher: "The Git Development Community",
+            version: "2.47.1",
+            kind: "program",
+            source: "registry_hklm_64",
+            wingetId: "Git.Git",
+            steamAppId: null,
+          },
+        ],
+      }),
+    );
+
+    const diff = compareInventories(
+      LOCAL_ITEMS,
+      { "reg:hklm64:7-Zip": "7zip.7zip", "reg:hkcu:VSCode": "Microsoft.VisualStudioCode" },
+      remotePack,
+    );
+
+    expect(diff.missingLocally.map((i) => i.wingetId)).toEqual(["Git.Git"]);
+    expect(diff.versionDiffs).toHaveLength(1);
+    expect(diff.versionDiffs[0].localVersion).toBe("24.08");
+    expect(diff.versionDiffs[0].remoteVersion).toBe("24.09");
+    expect(diff.matching).toHaveLength(1);
+    expect(diff.matching[0].wingetId).toBe("Microsoft.VisualStudioCode");
+    expect(diff.onlyLocal.map((i) => i.name)).toEqual(["Cyberpunk 2077"]);
+
+    const wingetImported = parseImportedManifest(
+      JSON.stringify({
+        $schema: WINGET_SCHEMA_URL,
+        Sources: [
+          {
+            SourceDetails: { Name: "winget" },
+            Packages: [{ PackageIdentifier: "Git.Git" }, { PackageIdentifier: "7zip.7zip" }],
+          },
+        ],
+      }),
+    );
+    expect(wingetImported.format).toBe("winget-import");
+    expect(wingetImported.items).toHaveLength(2);
+  });
+});
