@@ -79,10 +79,22 @@ pub struct InstalledItem {
     pub startup_entries: Vec<StartupEntry>,
 }
 
+/// Capacité et espace libre réels d'un volume local Windows (via `GetDiskFreeSpaceExW`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveVolumeInfo {
+    pub drive: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub used_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InventorySnapshot {
     pub items: Vec<InstalledItem>,
+    #[serde(default)]
+    pub drives: Vec<DriveVolumeInfo>,
     pub scanned_at_ms: u64,
     pub scan_duration_ms: u64,
 }

@@ -1,6 +1,11 @@
 import { useMemo } from "react";
 import { Clock, Flame, Gamepad2, HardDrive, Package } from "lucide-react";
-import type { InstalledItem, ScanState, SizeScanProgress } from "../types/inventory";
+import type {
+  DriveVolumeInfo,
+  InstalledItem,
+  ScanState,
+  SizeScanProgress,
+} from "../types/inventory";
 import { computeInventoryStats } from "../utils/inventoryFilter";
 import { formatBytes, formatRelativeTime } from "../utils/format";
 import { Card } from "../components/ui/Card";
@@ -10,6 +15,7 @@ import { ItemIcon } from "../components/inventory/ItemIcon";
 
 interface DashboardPageProps {
   items: InstalledItem[];
+  drives?: DriveVolumeInfo[];
   scannedAtMs: number | null;
   scanDurationMs: number | null;
   scanState: ScanState;
@@ -22,6 +28,7 @@ interface DashboardPageProps {
 
 export function DashboardPage({
   items,
+  drives = [],
   scannedAtMs,
   scanDurationMs,
   scanState,
@@ -33,6 +40,10 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const stats = useMemo(() => computeInventoryStats(items), [items]);
   const hasData = scanState === "ready" || items.length > 0;
+  const breakdownByDrive = useMemo(
+    () => new Map(stats.driveBreakdown.map((entry) => [entry.drive.toUpperCase(), entry])),
+    [stats.driveBreakdown],
+  );
 
   const kpiCards = [
     {
@@ -105,35 +116,92 @@ export function DashboardPage({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <HardDrive className="h-4 w-4 text-sky-400" />
-                <h2 className="text-sm font-semibold text-white">Répartition par disque</h2>
+                <h2 className="text-sm font-semibold text-white">
+                  {drives.length > 0 ? "État des disques" : "Répartition par disque"}
+                </h2>
               </div>
               <span className="text-xs text-zinc-500">
-                {stats.driveBreakdown.length} lecteur(s)
+                {drives.length > 0 ? drives.length : stats.driveBreakdown.length} lecteur(s)
               </span>
             </div>
 
-            <div className="space-y-3">
-              {stats.driveBreakdown.slice(0, 5).map((entry) => (
-                <div key={entry.drive} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <Badge tone="sky">{entry.drive}</Badge>
-                      <span className="text-zinc-400">{entry.count} élément(s)</span>
+            {drives.length > 0 ? (
+              <div className="space-y-3.5">
+                {drives.slice(0, 5).map((vol) => {
+                  const usedPct =
+                    vol.totalBytes > 0
+                      ? Math.min(100, Math.round((vol.usedBytes / vol.totalBytes) * 100))
+                      : 0;
+                  const tracked = breakdownByDrive.get(vol.drive.toUpperCase());
+                  const trackedPct =
+                    tracked && vol.totalBytes > 0
+                      ? Math.min(usedPct, Math.round((tracked.totalBytes / vol.totalBytes) * 100))
+                      : 0;
+                  const barTone =
+                    usedPct >= 90
+                      ? "bg-rose-500/80"
+                      : usedPct >= 80
+                        ? "bg-amber-500/80"
+                        : "bg-sky-500/70";
+                  return (
+                    <div key={vol.drive} className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <Badge tone="sky">{vol.drive}</Badge>
+                          <span className="font-medium text-emerald-300 tabular-nums">
+                            {formatBytes(vol.freeBytes)} libres
+                          </span>
+                          <span className="text-zinc-500 tabular-nums">
+                            sur {formatBytes(vol.totalBytes)}
+                          </span>
+                        </div>
+                        <span className="text-zinc-400 tabular-nums">{usedPct}% utilisé</span>
+                      </div>
+                      <div className="relative h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${barTone}`}
+                          style={{ width: `${Math.max(2, usedPct)}%` }}
+                        />
+                        {trackedPct > 0 ? (
+                          <div
+                            className="absolute inset-y-0 left-0 rounded-full bg-indigo-400"
+                            style={{ width: `${Math.max(1, trackedPct)}%` }}
+                          />
+                        ) : null}
+                      </div>
+                      <p className="text-[11px] text-zinc-500 tabular-nums">
+                        {tracked
+                          ? `Dont ${formatBytes(tracked.totalBytes)} de logiciels & jeux Mokuro (${tracked.count} éléments)`
+                          : "Aucun logiciel ou jeu inventorié sur ce lecteur"}
+                      </p>
                     </div>
-                    <span className="font-medium text-zinc-200 tabular-nums">
-                      {formatBytes(entry.totalBytes)}{" "}
-                      <span className="text-zinc-500">({entry.percent}%)</span>
-                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {stats.driveBreakdown.slice(0, 5).map((entry) => (
+                  <div key={entry.drive} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <Badge tone="sky">{entry.drive}</Badge>
+                        <span className="text-zinc-400">{entry.count} élément(s)</span>
+                      </div>
+                      <span className="font-medium text-zinc-200 tabular-nums">
+                        {formatBytes(entry.totalBytes)}{" "}
+                        <span className="text-zinc-500">({entry.percent}%)</span>
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-300"
+                        style={{ width: `${Math.max(2, entry.percent)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-300"
-                      style={{ width: `${Math.max(2, entry.percent)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </Card>
 
           <Card className="p-5 space-y-3">

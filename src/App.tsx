@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, CheckCircle2, RefreshCw, X } from "lucide-react";
 import type { PageId } from "./types/navigation";
-import type { AppInfo, InstalledItem, ScanState, SizeScanProgress } from "./types/inventory";
+import type {
+  AppInfo,
+  DriveVolumeInfo,
+  InstalledItem,
+  ScanState,
+  SizeScanProgress,
+} from "./types/inventory";
 import {
   addPortableDir,
   exportAnonymizedInventory,
@@ -48,6 +54,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [items, setItems] = useState<InstalledItem[]>([]);
+  const [drives, setDrives] = useState<DriveVolumeInfo[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [autoInspectUninstall, setAutoInspectUninstall] = useState(false);
   const [scannedAtMs, setScannedAtMs] = useState<number | null>(null);
@@ -76,6 +83,7 @@ export default function App() {
     try {
       const snapshot = await scanInstalledPrograms();
       setItems(snapshot.items);
+      setDrives(snapshot.drives ?? []);
       setScannedAtMs(snapshot.scannedAtMs);
       setScanDurationMs(snapshot.scanDurationMs);
       setScanState("ready");
@@ -315,6 +323,7 @@ export default function App() {
       .then((cached) => {
         if (active && cached && cached.items.length > 0) {
           setItems(cached.items);
+          setDrives(cached.drives ?? []);
           setScannedAtMs(cached.scannedAtMs);
           setScanDurationMs(cached.scanDurationMs);
           setScanState("ready");
@@ -440,6 +449,7 @@ export default function App() {
         return (
           <DashboardPage
             items={displayItems}
+            drives={drives}
             scannedAtMs={scannedAtMs}
             scanDurationMs={scanDurationMs}
             scanState={scanState}
@@ -471,7 +481,13 @@ export default function App() {
           />
         );
       case "storage":
-        return <StoragePage items={displayItems} onSelectItem={handleSelectItem} />;
+        return (
+          <StoragePage
+            items={displayItems}
+            drives={drives}
+            onSelectItem={handleSelectItem}
+          />
+        );
       case "leftovers":
         return <LeftoversPage privacyMode={privacyMode} />;
       case "updates":

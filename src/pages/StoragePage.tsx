@@ -9,7 +9,7 @@ import {
   PieChart,
   Sparkles,
 } from "lucide-react";
-import type { InstalledItem, ItemKind } from "../types/inventory";
+import type { DriveVolumeInfo, InstalledItem, ItemKind } from "../types/inventory";
 import {
   computeStorageAnalytics,
   type DormantThresholdDays,
@@ -27,6 +27,7 @@ import {
 
 interface StoragePageProps {
   items: InstalledItem[];
+  drives?: DriveVolumeInfo[];
   onSelectItem: (item: InstalledItem) => void;
 }
 
@@ -37,7 +38,7 @@ const DORMANT_THRESHOLD_OPTIONS: Array<{ value: DormantThresholdDays; label: str
   { value: 365, label: "1 an" },
 ];
 
-export function StoragePage({ items, onSelectItem }: StoragePageProps) {
+export function StoragePage({ items, drives = [], onSelectItem }: StoragePageProps) {
   const [driveFilter, setDriveFilter] = useState<"all" | string>("all");
   const [kindFilter, setKindFilter] = useState<"all" | ItemKind>("all");
   const [dormantThresholdDays, setDormantThresholdDays] = useState<DormantThresholdDays>(90);
@@ -67,6 +68,9 @@ export function StoragePage({ items, onSelectItem }: StoragePageProps) {
   const hasActiveFilters = driveFilter !== "all" || kindFilter !== "all";
   const maxTopItemBytes = Math.max(1, analytics.topHeaviest[0]?.sizeBytes ?? 1);
   const maxDormantBytes = Math.max(1, analytics.dormantHeaviest[0]?.item.sizeBytes ?? 1);
+  const driveAnalyticsByLetter = new Map(
+    analytics.allDrives.map((d) => [d.drive.toUpperCase(), d]),
+  );
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -138,10 +142,90 @@ export function StoragePage({ items, onSelectItem }: StoragePageProps) {
         </div>
       </Card>
 
+      {/* Capacité réelle et espace libre des disques Windows */}
+      {drives.length > 0 ? (
+        <section
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+          aria-label="Capacité réelle des disques Windows"
+        >
+          {drives.map((vol) => {
+            const usedPct =
+              vol.totalBytes > 0
+                ? Math.min(100, Math.round((vol.usedBytes / vol.totalBytes) * 100))
+                : 0;
+            const tracked = driveAnalyticsByLetter.get(vol.drive.toUpperCase());
+            const trackedPct =
+              tracked && vol.totalBytes > 0
+                ? Math.min(usedPct, Math.round((tracked.totalBytes / vol.totalBytes) * 100))
+                : 0;
+            const isSelected = driveFilter.toUpperCase() === vol.drive.toUpperCase();
+            const barTone =
+              usedPct >= 90
+                ? "bg-rose-500/80"
+                : usedPct >= 80
+                  ? "bg-amber-500/80"
+                  : "bg-sky-500/70";
+            return (
+              <button
+                key={vol.drive}
+                type="button"
+                onClick={() =>
+                  setDriveFilter((prev) =>
+                    prev.toUpperCase() === vol.drive.toUpperCase() ? "all" : vol.drive,
+                  )
+                }
+                className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
+                  isSelected
+                    ? "border-indigo-500/50 bg-indigo-500/10"
+                    : "border-zinc-800/80 bg-surface-900/90 hover:border-zinc-700"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <HardDrive className="h-4 w-4 text-sky-400" />
+                    <span className="text-sm font-semibold text-white">Disque {vol.drive}</span>
+                  </div>
+                  <Badge tone={usedPct >= 90 ? "rose" : usedPct >= 80 ? "amber" : "sky"}>
+                    {usedPct}% utilisé
+                  </Badge>
+                </div>
+
+                <p className="mt-2.5 text-lg font-semibold text-emerald-300 tabular-nums">
+                  {formatBytes(vol.freeBytes)} libres{" "}
+                  <span className="text-xs font-normal text-zinc-400">
+                    sur {formatBytes(vol.totalBytes)}
+                  </span>
+                </p>
+
+                <div className="relative mt-2.5 h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${barTone}`}
+                    style={{ width: `${Math.max(2, usedPct)}%` }}
+                  />
+                  {trackedPct > 0 ? (
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full bg-indigo-400"
+                      style={{ width: `${Math.max(1, trackedPct)}%` }}
+                    />
+                  ) : null}
+                </div>
+
+                <p className="mt-2 text-xs text-zinc-500 tabular-nums">
+                  {formatBytes(vol.usedBytes)} utilisés au total
+                  {tracked
+                    ? ` · dont ${formatBytes(tracked.totalBytes)} logiciels & jeux (${tracked.totalCount})`
+                    : ""}
+                </p>
+              </button>
+            );
+          })}
+        </section>
+      ) : null}
+
       {/* KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Synthèse du stockage">
         <Card className="p-5">
-          <p className="text-xs font-medium text-zinc-400">Volume analysé</p>
+          <p className="text-xs font-medium text-zinc-400">Logiciels &amp; jeux analysés</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight text-white tabular-nums">
             {formatBytes(analytics.scopedBytes)}
           </p>

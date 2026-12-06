@@ -24,7 +24,9 @@ use actions::{
     should_watch_post_exit_cleanup,
 };
 use cache::InventoryCache;
-use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
+use disk_size::{
+    SizeTarget, collect_local_drive_volumes, measure_targets_parallel, needs_disk_measurement,
+};
 use footprint::{
     DEFAULT_MIN_ORPHAN_BYTES, FootprintRoots, ItemFootprint, OrphanScanReport, OrphanStore,
     compute_item_footprint, open_orphan_directory, scan_orphan_leftovers as run_orphan_scan,
@@ -549,8 +551,10 @@ async fn scan_installed_programs(
             .collect();
 
         let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let drives = collect_local_drive_volumes();
         let snapshot = InventorySnapshot {
             items,
+            drives,
             scanned_at_ms: now_ms,
             scan_duration_ms,
         };
