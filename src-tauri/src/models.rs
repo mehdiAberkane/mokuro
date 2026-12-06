@@ -120,6 +120,15 @@ pub struct IconUpdateBatch {
     pub done: bool,
 }
 
+/// Événement émis côté Rust lorsqu'un désinstalleur suivi se termine (ou que le programme disparaît).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallFinishedEvent {
+    pub item_id: String,
+    pub item_name: String,
+    pub exit_code: Option<i32>,
+}
+
 /// Normalise une chaîne optionnelle (trim, vide -> None).
 pub fn clean_opt_string(raw: Option<&str>) -> Option<String> {
     raw.map(|s| s.trim().trim_matches('\0').trim())

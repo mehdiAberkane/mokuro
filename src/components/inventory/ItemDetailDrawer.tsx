@@ -50,6 +50,7 @@ interface ItemDetailDrawerProps {
   privacyMode?: boolean;
   autoInspectUninstall?: boolean;
   onRefreshInventory?: () => void;
+  onUninstallStarted?: (item: InstalledItem) => void;
   onClose: () => void;
 }
 
@@ -58,6 +59,7 @@ export function ItemDetailDrawer({
   privacyMode = false,
   autoInspectUninstall = false,
   onRefreshInventory,
+  onUninstallStarted,
   onClose,
 }: ItemDetailDrawerProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -185,8 +187,9 @@ export function ItemDetailDrawer({
     try {
       await executeItemUninstall(item.id);
       setUninstallPlan(null);
+      onUninstallStarted?.(item);
       setActionSuccess(
-        "Désinstalleur lancé. Cliquez sur « Rafraîchir » une fois l'opération terminée.",
+        "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -311,7 +314,7 @@ export function ItemDetailDrawer({
               {onRefreshInventory ? (
                 <Button variant="secondary" size="sm" onClick={onRefreshInventory}>
                   <RefreshCw className="h-3 w-3" />
-                  <span>Rafraîchir</span>
+                  <span>Actualiser</span>
                 </Button>
               ) : null}
             </div>

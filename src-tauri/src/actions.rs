@@ -561,19 +561,26 @@ pub fn open_item_directory(_item: &InstalledItem) -> Result<(), String> {
     Err("L'ouverture du dossier est uniquement prise en charge sous Windows.".to_string())
 }
 
-/// Lance un `UninstallPlan` déjà validé directement (sans shell, avec `current_dir` verrouillé).
+/// Détermine si un désinstalleur qui a quitté rapidement (< 3 s) mérite une surveillance
+/// post-sortie (cas classique des désinstalleurs NSIS / Inno Setup qui se copient dans `%TEMP%`
+/// et rendent immédiatement la main au processus appelant).
+pub fn should_watch_post_exit_cleanup(plan: &UninstallPlan, elapsed_ms: u128) -> bool {
+    !plan.is_steam_uri && !plan.is_msiexec && elapsed_ms < 3_000
+}
+
+/// Lance un `UninstallPlan` déjà validé directement (sans shell, avec `current_dir` verrouillé)
+/// et retourne le handle `Child` pour surveiller la fin du désinstalleur en arrière-plan.
 #[cfg(windows)]
-pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<(), String> {
+pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<std::process::Child, String> {
     Command::new(&plan.executable)
         .args(&plan.args)
         .current_dir(&plan.working_dir)
         .spawn()
-        .map_err(|e| format!("Impossible de lancer le désinstalleur : {e}"))?;
-    Ok(())
+        .map_err(|e| format!("Impossible de lancer le désinstalleur : {e}"))
 }
 
 #[cfg(not(windows))]
-pub fn execute_uninstall_plan(_plan: &UninstallPlan) -> Result<(), String> {
+pub fn execute_uninstall_plan(_plan: &UninstallPlan) -> Result<std::process::Child, String> {
     Err("La désinstallation est uniquement prise en charge sous Windows.".to_string())
 }
 
@@ -684,5 +691,30 @@ mod tests {
 
         let mismatched_steam = sample_item("steam://uninstall/999", Some(730));
         assert!(build_uninstall_plan(&mismatched_steam, false).is_err());
+    }
+
+    #[test]
+    fn watches_post_exit_cleanup_only_for_fast_non_msi_non_steam_uninstallers() {
+        let exe_plan = UninstallPlan {
+            executable: "C:\\Program Files\\App\\Uninstall.exe".to_string(),
+            args: Vec::new(),
+            working_dir: "C:\\Program Files\\App".to_string(),
+            is_msiexec: false,
+            is_steam_uri: false,
+        };
+        assert!(should_watch_post_exit_cleanup(&exe_plan, 450));
+        assert!(!should_watch_post_exit_cleanup(&exe_plan, 8_000));
+
+        let msi_plan = UninstallPlan {
+            is_msiexec: true,
+            ..exe_plan.clone()
+        };
+        assert!(!should_watch_post_exit_cleanup(&msi_plan, 450));
+
+        let steam_plan = UninstallPlan {
+            is_steam_uri: true,
+            ..exe_plan
+        };
+        assert!(!should_watch_post_exit_cleanup(&steam_plan, 450));
     }
 }

@@ -19,7 +19,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use actions::{UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory};
+use actions::{
+    UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory,
+    should_watch_post_exit_cleanup,
+};
 use cache::InventoryCache;
 use disk_size::{SizeTarget, measure_targets_parallel, needs_disk_measurement};
 use footprint::{
@@ -30,7 +33,7 @@ use footprint::{
 use icons::{IconTarget, apply_cached_icons, extract_icons_parallel};
 use models::{
     IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
-    SizeUpdateBatch,
+    SizeUpdateBatch, UninstallFinishedEvent,
 };
 use reinstall_pack::{WingetDiscoveryReport, run_winget_export_discovery};
 use security_updates::{
@@ -45,6 +48,7 @@ const CACHE_FILE_NAME: &str = "inventory-cache.json";
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
 const ICON_EVENT_NAME: &str = "inventory:icons-updated";
+const UNINSTALL_FINISHED_EVENT: &str = "inventory:uninstall-finished";
 const SIZE_BATCH_FLUSH: usize = 6;
 const ICON_BATCH_FLUSH: usize = 8;
 
@@ -247,18 +251,70 @@ async fn inspect_item_uninstall(
 
 #[tauri::command]
 async fn execute_item_uninstall(
+    app: AppHandle,
     item_id: String,
     store: State<'_, InventoryStore>,
 ) -> Result<(), String> {
     let item = store
         .get(&item_id)
         .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let item_name = item.name.clone();
+    let install_location = item.install_location.clone();
+
+    let (mut child, plan) = tauri::async_runtime::spawn_blocking(move || {
         let plan = build_uninstall_plan(&item, true)?;
-        execute_uninstall_plan(&plan)
+        let child = execute_uninstall_plan(&plan)?;
+        Ok::<_, String>((child, plan))
     })
     .await
-    .map_err(|err| format!("Échec du lancement de la désinstallation : {err}"))?
+    .map_err(|err| format!("Échec du lancement de la désinstallation : {err}"))??;
+
+    // Surveillance asynchrone de la fin du désinstalleur pour rafraîchir automatiquement l'inventaire.
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let exit_code = child.wait().ok().and_then(|status| status.code());
+        let elapsed_ms = started.elapsed().as_millis();
+
+        let _ = app.emit(
+            UNINSTALL_FINISHED_EVENT,
+            UninstallFinishedEvent {
+                item_id: item_id.clone(),
+                item_name: item_name.clone(),
+                exit_code,
+            },
+        );
+
+        // Certains désinstalleurs (NSIS, Inno Setup) se copient dans %TEMP% et rendent
+        // la main immédiatement : on surveille la disparition du binaire ou du dossier (max 90 s).
+        if should_watch_post_exit_cleanup(&plan, elapsed_ms) {
+            let exe_path = PathBuf::from(&plan.executable);
+            let dir_path = install_location.as_deref().map(PathBuf::from);
+            let exe_existed = exe_path.exists();
+            let dir_existed = dir_path.as_ref().is_some_and(|p| p.exists());
+
+            if exe_existed || dir_existed {
+                for _ in 0..45 {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let exe_gone = exe_existed && !exe_path.exists();
+                    let dir_gone = dir_existed && dir_path.as_ref().is_some_and(|p| !p.exists());
+                    if exe_gone || dir_gone {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        let _ = app.emit(
+                            UNINSTALL_FINISHED_EVENT,
+                            UninstallFinishedEvent {
+                                item_id,
+                                item_name,
+                                exit_code,
+                            },
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(())
 }
 
 #[tauri::command]

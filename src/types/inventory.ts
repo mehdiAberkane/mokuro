@@ -170,6 +170,12 @@ export interface IconUpdateBatch {
   done: boolean;
 }
 
+export interface UninstallFinishedEvent {
+  itemId: string;
+  itemName: string;
+  exitCode: number | null;
+}
+
 export interface SizeScanProgress {
   completed: number;
   total: number;

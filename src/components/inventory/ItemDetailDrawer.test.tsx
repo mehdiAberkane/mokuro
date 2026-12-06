@@ -65,6 +65,7 @@ describe("ItemDetailDrawer secure quick actions", () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const onRefresh = vi.fn();
+    const onUninstallStarted = vi.fn();
 
     mockOpenItemLocation.mockResolvedValueOnce(undefined);
     mockInspectItemUninstall.mockResolvedValueOnce({
@@ -80,6 +81,7 @@ describe("ItemDetailDrawer secure quick actions", () => {
       <ItemDetailDrawer
         item={ITEM}
         onRefreshInventory={onRefresh}
+        onUninstallStarted={onUninstallStarted}
         onClose={onClose}
       />,
     );
@@ -95,8 +97,9 @@ describe("ItemDetailDrawer secure quick actions", () => {
 
     await user.click(screen.getByRole("button", { name: "Confirmer et lancer" }));
     expect(mockExecuteItemUninstall).toHaveBeenCalledWith("reg:hklm64:MockStudio");
+    expect(onUninstallStarted).toHaveBeenCalledWith(ITEM);
 
-    const refreshBtn = await screen.findByRole("button", { name: "Rafraîchir" });
+    const refreshBtn = await screen.findByRole("button", { name: "Actualiser" });
     await user.click(refreshBtn);
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
