@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::fs_guard::{
     allocated_file_size_bytes, is_safe_scannable_dir, should_skip_entry_metadata,
 };
-use crate::models::{InstalledItem, SizeSource};
+use crate::models::{DriveVolumeInfo, InstalledItem, SizeSource};
 
 /// Profondeur maximale de parcours d'un répertoire d'installation.
 const MAX_SCAN_DEPTH: usize = 32;
@@ -178,6 +178,65 @@ pub fn measure_targets_parallel<F>(
     });
 }
 
+/// Interroge l'API Win32 (`GetLogicalDrives` + `GetDriveTypeW` + `GetDiskFreeSpaceExW`)
+/// pour retourner la capacité totale et l'espace libre exacts des lecteurs locaux (fixes et amovibles).
+#[cfg(windows)]
+pub fn collect_local_drive_volumes() -> Vec<DriveVolumeInfo> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+
+    let mask = unsafe { GetLogicalDrives() };
+    let mut drives = Vec::new();
+
+    for bit in 0..26u8 {
+        if (mask & (1u32 << bit)) == 0 {
+            continue;
+        }
+        let letter = (b'A' + bit) as char;
+        let root_utf16: Vec<u16> = format!("{letter}:\\\0").encode_utf16().collect();
+        let drive_type = unsafe { GetDriveTypeW(root_utf16.as_ptr()) };
+        if drive_type != DRIVE_FIXED && drive_type != DRIVE_REMOVABLE {
+            continue;
+        }
+
+        let mut free_available: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut total_free: u64 = 0;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                root_utf16.as_ptr(),
+                &mut free_available,
+                &mut total_bytes,
+                &mut total_free,
+            )
+        };
+        if ok == 0 || total_bytes == 0 {
+            continue;
+        }
+
+        let free_bytes = free_available.min(total_bytes);
+        let used_bytes = total_bytes.saturating_sub(free_bytes);
+
+        drives.push(DriveVolumeInfo {
+            drive: format!("{letter}:"),
+            total_bytes,
+            free_bytes,
+            used_bytes,
+        });
+    }
+
+    drives
+}
+
+#[cfg(not(windows))]
+pub fn collect_local_drive_volumes() -> Vec<DriveVolumeInfo> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +276,17 @@ mod tests {
         assert_eq!(compute_dir_size_bytes(&root, &cancel), None);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn collects_real_local_drive_volumes_including_system_drive() {
+        let volumes = collect_local_drive_volumes();
+        assert!(!volumes.is_empty());
+        for vol in &volumes {
+            assert!(vol.total_bytes > 0);
+            assert_eq!(vol.used_bytes + vol.free_bytes, vol.total_bytes);
+            assert!(vol.drive.ends_with(':'));
+        }
     }
 }

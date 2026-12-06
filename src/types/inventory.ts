@@ -139,8 +139,16 @@ export interface InstalledItem {
   startupEntries?: StartupEntry[];
 }
 
+export interface DriveVolumeInfo {
+  drive: string;
+  totalBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+}
+
 export interface InventorySnapshot {
   items: InstalledItem[];
+  drives?: DriveVolumeInfo[];
   scannedAtMs: number;
   scanDurationMs: number;
 }

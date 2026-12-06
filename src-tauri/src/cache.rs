@@ -175,6 +175,7 @@ mod tests {
                 startup_impact: Default::default(),
                 startup_entries: Vec::new(),
             }],
+            drives: Vec::new(),
             scanned_at_ms: now_ms,
             scan_duration_ms: 15,
         });

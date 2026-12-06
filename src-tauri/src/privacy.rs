@@ -162,6 +162,7 @@ pub fn anonymize_item(item: &InstalledItem) -> InstalledItem {
 pub fn anonymize_snapshot(snapshot: &InventorySnapshot) -> InventorySnapshot {
     InventorySnapshot {
         items: snapshot.items.iter().map(anonymize_item).collect(),
+        drives: snapshot.drives.clone(),
         scanned_at_ms: snapshot.scanned_at_ms,
         scan_duration_ms: snapshot.scan_duration_ms,
     }
