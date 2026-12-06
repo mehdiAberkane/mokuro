@@ -1,6 +1,6 @@
 [package]
 name = "mokuro"
-version = "0.2.0"
+version = "0.3.0"
 description = "Mokuro — Gestionnaire et tableau de bord des logiciels et jeux installés sous Windows"
 authors = ["mehdiAberkane"]
 edition = "2024"
