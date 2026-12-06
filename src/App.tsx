@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, X } from "lucide-react";
+import { ArrowDownToLine, CheckCircle2, RefreshCw, X } from "lucide-react";
 import type { PageId } from "./types/navigation";
 import type { AppInfo, InstalledItem, ScanState, SizeScanProgress } from "./types/inventory";
 import {
@@ -10,6 +10,7 @@ import {
   getSettings,
   listenIconUpdates,
   listenSizeUpdates,
+  listenUninstallFinished,
   removePortableDir,
   scanInstalledPrograms,
   setPrivacyMode,
@@ -57,7 +58,17 @@ export default function App() {
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
   const [privacyMode, setPrivacyModeState] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>(INITIAL_UPDATE_STATE);
+  const [uninstallBanner, setUninstallBanner] = useState<{
+    status: "running" | "done";
+    itemName: string;
+  } | null>(null);
   const pendingUpdateRef = useRef<PendingUpdateHandle | null>(null);
+  const pendingUninstallRef = useRef<{
+    itemId: string;
+    itemName: string;
+    startedAt: number;
+    lastFocusScanAt: number;
+  } | null>(null);
 
   const runScan = useCallback(async () => {
     setScanState("scanning");
@@ -186,6 +197,7 @@ export default function App() {
     let active = true;
     let unlistenSizes: (() => void) | null = null;
     let unlistenIcons: (() => void) | null = null;
+    let unlistenUninstall: (() => void) | null = null;
 
     fetchAppInfo()
       .then((info) => {
@@ -267,6 +279,38 @@ export default function App() {
         // Hors contexte Tauri
       });
 
+    listenUninstallFinished((event) => {
+      if (!active) return;
+      pendingUninstallRef.current = null;
+      setUninstallBanner({ status: "done", itemName: event.itemName });
+      void runScan();
+    })
+      .then((fn) => {
+        if (active) {
+          unlistenUninstall = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Hors contexte Tauri
+      });
+
+    // Secours pour les désinstalleurs détachés (Steam, UAC) : actualiser au retour sur la fenêtre
+    const handleWindowFocus = () => {
+      const pending = pendingUninstallRef.current;
+      if (!active || !pending) return;
+      const now = Date.now();
+      if (now - pending.startedAt > 5 * 60 * 1000) {
+        pendingUninstallRef.current = null;
+        return;
+      }
+      if (now - pending.lastFocusScanAt < 3000) return;
+      pending.lastFocusScanAt = now;
+      void runScan();
+    };
+    window.addEventListener("focus", handleWindowFocus);
+
     getCachedInventory()
       .then((cached) => {
         if (active && cached && cached.items.length > 0) {
@@ -295,8 +339,10 @@ export default function App() {
     return () => {
       active = false;
       window.clearTimeout(updateTimer);
+      window.removeEventListener("focus", handleWindowFocus);
       unlistenSizes?.();
       unlistenIcons?.();
+      unlistenUninstall?.();
     };
   }, [runScan, checkForUpdates]);
 
@@ -352,6 +398,17 @@ export default function App() {
   const handleRequestUninstall = useCallback((item: InstalledItem) => {
     setAutoInspectUninstall(true);
     setSelectedItemId(item.id);
+  }, []);
+
+  const handleUninstallStarted = useCallback((item: InstalledItem) => {
+    const now = Date.now();
+    pendingUninstallRef.current = {
+      itemId: item.id,
+      itemName: item.name,
+      startedAt: now,
+      lastFocusScanAt: now,
+    };
+    setUninstallBanner({ status: "running", itemName: item.name });
   }, []);
 
   const handleAddPortableDir = useCallback(
@@ -493,6 +550,60 @@ export default function App() {
           </div>
         ) : null}
 
+        {uninstallBanner ? (
+          <div
+            className={`mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+              uninstallBanner.status === "done"
+                ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-100"
+                : "border-amber-500/35 bg-amber-500/12 text-amber-100"
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              {uninstallBanner.status === "done" ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-amber-400" />
+              )}
+              <span>
+                {uninstallBanner.status === "done" ? (
+                  <>
+                    Désinstallation de{" "}
+                    <strong className="font-semibold">« {uninstallBanner.itemName} »</strong>{" "}
+                    terminée — liste actualisée automatiquement.
+                  </>
+                ) : (
+                  <>
+                    Désinstallation de{" "}
+                    <strong className="font-semibold">« {uninstallBanner.itemName} »</strong> en
+                    cours… La liste s&apos;actualisera automatiquement dès la fin.
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  pendingUninstallRef.current = null;
+                  void runScan();
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Actualiser la liste
+              </Button>
+              <button
+                type="button"
+                aria-label="Fermer la notification de désinstallation"
+                onClick={() => setUninstallBanner(null)}
+                className="rounded-lg p-1 text-zinc-300/70 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {scanError ? (
           <div className="mx-auto mb-4 max-w-7xl rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
             Impossible de scanner le système : {scanError}
@@ -508,6 +619,7 @@ export default function App() {
         privacyMode={privacyMode}
         autoInspectUninstall={autoInspectUninstall}
         onRefreshInventory={() => void runScan()}
+        onUninstallStarted={handleUninstallStarted}
         onClose={() => {
           setSelectedItemId(null);
           setAutoInspectUninstall(false);

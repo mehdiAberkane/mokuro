@@ -9,6 +9,7 @@ import type {
   MokuroSettings,
   OrphanScanReport,
   SizeUpdateBatch,
+  UninstallFinishedEvent,
   UninstallPlan,
   WingetDiscoveryReport,
   WingetUpdatesReport,
@@ -103,6 +104,14 @@ export async function listenIconUpdates(
   handler: (batch: IconUpdateBatch) => void,
 ): Promise<UnlistenFn> {
   return listen<IconUpdateBatch>("inventory:icons-updated", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listenUninstallFinished(
+  handler: (event: UninstallFinishedEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<UninstallFinishedEvent>("inventory:uninstall-finished", (event) => {
     handler(event.payload);
   });
 }
