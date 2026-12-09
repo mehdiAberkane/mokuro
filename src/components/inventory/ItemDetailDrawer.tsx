@@ -24,12 +24,14 @@ import type {
   AuthenticodeInfo,
   InstalledItem,
   ItemFootprint,
+  ItemSizeUpdate,
   UninstallPlan,
 } from "../../types/inventory";
 import {
   executeItemUninstall,
   getItemFootprint,
   inspectItemUninstall,
+  measureItemSizeFull,
   openItemLocation,
   verifyItemSignature,
 } from "../../services/inventoryService";
@@ -41,6 +43,7 @@ import { Button } from "../ui/Button";
 import { ItemIcon } from "./ItemIcon";
 import {
   formatBytes,
+  formatItemSize,
   formatSizeSourceLabel,
   formatSourceLabel,
 } from "../../utils/format";
@@ -51,6 +54,7 @@ interface ItemDetailDrawerProps {
   autoInspectUninstall?: boolean;
   onRefreshInventory?: () => void;
   onUninstallStarted?: (item: InstalledItem) => void;
+  onItemSizeUpdated?: (update: ItemSizeUpdate) => void;
   onClose: () => void;
 }
 
@@ -60,6 +64,7 @@ export function ItemDetailDrawer({
   autoInspectUninstall = false,
   onRefreshInventory,
   onUninstallStarted,
+  onItemSizeUpdated,
   onClose,
 }: ItemDetailDrawerProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -71,6 +76,32 @@ export function ItemDetailDrawer({
   const [footprintLoading, setFootprintLoading] = useState(false);
   const [signature, setSignature] = useState<AuthenticodeInfo | null>(null);
   const [signatureLoading, setSignatureLoading] = useState(false);
+  // Mesure complète en cours / dernière erreur, rattachées à l'élément concerné : changer
+  // d'élément pendant la mesure ne mélange pas les résultats (la mise à jour se fait par id).
+  const [fullMeasureItemId, setFullMeasureItemId] = useState<string | null>(null);
+  const [fullMeasureError, setFullMeasureError] = useState<{
+    itemId: string;
+    message: string;
+  } | null>(null);
+
+  const runFullMeasure = useCallback(
+    async (targetItemId: string) => {
+      setFullMeasureItemId(targetItemId);
+      setFullMeasureError(null);
+      try {
+        const update = await measureItemSizeFull(targetItemId);
+        onItemSizeUpdated?.(update);
+      } catch (err) {
+        setFullMeasureError({
+          itemId: targetItemId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setFullMeasureItemId((current) => (current === targetItemId ? null : current));
+      }
+    },
+    [onItemSizeUpdated],
+  );
 
   const itemId = item?.id ?? null;
   const hasUninstallString = Boolean(item?.uninstallString);
@@ -400,11 +431,33 @@ export function ItemDetailDrawer({
               <div className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-3">
                 <p className="text-xs text-zinc-500">Installation</p>
                 <p className="mt-1 text-base font-semibold text-white tabular-nums">
-                  {formatBytes(item.sizeBytes)}
+                  {formatItemSize(item)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
                   {formatSizeSourceLabel(item.sizeSource)}
                 </p>
+                {item.sizeSource === "disk_partial" ? (
+                  <div className="mt-2 space-y-1.5">
+                    <p className="text-[11px] text-amber-300/90">
+                      Mesure arrêtée par la limite de temps ou de fichiers : la taille réelle est
+                      plus grande.
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={fullMeasureItemId === item.id}
+                      onClick={() => void runFullMeasure(item.id)}
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${fullMeasureItemId === item.id ? "animate-spin" : ""}`}
+                      />
+                      {fullMeasureItemId === item.id ? "Mesure en cours…" : "Mesurer en entier"}
+                    </Button>
+                    {fullMeasureError?.itemId === item.id ? (
+                      <p className="text-[11px] text-rose-300">{fullMeasureError.message}</p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
               <div className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-3">
                 <p className="text-xs text-zinc-500">Données &amp; Caches</p>

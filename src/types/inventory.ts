@@ -107,7 +107,12 @@ export interface WingetUpgradeResult {
   message: string;
 }
 
-export type SizeSource = "disk_exact" | "steam_manifest" | "registry_estimated" | "unknown";
+export type SizeSource =
+  | "disk_exact"
+  | "disk_partial"
+  | "steam_manifest"
+  | "registry_estimated"
+  | "unknown";
 
 export type StartupImpact = "none" | "active" | "disabled";
 

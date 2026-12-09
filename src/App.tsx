@@ -5,6 +5,7 @@ import type {
   AppInfo,
   DriveVolumeInfo,
   InstalledItem,
+  ItemSizeUpdate,
   ScanState,
   SizeScanProgress,
 } from "./types/inventory";
@@ -409,6 +410,16 @@ export default function App() {
     setSelectedItemId(item.id);
   }, []);
 
+  const handleItemSizeUpdated = useCallback((update: ItemSizeUpdate) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === update.id
+          ? { ...item, sizeBytes: update.sizeBytes, sizeSource: update.sizeSource }
+          : item,
+      ),
+    );
+  }, []);
+
   const handleUninstallStarted = useCallback((item: InstalledItem) => {
     const now = Date.now();
     pendingUninstallRef.current = {
@@ -636,6 +647,7 @@ export default function App() {
         autoInspectUninstall={autoInspectUninstall}
         onRefreshInventory={() => void runScan()}
         onUninstallStarted={handleUninstallStarted}
+        onItemSizeUpdated={handleItemSizeUpdated}
         onClose={() => {
           setSelectedItemId(null);
           setAutoInspectUninstall(false);

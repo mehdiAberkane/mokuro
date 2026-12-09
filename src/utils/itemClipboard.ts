@@ -1,5 +1,5 @@
 import type { InstalledItem } from "../types/inventory";
-import { formatBytes, formatSizeSourceLabel, formatSourceLabel } from "./format";
+import { formatItemSize, formatSizeSourceLabel, formatSourceLabel } from "./format";
 import { anonymizePathText } from "./privacy";
 
 /**
@@ -22,7 +22,7 @@ export function formatItemSummary(item: InstalledItem, privacyMode = false): str
     lines.push(`Version : ${item.version}`);
   }
   lines.push(
-    `Taille : ${formatBytes(item.sizeBytes)} (${formatSizeSourceLabel(item.sizeSource)})`,
+    `Taille : ${formatItemSize(item)} (${formatSizeSourceLabel(item.sizeSource)})`,
   );
   if (item.drive) {
     lines.push(`Disque : ${item.drive}`);

@@ -29,7 +29,10 @@ const mockVerifyItemSignature = vi.fn().mockResolvedValue({
   detail: "Signature Authenticode valide et approuvée par Windows.",
 });
 
+const mockMeasureItemSizeFull = vi.fn();
+
 vi.mock("../../services/inventoryService", () => ({
+  measureItemSizeFull: (...args: unknown[]) => mockMeasureItemSizeFull(...args),
   openItemLocation: (...args: unknown[]) => mockOpenItemLocation(...args),
   inspectItemUninstall: (...args: unknown[]) => mockInspectItemUninstall(...args),
   executeItemUninstall: (...args: unknown[]) => mockExecuteItemUninstall(...args),
@@ -116,5 +119,40 @@ describe("ItemDetailDrawer secure quick actions", () => {
     expect(
       await screen.findByText("Exécution bloquée : l'interpréteur cmd.exe est interdit."),
     ).toBeTruthy();
+  });
+
+  it("offers a full measurement for a partial size and reports the result by ItemId", async () => {
+    const user = userEvent.setup();
+    const onItemSizeUpdated = vi.fn();
+    const partialItem: InstalledItem = {
+      ...ITEM,
+      sizeBytes: 40 * 1024 * 1024 * 1024,
+      sizeSource: "disk_partial",
+    };
+    const update = {
+      id: ITEM.id,
+      sizeBytes: 55 * 1024 * 1024 * 1024,
+      sizeSource: "disk_exact" as const,
+    };
+    mockMeasureItemSizeFull.mockResolvedValueOnce(update);
+
+    render(
+      <ItemDetailDrawer
+        item={partialItem}
+        onItemSizeUpdated={onItemSizeUpdated}
+        onClose={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText("≥ 40,0 Go")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Mesurer en entier" }));
+
+    expect(mockMeasureItemSizeFull).toHaveBeenCalledWith(ITEM.id);
+    expect(onItemSizeUpdated).toHaveBeenCalledWith(update);
+  });
+
+  it("does not offer a full measurement when the size is exact", () => {
+    render(<ItemDetailDrawer item={ITEM} onClose={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Mesurer en entier" })).toBeNull();
   });
 });

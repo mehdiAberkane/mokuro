@@ -17,15 +17,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use actions::{
     UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory,
     should_watch_post_exit_cleanup,
 };
-use cache::InventoryCache;
+use cache::{InventoryCache, update_cache_file};
 use disk_size::{
-    SizeTarget, collect_local_drive_volumes, measure_targets_parallel, needs_disk_measurement,
+    MeasureLimits, MeasuredSize, SizeTarget, collect_local_drive_volumes, measure_dir_size,
+    measure_targets_parallel, needs_disk_measurement,
 };
 use footprint::{
     DEFAULT_MIN_ORPHAN_BYTES, FootprintRoots, ItemFootprint, OrphanScanReport, OrphanStore,
@@ -34,7 +35,7 @@ use footprint::{
 };
 use icons::{IconTarget, apply_cached_icons, extract_icons_parallel};
 use models::{
-    IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
+    IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate,
     SizeUpdateBatch, UninstallFinishedEvent,
 };
 use reinstall_pack::{WingetDiscoveryReport, run_winget_export_discovery};
@@ -52,6 +53,10 @@ const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
 const ICON_EVENT_NAME: &str = "inventory:icons-updated";
 const UNINSTALL_FINISHED_EVENT: &str = "inventory:uninstall-finished";
 const SIZE_BATCH_FLUSH: usize = 6;
+/// Écriture du cache des tailles pendant le scan : toutes les N mesures…
+const SIZE_CACHE_FLUSH_EVERY: usize = 25;
+/// … ou au plus tard toutes les quelques secondes.
+const SIZE_CACHE_FLUSH_INTERVAL: Duration = Duration::from_secs(5);
 const ICON_BATCH_FLUSH: usize = 8;
 
 #[derive(Default)]
@@ -68,6 +73,15 @@ impl ScanCoordinator {
             prev.store(true, Ordering::Relaxed);
         }
         new_flag
+    }
+
+    /// Drapeau d'annulation du scan en cours (un nouveau scan le lèvera), ou un drapeau neuf.
+    fn current_generation(&self) -> Arc<AtomicBool> {
+        self.active_cancel
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(Arc::clone))
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
     }
 }
 
@@ -400,6 +414,58 @@ async fn trash_orphan_leftover(
     Ok(())
 }
 
+/// Mesure complète (sans plafond de durée ni d'entrées) d'un élément dont la taille
+/// n'est connue que partiellement. Le dossier vient de l'inventaire autoritaire, jamais du frontend.
+#[tauri::command]
+async fn measure_item_size_full(
+    app: AppHandle,
+    item_id: String,
+    store: State<'_, InventoryStore>,
+    coordinator: State<'_, ScanCoordinator>,
+) -> Result<ItemSizeUpdate, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    let dir = item
+        .install_location
+        .clone()
+        .ok_or_else(|| "Aucun dossier d'installation connu pour cet élément.".to_string())?;
+    let cancel = coordinator.current_generation();
+    let cache_path = resolve_cache_path(&app);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let (size_bytes, size_source) = measure_dir_size(
+            std::path::Path::new(&dir),
+            &cancel,
+            MeasureLimits::UNBOUNDED,
+        )
+        .as_size()
+        .ok_or_else(|| {
+            "Mesure impossible (dossier refusé ou illisible) ou interrompue par un nouveau scan."
+                .to_string()
+        })?;
+        let measured = MeasuredSize {
+            id: item.id.clone(),
+            path: dir,
+            size_bytes,
+            size_source,
+        };
+        if let Some(path) = cache_path.as_deref() {
+            let now_ms = now_unix_ms();
+            let _ = update_cache_file(path, |cache| {
+                cache.apply_measurements(std::slice::from_ref(&measured), now_ms);
+            });
+        }
+        Ok(ItemSizeUpdate {
+            id: measured.id,
+            size_bytes,
+            size_source,
+        })
+    })
+    .await
+    .map_err(|err| format!("Échec de la mesure : {err}"))?
+}
+
 #[tauri::command]
 async fn verify_item_signature(
     item_id: String,
@@ -502,7 +568,7 @@ async fn scan_installed_programs(
         let start = Instant::now();
         let now_ms = now_unix_ms();
 
-        let mut cache = cache_path
+        let cache = cache_path
             .as_deref()
             .map(InventoryCache::load_from_path)
             .unwrap_or_default();
@@ -559,9 +625,12 @@ async fn scan_installed_programs(
             scan_duration_ms,
         };
 
-        cache.snapshot = Some(snapshot.clone());
         if let Some(path) = cache_path.as_deref() {
-            let _ = cache.save_to_path(path);
+            let _ = update_cache_file(path, |cache| {
+                // Fin d'un scan d'inventaire complet : oublier les dossiers disparus.
+                cache.purge_missing_dirs();
+                cache.snapshot = Some(snapshot.clone());
+            });
         }
 
         (snapshot, targets, icon_targets)
@@ -626,11 +695,33 @@ async fn scan_installed_programs(
 
     if !targets.is_empty() {
         let app_bg = app.clone();
-        let snapshot_bg = snapshot.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let total = targets.len();
             let pending_batch: Mutex<Vec<ItemSizeUpdate>> = Mutex::new(Vec::new());
-            let measured_all: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
+            // Mesures pas encore écrites dans le cache, et date de la dernière écriture.
+            let pending_cache: Mutex<(Vec<MeasuredSize>, Instant)> =
+                Mutex::new((Vec::new(), Instant::now()));
+            let flush_cache = |force: bool| {
+                let Some(path) = cache_path_for_bg.as_deref() else {
+                    return;
+                };
+                let to_write = {
+                    let Ok(mut pending) = pending_cache.lock() else {
+                        return;
+                    };
+                    let due = force
+                        || pending.0.len() >= SIZE_CACHE_FLUSH_EVERY
+                        || pending.1.elapsed() >= SIZE_CACHE_FLUSH_INTERVAL;
+                    if !due || pending.0.is_empty() {
+                        return;
+                    }
+                    pending.1 = Instant::now();
+                    std::mem::take(&mut pending.0)
+                };
+                let now_ms = now_unix_ms();
+                let _ =
+                    update_cache_file(path, |cache| cache.apply_measurements(&to_write, now_ms));
+            };
 
             let _ = app_bg.emit(
                 SIZE_EVENT_NAME,
@@ -647,16 +738,17 @@ async fn scan_installed_programs(
                 Arc::clone(&cancel_flag),
                 |measured, completed, total_count| {
                     if let Some(m) = measured {
-                        if let Ok(mut all) = measured_all.lock() {
-                            all.push((m.id.clone(), m.path, m.size_bytes));
-                        }
                         if let Ok(mut batch) = pending_batch.lock() {
                             batch.push(ItemSizeUpdate {
-                                id: m.id,
+                                id: m.id.clone(),
                                 size_bytes: m.size_bytes,
-                                size_source: SizeSource::DiskExact,
+                                size_source: m.size_source,
                             });
                         }
+                        if let Ok(mut pending) = pending_cache.lock() {
+                            pending.0.push(m);
+                        }
+                        flush_cache(false);
                     }
 
                     let should_flush = completed == total_count
@@ -684,29 +776,9 @@ async fn scan_installed_programs(
                 },
             );
 
-            if cancel_flag.load(Ordering::Relaxed) {
-                return;
-            }
-
-            if let Some(path) = cache_path_for_bg.as_deref() {
-                let mut cache = InventoryCache::load_from_path(path);
-                let finished_ms = now_unix_ms();
-                let mut updated_snapshot = snapshot_bg;
-
-                if let Ok(all) = measured_all.lock() {
-                    for (id, dir_path, size_bytes) in all.iter() {
-                        cache.record_dir_size(dir_path, *size_bytes, finished_ms);
-                        if let Some(item) = updated_snapshot.items.iter_mut().find(|i| &i.id == id)
-                        {
-                            item.size_bytes = Some(*size_bytes);
-                            item.size_source = SizeSource::DiskExact;
-                        }
-                    }
-                }
-
-                cache.snapshot = Some(updated_snapshot);
-                let _ = cache.save_to_path(path);
-            }
+            // Même après une annulation, les mesures terminées sont valides : on les garde
+            // pour que le scan suivant ne les recalcule pas.
+            flush_cache(true);
         });
     } else {
         let _ = app.emit(
@@ -746,6 +818,7 @@ pub fn run() {
             open_orphan_location,
             trash_orphan_leftover,
             verify_item_signature,
+            measure_item_size_full,
             check_winget_updates,
             upgrade_winget_package,
             discover_winget_packages,

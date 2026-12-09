@@ -7,7 +7,7 @@ import type {
   SizeScanProgress,
 } from "../types/inventory";
 import { computeInventoryStats } from "../utils/inventoryFilter";
-import { formatBytes, formatRelativeTime } from "../utils/format";
+import { formatBytes, formatItemSize, formatRelativeTime } from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
@@ -230,7 +230,7 @@ export function DashboardPage({
                   <div className="flex items-center gap-2 shrink-0">
                     {item.drive ? <Badge tone="neutral">{item.drive}</Badge> : null}
                     <span className="text-xs font-semibold text-zinc-200 tabular-nums">
-                      {formatBytes(item.sizeBytes)}
+                      {formatItemSize(item)}
                     </span>
                   </div>
                 </button>
