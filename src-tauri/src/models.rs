@@ -30,6 +30,9 @@ pub enum ItemSource {
 #[serde(rename_all = "snake_case")]
 pub enum SizeSource {
     DiskExact,
+    /// Mesure disque interrompue (délai, plafond d'entrées ou de profondeur) :
+    /// la taille est un minimum (« au moins X »), jamais présentée comme exacte.
+    DiskPartial,
     SteamManifest,
     RegistryEstimated,
     Unknown,

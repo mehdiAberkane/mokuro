@@ -6,6 +6,7 @@ import type {
   IconUpdateBatch,
   InventorySnapshot,
   ItemFootprint,
+  ItemSizeUpdate,
   MokuroSettings,
   OrphanScanReport,
   SizeUpdateBatch,
@@ -66,6 +67,11 @@ export async function openOrphanLocation(orphanId: string): Promise<void> {
 
 export async function trashOrphanLeftover(orphanId: string): Promise<void> {
   return invoke<void>("trash_orphan_leftover", { orphanId });
+}
+
+/** Mesure complète (sans limite de temps ni de fichiers) d'un élément mesuré partiellement. */
+export async function measureItemSizeFull(itemId: string): Promise<ItemSizeUpdate> {
+  return invoke<ItemSizeUpdate>("measure_item_size_full", { itemId });
 }
 
 export async function verifyItemSignature(itemId: string): Promise<AuthenticodeInfo> {

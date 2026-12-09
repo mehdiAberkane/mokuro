@@ -14,7 +14,7 @@ import {
   computeStorageAnalytics,
   type DormantThresholdDays,
 } from "../utils/storageAnalytics";
-import { formatBytes, formatSourceLabel } from "../utils/format";
+import { formatBytes, formatItemSize, formatSourceLabel } from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -424,7 +424,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
                         </div>
                       </div>
                       <span className="shrink-0 text-sm font-semibold text-zinc-100 tabular-nums">
-                        {formatBytes(item.sizeBytes)}
+                        {formatItemSize(item)}
                       </span>
                     </div>
                     <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
@@ -506,7 +506,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
                       <div className="flex items-center gap-2 shrink-0">
                         {item.drive ? <Badge tone="neutral">{item.drive}</Badge> : null}
                         <span className="text-sm font-semibold text-amber-300 tabular-nums">
-                          {formatBytes(item.sizeBytes)}
+                          {formatItemSize(item)}
                         </span>
                       </div>
                     </div>

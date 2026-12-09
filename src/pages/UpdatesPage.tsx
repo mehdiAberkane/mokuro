@@ -20,7 +20,7 @@ import {
 } from "../services/inventoryService";
 import { isItemObsolete } from "../utils/inventoryFilter";
 import { daysSinceIsoDate } from "../utils/storageAnalytics";
-import { formatBytes } from "../utils/format";
+import { formatItemSize } from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -319,7 +319,7 @@ export function UpdatesPage({
                 <div className="flex items-center gap-2 shrink-0">
                   <Badge tone="amber">&gt; 2 ans</Badge>
                   <span className="text-xs font-medium text-zinc-300 tabular-nums">
-                    {formatBytes(item.sizeBytes)}
+                    {formatItemSize(item)}
                   </span>
                 </div>
               </button>

@@ -32,6 +32,7 @@ import {
 import { daysSinceIsoDate } from "../../utils/storageAnalytics";
 import {
   formatBytes,
+  formatItemSize,
   formatSizeSourceLabel,
   formatSourceLabel,
 } from "../../utils/format";
@@ -556,7 +557,7 @@ export function InventoryExplorer({
                         className="px-4 py-3 tabular-nums text-zinc-200"
                         title={formatSizeSourceLabel(item.sizeSource)}
                       >
-                        <div className="font-medium">{formatBytes(item.sizeBytes)}</div>
+                        <div className="font-medium">{formatItemSize(item)}</div>
                         <div className="text-[11px] text-zinc-500">
                           {formatSizeSourceLabel(item.sizeSource)}
                         </div>
@@ -710,7 +711,7 @@ export function InventoryExplorer({
                 <div className="flex items-center justify-between border-t border-zinc-800/70 pt-2.5 text-xs">
                   <div>
                     <span className="font-semibold text-zinc-100 tabular-nums">
-                      {formatBytes(item.sizeBytes)}
+                      {formatItemSize(item)}
                     </span>
                     <span className="ml-1.5 text-zinc-500">
                       ({formatSizeSourceLabel(item.sizeSource)})

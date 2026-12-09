@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatSizeSourceLabel, formatSourceLabel } from "./format";
+import { formatBytes, formatItemSize, formatSizeSourceLabel, formatSourceLabel } from "./format";
 
 describe("format utilities", () => {
   it("formats byte sizes cleanly in French", () => {
@@ -22,5 +22,14 @@ describe("format utilities", () => {
     expect(formatSourceLabel("launcher")).toBe("Launcher PC");
     expect(formatSizeSourceLabel("disk_exact")).toBe("Disque (exact)");
     expect(formatSizeSourceLabel("steam_manifest")).toBe("Manifest Steam");
+  });
+
+  it("shows a partial disk measurement as a minimum, never as an exact size", () => {
+    const size = 12 * 1024 * 1024 * 1024;
+    expect(formatItemSize({ sizeBytes: size, sizeSource: "disk_partial" })).toBe("≥ 12,0 Go");
+    expect(formatItemSize({ sizeBytes: size, sizeSource: "disk_exact" })).toBe("12,0 Go");
+    expect(formatItemSize({ sizeBytes: 0, sizeSource: "disk_exact" })).toBe("0 o");
+    expect(formatItemSize({ sizeBytes: null, sizeSource: "disk_partial" })).toBe("Inconnue");
+    expect(formatSizeSourceLabel("disk_partial")).toBe("Disque (mesure partielle)");
   });
 });

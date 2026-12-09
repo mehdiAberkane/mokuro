@@ -20,34 +20,91 @@ const MAX_DURATION_PER_DIR: Duration = Duration::from_secs(15);
 /// Nombre maximal de threads workers pour le calcul disque parallèle (concurrence I/O bornée).
 const WORKER_COUNT: usize = 4;
 
+/// Plafonds appliqués à une mesure. `None` = pas de plafond (mesure complète demandée
+/// explicitement par l'utilisateur ; la profondeur reste toujours bornée).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasureLimits {
+    pub max_entries: Option<usize>,
+    pub max_duration: Option<Duration>,
+}
+
+impl MeasureLimits {
+    /// Plafonds du scan d'inventaire : terminaison rapide garantie.
+    pub const SCAN: Self = Self {
+        max_entries: Some(MAX_ENTRIES_PER_DIR),
+        max_duration: Some(MAX_DURATION_PER_DIR),
+    };
+    /// Mesure complète d'un seul élément, à la demande (seule la profondeur reste bornée).
+    pub const UNBOUNDED: Self = Self {
+        max_entries: None,
+        max_duration: None,
+    };
+}
+
+/// Résultat d'une mesure de dossier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirSizeOutcome {
+    /// Tout le dossier a été parcouru.
+    Exact(u64),
+    /// Parcours interrompu par un plafond (délai, entrées ou profondeur) : la valeur est un minimum.
+    Partial(u64),
+    /// Dossier refusé, introuvable, illisible, ou mesure annulée.
+    Failed,
+}
+
+impl DirSizeOutcome {
+    /// Taille et provenance à afficher, `None` si la mesure a échoué.
+    pub fn as_size(self) -> Option<(u64, SizeSource)> {
+        match self {
+            Self::Exact(bytes) => Some((bytes, SizeSource::DiskExact)),
+            Self::Partial(bytes) => Some((bytes, SizeSource::DiskPartial)),
+            Self::Failed => None,
+        }
+    }
+}
+
 /// Calcule la taille réelle allouée sur disque (en octets) d'un répertoire :
 /// - vérifié par `fs_guard::is_safe_scannable_dir` (rejet racines / dossiers système) ;
 /// - ne suit jamais les liens symboliques ni les Reparse Points NTFS (anti-boucle) ;
 /// - lit uniquement les métadonnées sans ouvrir les fichiers (zéro rappel OneDrive/iCloud) ;
 /// - utilise `GetCompressedFileSizeW` pour les fichiers compressés NTFS / sparse ;
-/// - borné en profondeur, nombre d'entrées, durée et annulable proprement.
-pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
-    let root_str = root.to_str()?;
+/// - borné en profondeur (toujours), en nombre d'entrées et en durée (selon `limits`), annulable.
+///
+/// Un parcours interrompu par un plafond rend `Partial` : le total n'est qu'un minimum.
+pub fn measure_dir_size(root: &Path, cancel: &AtomicBool, limits: MeasureLimits) -> DirSizeOutcome {
+    let Some(root_str) = root.to_str() else {
+        return DirSizeOutcome::Failed;
+    };
     if !is_safe_scannable_dir(root_str) {
-        return None;
+        return DirSizeOutcome::Failed;
     }
 
-    let root_meta = fs::symlink_metadata(root).ok()?;
+    let Ok(root_meta) = fs::symlink_metadata(root) else {
+        return DirSizeOutcome::Failed;
+    };
     if !root_meta.is_dir() || should_skip_entry_metadata(&root_meta) {
-        return None;
+        return DirSizeOutcome::Failed;
+    }
+    if fs::read_dir(root).is_err() {
+        return DirSizeOutcome::Failed;
     }
 
     let started = Instant::now();
     let mut total: u64 = 0;
     let mut visited: usize = 0;
+    let mut truncated = false;
     let mut stack: Vec<(PathBuf, usize)> = Vec::with_capacity(64);
     stack.push((root.to_path_buf(), 0));
 
-    while let Some((dir, depth)) = stack.pop() {
+    'walk: while let Some((dir, depth)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
-            return None;
+            return DirSizeOutcome::Failed;
         }
-        if depth > MAX_SCAN_DEPTH || started.elapsed() > MAX_DURATION_PER_DIR {
+        if limits
+            .max_duration
+            .is_some_and(|max| started.elapsed() > max)
+        {
+            truncated = true;
             break;
         }
 
@@ -57,11 +114,12 @@ pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
 
         for entry in entries.flatten() {
             if cancel.load(Ordering::Relaxed) {
-                return None;
+                return DirSizeOutcome::Failed;
             }
             visited += 1;
-            if visited > MAX_ENTRIES_PER_DIR {
-                return Some(total);
+            if limits.max_entries.is_some_and(|max| visited > max) {
+                truncated = true;
+                break 'walk;
             }
 
             let Ok(ft) = entry.file_type() else {
@@ -81,20 +139,40 @@ pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
             let entry_path = entry.path();
             if ft.is_file() {
                 total = total.saturating_add(allocated_file_size_bytes(&entry_path, &meta));
-            } else if ft.is_dir() && depth < MAX_SCAN_DEPTH {
-                stack.push((entry_path, depth + 1));
+            } else if ft.is_dir() {
+                if depth < MAX_SCAN_DEPTH {
+                    stack.push((entry_path, depth + 1));
+                } else {
+                    // Sous-dossier au-delà de la profondeur maximale : non compté.
+                    truncated = true;
+                }
             }
         }
     }
 
-    Some(total)
+    if truncated {
+        DirSizeOutcome::Partial(total)
+    } else {
+        DirSizeOutcome::Exact(total)
+    }
+}
+
+/// Variante historique utilisée par l'empreinte disque : total exact ou partiel, `None` en cas d'échec.
+pub fn compute_dir_size_bytes(root: &Path, cancel: &AtomicBool) -> Option<u64> {
+    match measure_dir_size(root, cancel, MeasureLimits::SCAN) {
+        DirSizeOutcome::Exact(bytes) | DirSizeOutcome::Partial(bytes) => Some(bytes),
+        DirSizeOutcome::Failed => None,
+    }
 }
 
 /// Indique si un `InstalledItem` nécessite une mesure réelle sur disque.
+///
+/// Une mesure partielle venue du cache n'est pas refaite à chaque scan (elle coûterait de nouveau
+/// le délai maximal) : l'utilisateur peut demander une mesure complète depuis la fiche.
 pub fn needs_disk_measurement(item: &InstalledItem) -> bool {
     if matches!(
         item.size_source,
-        SizeSource::DiskExact | SizeSource::SteamManifest
+        SizeSource::DiskExact | SizeSource::DiskPartial | SizeSource::SteamManifest
     ) {
         return false;
     }
@@ -109,15 +187,17 @@ pub struct SizeTarget {
     pub path: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeasuredSize {
     pub id: String,
     pub path: String,
     pub size_bytes: u64,
+    pub size_source: SizeSource,
 }
 
 /// Mesure en parallèle (pool borné de 4 threads) une liste de cibles et invoque `on_progress`
-/// au fur et à mesure de l'avancement.
+/// au fur et à mesure de l'avancement. Une taille nulle est une vraie mesure (dossier vide) ;
+/// seule une mesure en échec donne `None`.
 pub fn measure_targets_parallel<F>(
     targets: Vec<SizeTarget>,
     cancel: Arc<AtomicBool>,
@@ -158,13 +238,15 @@ pub fn measure_targets_parallel<F>(
                         break;
                     };
 
-                    let measured = compute_dir_size_bytes(Path::new(&target.path), cancel_ref)
-                        .filter(|&bytes| bytes > 0)
-                        .map(|size_bytes| MeasuredSize {
-                            id: target.id,
-                            path: target.path,
-                            size_bytes,
-                        });
+                    let measured =
+                        measure_dir_size(Path::new(&target.path), cancel_ref, MeasureLimits::SCAN)
+                            .as_size()
+                            .map(|(size_bytes, size_source)| MeasuredSize {
+                                id: target.id,
+                                path: target.path,
+                                size_bytes,
+                                size_source,
+                            });
 
                     if cancel_ref.load(Ordering::Relaxed) {
                         break;
@@ -274,6 +356,90 @@ mod tests {
 
         let cancel = AtomicBool::new(true);
         assert_eq!(compute_dir_size_bytes(&root, &cancel), None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn unique_root(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("mokuro_{prefix}_{nanos}"));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn reports_exact_partial_and_failed_outcomes() {
+        let root = unique_root("outcomes");
+        fs::write(root.join("a.bin"), vec![0u8; 1024]).unwrap();
+        fs::write(root.join("b.bin"), vec![0u8; 1024]).unwrap();
+        let cancel = AtomicBool::new(false);
+
+        // Parcours complet : exact.
+        assert_eq!(
+            measure_dir_size(&root, &cancel, MeasureLimits::SCAN),
+            DirSizeOutcome::Exact(2048)
+        );
+
+        // Plafond d'entrées atteint : partiel, jamais exact.
+        let capped = MeasureLimits {
+            max_entries: Some(1),
+            max_duration: None,
+        };
+        let outcome = measure_dir_size(&root, &cancel, capped);
+        assert!(matches!(outcome, DirSizeOutcome::Partial(bytes) if bytes <= 1024));
+        assert_eq!(
+            outcome.as_size().map(|(_, source)| source),
+            Some(SizeSource::DiskPartial)
+        );
+
+        // Délai dépassé dès le départ : partiel.
+        let no_time = MeasureLimits {
+            max_entries: None,
+            max_duration: Some(Duration::ZERO),
+        };
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(matches!(
+            measure_dir_size(&root, &cancel, no_time),
+            DirSizeOutcome::Partial(_)
+        ));
+
+        // Mesure complète à la demande : exacte.
+        assert_eq!(
+            measure_dir_size(&root, &cancel, MeasureLimits::UNBOUNDED),
+            DirSizeOutcome::Exact(2048)
+        );
+
+        // Dossier introuvable : échec.
+        assert_eq!(
+            measure_dir_size(&root.join("absent"), &cancel, MeasureLimits::SCAN),
+            DirSizeOutcome::Failed
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn empty_directory_is_an_exact_zero_measurement() {
+        let root = unique_root("empty");
+        let results = Mutex::new(Vec::new());
+        measure_targets_parallel(
+            vec![SizeTarget {
+                id: "empty".to_string(),
+                path: root.to_str().unwrap().to_string(),
+            }],
+            Arc::new(AtomicBool::new(false)),
+            |measured, _, _| results.lock().unwrap().push(measured),
+        );
+        let results = results.into_inner().unwrap();
+        assert_eq!(results.len(), 1);
+        let measured = results[0]
+            .clone()
+            .expect("un dossier vide est une mesure valide");
+        assert_eq!(measured.size_bytes, 0);
+        assert_eq!(measured.size_source, SizeSource::DiskExact);
 
         let _ = fs::remove_dir_all(&root);
     }

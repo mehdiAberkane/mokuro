@@ -13,6 +13,17 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${formatted.replace(".", ",")} ${units[index]}`;
 }
 
+/**
+ * Taille d'un élément : une mesure partielle (parcours interrompu par un plafond)
+ * n'est qu'un minimum et s'affiche « ≥ X ».
+ */
+export function formatItemSize(item: { sizeBytes: number | null; sizeSource: SizeSource }): string {
+  const formatted = formatBytes(item.sizeBytes);
+  return item.sizeSource === "disk_partial" && item.sizeBytes !== null
+    ? `≥ ${formatted}`
+    : formatted;
+}
+
 export function formatSourceLabel(source: ItemSource): string {
   switch (source) {
     case "registry_hklm_64":
@@ -44,6 +55,8 @@ export function formatSizeSourceLabel(source: SizeSource): string {
   switch (source) {
     case "disk_exact":
       return "Disque (exact)";
+    case "disk_partial":
+      return "Disque (mesure partielle)";
     case "steam_manifest":
       return "Manifest Steam";
     case "registry_estimated":
