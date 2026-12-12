@@ -374,8 +374,11 @@ fn scan_xbox_game_pass() -> Vec<InstalledItem> {
     let mut items = Vec::new();
     let mut scanned_roots = HashSet::new();
 
-    for letter in b'C'..=b'Z' {
-        let drive_root = PathBuf::from(format!("{}:\\", letter as char));
+    // Uniquement les volumes locaux (fixes ou amovibles avec un support présent) : sonder les
+    // lettres C à Z une par une peut bloquer plusieurs secondes sur un lecteur réseau déconnecté
+    // ou un lecteur optique vide.
+    for volume in crate::disk_size::collect_local_drive_volumes() {
+        let drive_root = PathBuf::from(format!("{}\\", volume.drive));
         if !drive_root.is_dir() {
             continue;
         }
