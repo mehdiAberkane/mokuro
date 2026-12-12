@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -17,8 +17,24 @@ const MAX_SCAN_DEPTH: usize = 32;
 const MAX_ENTRIES_PER_DIR: usize = 250_000;
 /// Temps maximal accordé à la mesure d'un seul répertoire.
 const MAX_DURATION_PER_DIR: Duration = Duration::from_secs(15);
-/// Nombre maximal de threads workers pour le calcul disque parallèle (concurrence I/O bornée).
-const WORKER_COUNT: usize = 4;
+/// Nombre de threads workers par défaut pour le calcul disque parallèle (concurrence I/O bornée).
+const DEFAULT_WORKER_COUNT: usize = 4;
+/// Bornes du réglage `MOKURO_SIZE_WORKERS`.
+const MAX_WORKER_COUNT: usize = 16;
+/// Variable d'environnement permettant d'ajuster le nombre de workers (ex. 1-2 sur disque dur,
+/// 8 sur SSD NVMe) le temps de mesurer, avant de choisir une valeur par type de disque.
+pub const WORKER_COUNT_ENV: &str = "MOKURO_SIZE_WORKERS";
+
+/// Lit le nombre de workers demandé ; valeur absente, invalide ou nulle → défaut, bornée à 16.
+pub fn worker_count_from(raw: Option<&str>) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .map_or(DEFAULT_WORKER_COUNT, |n| n.min(MAX_WORKER_COUNT))
+}
+
+fn configured_worker_count() -> usize {
+    worker_count_from(std::env::var(WORKER_COUNT_ENV).ok().as_deref())
+}
 
 /// Plafonds appliqués à une mesure. `None` = pas de plafond (mesure complète demandée
 /// explicitement par l'utilisateur ; la profondeur reste toujours bornée).
@@ -187,6 +203,63 @@ pub struct SizeTarget {
     pub path: String,
 }
 
+/// Clé de déduplication d'un dossier : séparateurs finaux retirés, insensible à la casse
+/// sous Windows seulement.
+fn target_key(path: &str) -> String {
+    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    let trimmed = if trimmed.is_empty() {
+        path.trim()
+    } else {
+        trimmed
+    };
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Regroupe les cibles qui pointent vers le même dossier : chaque dossier n'est parcouru
+/// qu'une fois. Rend les cibles uniques (dans l'ordre de première apparition) et, pour l'id
+/// de chaque cible retenue, les autres éléments qui partagent son dossier.
+pub fn dedupe_size_targets(
+    targets: Vec<SizeTarget>,
+) -> (Vec<SizeTarget>, HashMap<String, Vec<String>>) {
+    let mut unique: Vec<SizeTarget> = Vec::with_capacity(targets.len());
+    let mut first_id_by_key: HashMap<String, String> = HashMap::new();
+    let mut sharing: HashMap<String, Vec<String>> = HashMap::new();
+    for target in targets {
+        let key = target_key(&target.path);
+        if let Some(first_id) = first_id_by_key.get(&key) {
+            if *first_id != target.id {
+                sharing.entry(first_id.clone()).or_default().push(target.id);
+            }
+        } else {
+            first_id_by_key.insert(key, target.id.clone());
+            unique.push(target);
+        }
+    }
+    (unique, sharing)
+}
+
+/// Reporte une mesure sur tous les éléments qui partagent le dossier mesuré.
+pub fn fan_out_measurement(
+    measured: MeasuredSize,
+    sharing: &HashMap<String, Vec<String>>,
+) -> Vec<MeasuredSize> {
+    let mut all = Vec::with_capacity(1);
+    if let Some(others) = sharing.get(&measured.id) {
+        for id in others {
+            all.push(MeasuredSize {
+                id: id.clone(),
+                ..measured.clone()
+            });
+        }
+    }
+    all.insert(0, measured);
+    all
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeasuredSize {
     pub id: String,
@@ -212,7 +285,7 @@ pub fn measure_targets_parallel<F>(
 
     let queue = Mutex::new(VecDeque::from(targets));
     let completed = AtomicUsize::new(0);
-    let worker_count = WORKER_COUNT.min(total);
+    let worker_count = configured_worker_count().min(total);
 
     thread::scope(|scope| {
         for _ in 0..worker_count {
@@ -442,6 +515,76 @@ mod tests {
         assert_eq!(measured.size_source, SizeSource::DiskExact);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deduplicates_targets_sharing_a_directory_and_fans_out_the_result() {
+        let sep = std::path::MAIN_SEPARATOR;
+        let shared = format!("{sep}Games{sep}Shared");
+        let targets = vec![
+            SizeTarget {
+                id: "a".into(),
+                path: shared.clone(),
+            },
+            SizeTarget {
+                id: "b".into(),
+                path: format!("{shared}{sep}"),
+            },
+            SizeTarget {
+                id: "c".into(),
+                path: format!("{sep}Games{sep}Other"),
+            },
+            SizeTarget {
+                id: "a".into(),
+                path: shared.clone(),
+            },
+        ];
+        let (unique, sharing) = dedupe_size_targets(targets);
+        let ids: Vec<&str> = unique.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c"]);
+        assert_eq!(sharing.get("a"), Some(&vec!["b".to_string()]));
+
+        let measured = MeasuredSize {
+            id: "a".into(),
+            path: shared.clone(),
+            size_bytes: 10,
+            size_source: SizeSource::DiskExact,
+        };
+        let fanned = fan_out_measurement(measured, &sharing);
+        let fanned_ids: Vec<&str> = fanned.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(fanned_ids, ["a", "b"]);
+        assert!(
+            fanned
+                .iter()
+                .all(|m| m.size_bytes == 10 && m.path == shared)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deduplicates_windows_paths_case_insensitively() {
+        let (unique, sharing) = dedupe_size_targets(vec![
+            SizeTarget {
+                id: "a".into(),
+                path: "C:\\Games\\X".into(),
+            },
+            SizeTarget {
+                id: "b".into(),
+                path: "c:\\games\\x\\".into(),
+            },
+        ]);
+        assert_eq!(unique.len(), 1);
+        assert_eq!(sharing.get("a"), Some(&vec!["b".to_string()]));
+    }
+
+    #[test]
+    fn worker_count_is_configurable_and_bounded() {
+        assert_eq!(worker_count_from(None), 4);
+        assert_eq!(worker_count_from(Some("2")), 2);
+        assert_eq!(worker_count_from(Some(" 8 ")), 8);
+        assert_eq!(worker_count_from(Some("0")), 4);
+        assert_eq!(worker_count_from(Some("abc")), 4);
+        assert_eq!(worker_count_from(Some("999")), 16);
     }
 
     #[cfg(windows)]
