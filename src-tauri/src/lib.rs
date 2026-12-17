@@ -910,4 +910,39 @@ mod tests {
         assert!(!info.version.is_empty());
         assert!(!info.platform.is_empty());
     }
+
+    /// Tauri refuse à l'exécution toute commande absente de `build.rs` ou des capabilities :
+    /// la compilation et les tests frontend ne voient pas cet oubli.
+    #[test]
+    fn every_ipc_command_is_declared_and_allowed() {
+        let handler = include_str!("lib.rs")
+            .split_once("tauri::generate_handler![")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list)
+            .expect("generate_handler! présent");
+        let build_script = include_str!("../build.rs");
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("capability JSON valide");
+        let allowed = capability["permissions"].as_array().expect("permissions");
+
+        let commands: Vec<&str> = handler
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .collect();
+        assert!(commands.contains(&"scan_installed_programs"));
+
+        for command in commands {
+            assert!(
+                build_script.contains(&format!("\"{command}\"")),
+                "`{command}` absente de build.rs"
+            );
+            let permission = format!("allow-{}", command.replace('_', "-"));
+            assert!(
+                allowed.iter().any(|p| p.as_str() == Some(&permission)),
+                "`{permission}` absente de capabilities/default.json"
+            );
+        }
+    }
 }

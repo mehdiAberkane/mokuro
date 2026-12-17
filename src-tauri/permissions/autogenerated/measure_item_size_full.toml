@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-measure-item-size-full"
+description = "Enables the measure_item_size_full command without any pre-configured scope."
+commands.allow = ["measure_item_size_full"]
+
+[[permission]]
+identifier = "deny-measure-item-size-full"
+description = "Denies the measure_item_size_full command without any pre-configured scope."
+commands.deny = ["measure_item_size_full"]

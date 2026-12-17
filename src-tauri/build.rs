@@ -16,6 +16,7 @@ fn main() {
         "open_orphan_location",
         "trash_orphan_leftover",
         "verify_item_signature",
+        "measure_item_size_full",
         "check_winget_updates",
         "upgrade_winget_package",
         "discover_winget_packages",
