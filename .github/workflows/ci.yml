@@ -36,7 +36,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          components: clippy, rustfmt
+          components: clippy, rustfmt, llvm-tools
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -51,7 +51,22 @@ jobs:
         run: npm run lint
 
       - name: Tests frontend (Vitest)
+        if: matrix.os != 'windows-latest'
         run: npm test
+
+      # Couverture mesurée sous Windows, où s'exécute le code propre à cette plateforme.
+      # Aucun seuil : le résultat s'affiche dans le résumé du workflow.
+      - name: Tests frontend avec couverture (Vitest)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          npm run test:coverage
+          {
+            echo '### Couverture de l’interface (Vitest)'
+            echo '```'
+            cat coverage/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Les audits lisent les fichiers de verrouillage : une seule plateforme suffit.
       - name: Audit des dépendances npm
@@ -67,14 +82,29 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Tests Rust
+        if: matrix.os != 'windows-latest'
         working-directory: src-tauri
         run: cargo test
 
-      - name: Installer cargo-audit (binaire précompilé)
+      - name: Installer cargo-audit et cargo-llvm-cov (binaires précompilés)
         if: matrix.os == 'windows-latest'
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-llvm-cov
+
+      - name: Tests Rust avec couverture (cargo-llvm-cov)
+        if: matrix.os == 'windows-latest'
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo llvm-cov --no-report
+          cargo llvm-cov report --summary-only | tee coverage.txt
+          {
+            echo '### Couverture Rust (cargo-llvm-cov)'
+            echo '```'
+            cat coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Audit des dépendances Rust (cargo-audit)
         if: matrix.os == 'windows-latest'
