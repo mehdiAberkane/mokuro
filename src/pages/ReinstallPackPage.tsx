@@ -18,11 +18,14 @@ import { useSessionState } from "../hooks/useSessionState";
 import { useWindowedList } from "../hooks/useWindowedList";
 import { compareText } from "../utils/collator";
 import {
+  assertImportSize,
   buildMokuroPackManifest,
   buildWingetImportManifest,
   compareInventories,
   parseImportedManifest,
+  stableRowKeys,
   type ImportedManifest,
+  type MokuroPackItem,
   type WingetPackageRef,
 } from "../utils/reinstallPack";
 import { Card } from "../components/ui/Card";
@@ -67,6 +70,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   const [selectedIds, setSelectedIds] = useSessionState<Set<string>>("reinstall.selectedIds", () => new Set());
   const [hasCustomizedSelection, setHasCustomizedSelection] = useSessionState("reinstall.hasCustomizedSelection", false);
   const [feedback, setFeedback] = useSessionState<string | null>("reinstall.feedback", null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [copiedKind, setCopiedKind] = useState<"winget" | "mokuro" | null>(null);
 
   // Onglet Comparateur PC Diff
@@ -229,12 +233,21 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     );
   };
 
-  const handleCopyWingetPack = async () => {
-    const manifest = buildWingetImportManifest(selectedWingetPackages);
-    await navigator.clipboard.writeText(`${JSON.stringify(manifest, null, 2)}\n`);
-    setCopiedKind("winget");
-    window.setTimeout(() => setCopiedKind(null), 2000);
+  const copyManifest = async (kind: "winget" | "mokuro", manifest: unknown) => {
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(`${JSON.stringify(manifest, null, 2)}\n`);
+      setCopiedKind(kind);
+      window.setTimeout(() => setCopiedKind(null), 2000);
+    } catch {
+      setCopyError(
+        "Copie impossible : l'accès au presse-papiers a été refusé. Utilisez l'export en fichier.",
+      );
+    }
   };
+
+  const handleCopyWingetPack = () =>
+    copyManifest("winget", buildWingetImportManifest(selectedWingetPackages));
 
   const handleDownloadMokuroPack = () => {
     const manifest = buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel);
@@ -244,12 +257,8 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     );
   };
 
-  const handleCopyMokuroPack = async () => {
-    const manifest = buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel);
-    await navigator.clipboard.writeText(`${JSON.stringify(manifest, null, 2)}\n`);
-    setCopiedKind("mokuro");
-    window.setTimeout(() => setCopiedKind(null), 2000);
-  };
+  const handleCopyMokuroPack = () =>
+    copyManifest("mokuro", buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel));
 
   const handleImportJsonText = (raw: string) => {
     setImportError(null);
@@ -265,6 +274,13 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    try {
+      assertImportSize(file.size);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Fichier trop volumineux.");
+      event.target.value = "";
+      return;
+    }
     try {
       const text = await file.text();
       handleImportJsonText(text);
@@ -319,6 +335,17 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     }
   }, [diffFilter, diffReport, diffSearch]);
   const visibleDiffRows = useMemo(() => new Set<unknown>(filteredDiffRows), [filteredDiffRows]);
+
+  const diffRowKeys = useMemo(() => {
+    const packIdentity = (row: MokuroPackItem) =>
+      [row.source, row.wingetId ?? row.steamAppId, row.name].join("|");
+    return {
+      missing: stableRowKeys(diffReport?.missingLocally ?? [], packIdentity),
+      onlyLocal: stableRowKeys(diffReport?.onlyLocal ?? [], packIdentity),
+      version: stableRowKeys(diffReport?.versionDiffs ?? [], (row) => row.localItemId),
+      matching: stableRowKeys(diffReport?.matching ?? [], (row) => row.localItemId),
+    };
+  }, [diffReport]);
 
   const packRows = useWindowedList({ count: filteredPackItems.length, estimateSize: 57 });
 
@@ -397,6 +424,15 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
         {discoveryError ? (
           <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
             {discoveryError}
+          </div>
+        ) : null}
+
+        {copyError ? (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+          >
+            {copyError}
           </div>
         ) : null}
 
@@ -802,9 +838,9 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                     {diffFilter === "missing"
                       ? diffReport.missingLocally
                           .filter((row) => visibleDiffRows.has(row))
-                          .map((item, idx) => (
+                          .map((item) => (
                             <div
-                              key={`${item.name}-${idx}`}
+                              key={diffRowKeys.missing.get(item)}
                               className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                             >
                               <div className="min-w-0">
@@ -835,7 +871,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                             const localItem = itemsById.get(row.localItemId);
                             return (
                               <div
-                                key={row.localItemId}
+                                key={diffRowKeys.version.get(row)}
                                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                               >
                                 <div className="min-w-0">
@@ -874,9 +910,9 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                     {diffFilter === "only_local"
                       ? diffReport.onlyLocal
                           .filter((row) => visibleDiffRows.has(row))
-                          .map((item, idx) => (
+                          .map((item) => (
                             <div
-                              key={`${item.name}-${idx}`}
+                              key={diffRowKeys.onlyLocal.get(item)}
                               className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                             >
                               <div className="min-w-0">
@@ -900,7 +936,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                             const localItem = itemsById.get(row.localItemId);
                             return (
                               <div
-                                key={row.localItemId}
+                                key={diffRowKeys.matching.get(row)}
                                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                               >
                                 <div className="min-w-0">

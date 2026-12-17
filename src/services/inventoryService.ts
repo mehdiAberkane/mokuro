@@ -94,8 +94,9 @@ export async function getCachedInventory(): Promise<InventorySnapshot | null> {
   return invoke<InventorySnapshot | null>("get_cached_inventory");
 }
 
-export async function scanInstalledPrograms(): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("scan_installed_programs");
+/** `scanId` revient dans chaque lot de tailles et d'icônes émis par ce scan. */
+export async function scanInstalledPrograms(scanId: number): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("scan_installed_programs", { scanId });
 }
 
 export async function listenSizeUpdates(

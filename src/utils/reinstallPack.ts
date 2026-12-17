@@ -4,6 +4,8 @@ import { compareText } from "./collator";
 export const WINGET_SCHEMA_URL = "https://aka.ms/winget-packages.schema.2.0.json";
 export const MOKURO_PACK_FORMAT = "mokuro-reinstall-pack" as const;
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+/** Bien au-delà d'un PC réel (quelques centaines d'éléments) ; garde l'affichage fluide. */
+export const MAX_IMPORT_ITEMS = 5_000;
 const VALID_WINGET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{1,127}$/;
 
 export interface MokuroPackItem {
@@ -253,6 +255,40 @@ function parseItemKind(value: unknown): ItemKind {
   return value === "game" ? "game" : "program";
 }
 
+/** Refuse un import trop gros. À appeler sur `file.size`, avant de lire le fichier. */
+export function assertImportSize(size: number): void {
+  if (size > MAX_IMPORT_BYTES) {
+    throw new Error("Le fichier importé dépasse la taille maximale autorisée (10 Mo).");
+  }
+}
+
+function assertImportItemCount(count: number): void {
+  if (count > MAX_IMPORT_ITEMS) {
+    throw new Error(
+      `Le manifeste contient trop d'éléments (${MAX_IMPORT_ITEMS} au maximum).`,
+    );
+  }
+}
+
+/**
+ * Attribue à chaque ligne une clé unique qui ne dépend pas du filtre affiché : deux lignes
+ * de même identité sont départagées par leur rang dans la liste complète.
+ */
+export function stableRowKeys<T extends object>(
+  rows: readonly T[],
+  identity: (row: T) => string,
+): Map<T, string> {
+  const seen = new Map<string, number>();
+  const keys = new Map<T, string>();
+  for (const row of rows) {
+    const base = identity(row);
+    const rank = seen.get(base) ?? 0;
+    seen.set(base, rank + 1);
+    keys.set(row, `${base}#${rank}`);
+  }
+  return keys;
+}
+
 /**
  * Parse un fichier JSON importé pour le comparateur inter-machines (« PC Diff »).
  * Accepte :
@@ -261,9 +297,7 @@ function parseItemKind(value: unknown): ItemKind {
  * 3. Un manifeste officiel `winget export` / `winget import` (`{ Sources: [...] }`).
  */
 export function parseImportedManifest(rawJson: string): ImportedManifest {
-  if (rawJson.length > MAX_IMPORT_BYTES) {
-    throw new Error("Le fichier importé dépasse la taille maximale autorisée (10 Mo).");
-  }
+  assertImportSize(rawJson.length);
 
   const cleaned = rawJson.replace(/^\uFEFF/, "").trim();
   if (!cleaned) {
@@ -285,6 +319,7 @@ export function parseImportedManifest(rawJson: string): ImportedManifest {
   // Format 1 & 2 : Pack Mokuro ou export d'inventaire Mokuro
   if (Array.isArray(root.items)) {
     const isPack = root.format === MOKURO_PACK_FORMAT;
+    assertImportItemCount(root.items.length);
     const items: MokuroPackItem[] = [];
     for (const rawEntry of root.items) {
       const entry = asRecord(rawEntry);
@@ -325,10 +360,13 @@ export function parseImportedManifest(rawJson: string): ImportedManifest {
   if (Array.isArray(root.Sources)) {
     const seen = new Set<string>();
     const items: MokuroPackItem[] = [];
+    let packageCount = 0;
 
     for (const rawSource of root.Sources) {
       const srcObj = asRecord(rawSource);
       if (!srcObj || !Array.isArray(srcObj.Packages)) continue;
+      packageCount += srcObj.Packages.length;
+      assertImportItemCount(packageCount);
       const details = asRecord(srcObj.SourceDetails);
       const sourceName = asNonEmptyString(details?.Name) ?? "winget";
 

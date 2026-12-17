@@ -628,6 +628,7 @@ fn log_scan_timings(
 /// le cache. Un nouveau scan interrompt l'extraction ; ce qui est déjà extrait est conservé.
 fn refresh_icons(
     app: &AppHandle,
+    scan_id: u64,
     icon_dir: &Path,
     index_path: &Path,
     candidates: Vec<IconTarget>,
@@ -662,6 +663,7 @@ fn refresh_icons(
         let _ = app.emit(
             ICON_EVENT_NAME,
             IconUpdateBatch {
+                scan_id,
                 updates,
                 completed,
                 total,
@@ -734,8 +736,10 @@ async fn scan_installed_programs(
     app: AppHandle,
     coordinator: State<'_, ScanCoordinator>,
     store: State<'_, InventoryStore>,
+    scan_id: u64,
 ) -> Result<InventorySnapshot, String> {
     let cancel_flag = coordinator.start_new_generation();
+    let superseded = Arc::clone(&cancel_flag);
     let cache_path = resolve_cache_path(&app);
     let cache_path_for_bg = cache_path.clone();
     let settings_path = resolve_settings_path(&app);
@@ -812,7 +816,9 @@ async fn scan_installed_programs(
                 scan_duration_ms,
             };
 
-            if let Some(path) = cache_path.as_deref() {
+            if let Some(path) = cache_path.as_deref()
+                && !superseded.load(Ordering::Relaxed)
+            {
                 let _ = update_cache_file(path, |cache| {
                     // Fin d'un scan d'inventaire complet : oublier les dossiers disparus.
                     cache.purge_missing_dirs();
@@ -825,6 +831,11 @@ async fn scan_installed_programs(
         .await
         .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
 
+    // Un scan plus récent a pris la suite : ne pas remplacer son inventaire par celui-ci.
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Ok(snapshot);
+    }
+
     store.replace_all(&snapshot.items);
     let (targets, shared) = size_targets;
 
@@ -835,6 +846,7 @@ async fn scan_installed_programs(
         tauri::async_runtime::spawn_blocking(move || {
             refresh_icons(
                 &app_icons,
+                scan_id,
                 &icon_dir,
                 &icon_index_path,
                 icon_candidates,
@@ -877,6 +889,7 @@ async fn scan_installed_programs(
             let _ = app_bg.emit(
                 SIZE_EVENT_NAME,
                 SizeUpdateBatch {
+                    scan_id,
                     updates: Vec::new(),
                     completed: 0,
                     total,
@@ -919,6 +932,7 @@ async fn scan_installed_programs(
                         let _ = app_bg.emit(
                             SIZE_EVENT_NAME,
                             SizeUpdateBatch {
+                                scan_id,
                                 updates,
                                 completed,
                                 total: total_count,
@@ -937,6 +951,7 @@ async fn scan_installed_programs(
         let _ = app.emit(
             SIZE_EVENT_NAME,
             SizeUpdateBatch {
+                scan_id,
                 updates: Vec::new(),
                 completed: 0,
                 total: 0,

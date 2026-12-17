@@ -32,12 +32,14 @@ interface UpdatesPageProps {
   items: InstalledItem[];
   onSelectItem: (item: InstalledItem) => void;
   onRefreshInventory: () => void;
+  isScanning?: boolean;
 }
 
 export function UpdatesPage({
   items,
   onSelectItem,
   onRefreshInventory,
+  isScanning = false,
 }: UpdatesPageProps) {
   const [report, setReport] = useSessionState<WingetUpdatesReport | null>("updates.report", null);
   const [checking, setChecking] = useSessionState("updates.checking", false);
@@ -160,7 +162,7 @@ export function UpdatesPage({
             <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             <p>{notice}</p>
           </div>
-          <Button variant="secondary" size="sm" onClick={onRefreshInventory}>
+          <Button variant="secondary" size="sm" disabled={isScanning} onClick={onRefreshInventory}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Rafraîchir l&apos;inventaire</span>
           </Button>

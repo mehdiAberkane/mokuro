@@ -267,8 +267,14 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
             {formatBytes(analytics.dormantTotalBytes)}
           </p>
           <p className="mt-2 text-xs text-zinc-500">
-            {analytics.dormantTotalCount} programme(s) potentiellement récupérable(s)
+            {analytics.dormantTotalCount} élément(s) potentiellement récupérable(s)
           </p>
+          {analytics.unknownUsageTotalCount > 0 ? (
+            <p className="mt-1 text-xs text-zinc-500">
+              Usage inconnu, non compté : {analytics.unknownUsageTotalCount} (
+              {formatBytes(analytics.unknownUsageTotalBytes)})
+            </p>
+          ) : null}
         </Card>
       </section>
 
@@ -497,9 +503,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
                             {item.name}
                           </div>
                           <div className="truncate text-xs text-zinc-500">
-                            {entry.basis === "last_used"
-                              ? `Inactif depuis ${entry.inactiveDays} j (utilisé le ${entry.referenceDate})`
-                              : `Installé il y a ${entry.inactiveDays} j (${entry.referenceDate})`}
+                            Inactif depuis {entry.inactiveDays} j (utilisé le {entry.lastUsedAt})
                           </div>
                         </div>
                       </div>
@@ -521,6 +525,31 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
               })}
             </div>
           )}
+
+          {analytics.unknownUsageTotalCount > 0 ? (
+            <div className="space-y-2 border-t border-zinc-800/70 pt-4">
+              <h3 className="text-sm font-medium text-zinc-200">
+                Usage inconnu ({analytics.unknownUsageTotalCount})
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Aucune trace d&apos;utilisation trouvée : ces éléments peuvent servir tous les
+                jours. Les plus lourds :
+              </p>
+              {analytics.unknownUsageHeaviest.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectItem(item)}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-800/70 bg-surface-950/50 px-3 py-2 text-left transition-colors hover:border-zinc-600 hover:bg-surface-850/70 cursor-pointer"
+                >
+                  <span className="truncate text-sm text-zinc-200">{item.name}</span>
+                  <span className="shrink-0 text-sm text-zinc-400 tabular-nums">
+                    {formatItemSize(item)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
         </Card>
       </div>
     </div>

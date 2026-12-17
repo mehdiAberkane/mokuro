@@ -58,7 +58,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
   const [confidenceFilter, setConfidenceFilter] = useSessionState<"all" | OrphanConfidence>("leftovers.confidenceFilter", "all");
   const [categoryFilter, setCategoryFilter] = useSessionState<"all" | FootprintCategory>("leftovers.categoryFilter", "all");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useSessionState<string | null>("leftovers.busyId", null);
+  const [busyIds, setBusyIds] = useSessionState<ReadonlySet<string>>("leftovers.busyIds", () => new Set());
 
   const runScan = async () => {
     setScanning(true);
@@ -85,12 +85,13 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
   };
 
   const handleTrashConfirm = async (item: OrphanLeftover) => {
-    setBusyId(item.id);
+    if (busyIds.has(item.id)) return;
+    setBusyIds((prev) => new Set(prev).add(item.id));
     setError(null);
     setNotice(null);
     try {
       await trashOrphanLeftover(item.id);
-      setConfirmingId(null);
+      setConfirmingId((prev) => (prev === item.id ? null : prev));
       setReport((prev) => {
         if (!prev) return prev;
         const remaining = prev.items.filter((o) => o.id !== item.id);
@@ -105,9 +106,9 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
         `« ${item.name} » (${formatBytes(item.sizeBytes)}) a été déplacé vers la Corbeille Windows (réversible).`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(`${item.name} : ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setBusyId(null);
+      setBusyIds((prev) => new Set([...prev].filter((id) => id !== item.id)));
     }
   };
 
@@ -147,7 +148,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
           <Button
             variant="primary"
             size="sm"
-            disabled={scanning}
+            disabled={scanning || busyIds.size > 0}
             onClick={() => void runScan()}
           >
             <RefreshCw className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} />
@@ -244,10 +245,11 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                   className="h-8 rounded-lg border border-zinc-800 bg-surface-950/90 px-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none cursor-pointer"
                 >
                   <option value="all">Toutes les zones</option>
-                  <option value="appdata_local">AppData Local</option>
-                  <option value="appdata_roaming">AppData Roaming</option>
-                  <option value="program_data">ProgramData</option>
-                  <option value="my_games">Documents\My Games</option>
+                  {Object.entries(CATEGORY_LABELS).map(([category, label]) => (
+                    <option key={category} value={category}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -269,7 +271,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               {filteredItems.map((item) => {
                 const conf = CONFIDENCE_META[item.confidence];
                 const isConfirming = confirmingId === item.id;
-                const isBusy = busyId === item.id;
+                const isBusy = busyIds.has(item.id);
 
                 return (
                   <Card key={item.id} className="p-4 space-y-3">
