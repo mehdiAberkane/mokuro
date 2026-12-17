@@ -4,6 +4,7 @@
 //! (`HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`)
 //! et enrichit les métadonnées depuis `AppxManifest.xml` sans jamais invoquer de shell externe.
 
+#[cfg(windows)]
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -380,6 +381,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "chemins Windows (AppX)")]
     fn enriches_ms_store_app_from_appx_manifest_and_resolves_scaled_logo() {
         let temp = std::env::temp_dir().join(format!(
             "mokuro_msstore_test_{}",

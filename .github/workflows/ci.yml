@@ -1,5 +1,5 @@
 # Vérifie chaque push sur main et chaque pull request :
-# build TypeScript/Vite, lint ESLint, audit npm, formatage/Clippy/tests/audit Rust,
+# build TypeScript/Vite, lint ESLint, audit npm, formatage/Clippy/tests/audit Rust (Windows et macOS),
 # scan anti-secrets Gitleaks, revue de dépendances et audit statique Zizmor.
 # Les actions externes sont épinglées par SHA de commit (mises à jour via Dependabot).
 name: CI
@@ -18,8 +18,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    runs-on: windows-latest
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +53,9 @@ jobs:
       - name: Tests frontend (Vitest)
         run: npm test
 
+      # Les audits lisent les fichiers de verrouillage : une seule plateforme suffit.
       - name: Audit des dépendances npm
+        if: matrix.os == 'windows-latest'
         run: npm audit --audit-level=high
 
       - name: Formatage Rust
@@ -65,13 +71,28 @@ jobs:
         run: cargo test
 
       - name: Installer cargo-audit (binaire précompilé)
+        if: matrix.os == 'windows-latest'
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-audit
 
       - name: Audit des dépendances Rust (cargo-audit)
+        if: matrix.os == 'windows-latest'
         working-directory: src-tauri
         run: cargo audit
+
+  # Check obligatoire de la branche main : vert seulement si toutes les plateformes le sont.
+  # `always()` est nécessaire, car GitHub considère un job obligatoire ignoré comme réussi.
+  checks:
+    needs: build-test
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Vérifier le résultat de toutes les plateformes
+        env:
+          RESULT: ${{ needs.build-test.result }}
+        run: test "$RESULT" = "success"
 
   gitleaks:
     runs-on: ubuntu-latest

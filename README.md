@@ -22,6 +22,8 @@ npm install
 npm run tauri dev
 ```
 
+Le portage macOS est en cours : l'application se compile et se lance (`npm run tauri build -- --bundles app`), mais l'inventaire y est encore vide.
+
 ## Vérifications locales & CI GitHub
 
 ```powershell
@@ -37,8 +39,8 @@ cargo audit
 
 ### Sécurité & CI GitHub (`main` + auto-merge)
 
-- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `checks` (build TS/Vite, ESLint, Vitest, `npm audit`, `cargo fmt/clippy/test/audit`), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
-- **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust` sur `windows-latest`, `actions`).
+- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `build-test` sur `windows-latest` et `macos-latest` (build TS/Vite, ESLint, Vitest, `cargo fmt/clippy/test` ; `npm audit` et `cargo audit` une seule fois, sous Windows), `checks` (vert si toutes les plateformes le sont), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
+- **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust` sur `windows-latest` et `macos-latest`, `actions`).
 - **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`), génération de `latest.json` (updater intégré) et `SHA256SUMS.txt`, publication sur GitHub Releases à chaque tag `vX.Y.Z`.
 - **[`.github/dependabot.yml`](.github/dependabot.yml)** : mises à jour hebdomadaires groupées avec cooldown de 7 jours (`github-actions`, `npm`, `cargo`).
 - **GitHub Security** : *Secret Scanning*, *Push Protection*, *Vulnerability Alerts* et *Dependabot Security Updates* activés.

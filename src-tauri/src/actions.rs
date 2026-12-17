@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 
 use serde::Serialize;
@@ -17,6 +18,7 @@ use crate::models::{InstalledItem, normalize_path};
 
 const SYSTEM32_DIR: &str = "C:\\Windows\\System32";
 const MSIEXEC_CANONICAL: &str = "C:\\Windows\\System32\\msiexec.exe";
+#[cfg(windows)]
 const EXPLORER_CANONICAL: &str = "C:\\Windows\\explorer.exe";
 
 /// Shells et LOLBins strictement interdits comme exécutables de désinstallation.
@@ -166,9 +168,8 @@ pub fn parse_windows_command_line(cmd_line: &str) -> Result<Vec<String>, String>
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
-    let mut chars = trimmed.chars().peekable();
 
-    while let Some(c) = chars.next() {
+    for c in trimmed.chars() {
         match c {
             '"' => in_quotes = !in_quotes,
             ' ' | '\t' if !in_quotes => {
@@ -617,6 +618,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "découpe de chemins Windows par std::path")]
     fn blocks_shells_scripts_unc_and_relative_commands() {
         let dangerous = [
             "cmd.exe /c del /f /q C:\\*",
@@ -671,6 +673,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "découpe de chemins Windows par std::path")]
     fn handles_quoted_and_unquoted_exe_paths_and_steam_uris() {
         let quoted = sample_item("\"C:\\Program Files\\7-Zip\\Uninstall.exe\" /S", None);
         let plan_q = build_uninstall_plan(&quoted, false).expect("quoted exe");
@@ -691,6 +694,29 @@ mod tests {
 
         let mismatched_steam = sample_item("steam://uninstall/999", Some(730));
         assert!(build_uninstall_plan(&mismatched_steam, false).is_err());
+    }
+
+    /// Hors Windows, aucune commande de désinstallation ne doit aboutir à un plan exécutable.
+    #[cfg(not(windows))]
+    #[test]
+    fn refuses_every_uninstall_command_outside_windows() {
+        for (cmd, steam_app_id) in [
+            ("\"C:\\Program Files\\7-Zip\\Uninstall.exe\" /S", None),
+            ("C:\\Windows\\System32\\cmd.exe /c del C:\\*", None),
+            ("/bin/sh -c true", None),
+            ("/Applications/Sample.app/Contents/MacOS/uninstall", None),
+            ("steam://uninstall/730", Some(730)),
+        ] {
+            let item = sample_item(cmd, steam_app_id);
+            assert!(
+                build_uninstall_plan(&item, true).is_err(),
+                "expected `{cmd}` to be refused"
+            );
+        }
+
+        let msi = sample_item("MsiExec.exe /X{12345678-1234-1234-1234-1234567890AB}", None);
+        let plan = build_uninstall_plan(&msi, true).expect("plan MSI valide");
+        assert!(execute_uninstall_plan(&plan).is_err());
     }
 
     #[test]

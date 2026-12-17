@@ -7,13 +7,19 @@
 //! - Tâches planifiées XML (`C:\Windows\System32\Tasks`, hors tâches système `Microsoft\Windows`)
 //!   possédant un déclencheur `<LogonTrigger>` ou `<BootTrigger>`.
 
-use std::collections::{HashMap, HashSet};
+#[cfg(windows)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::env;
+#[cfg(windows)]
 use std::fs;
+#[cfg(windows)]
 use std::path::PathBuf;
 
 use crate::footprint::normalize_match_key;
-use crate::fs_guard::{is_safe_scannable_dir, should_skip_entry_metadata};
+use crate::fs_guard::is_safe_scannable_dir;
+#[cfg(windows)]
+use crate::fs_guard::should_skip_entry_metadata;
 use crate::icons::parse_display_icon_spec;
 use crate::models::{InstalledItem, StartupEntry, StartupImpact, clean_opt_string, normalize_path};
 
@@ -101,6 +107,7 @@ pub fn extract_command_executable(raw_cmd: &str) -> Option<String> {
 }
 
 /// Décode un fichier XML de tâche planifiée Windows (UTF-16LE avec/sans BOM ou UTF-8).
+#[cfg_attr(not(windows), allow(dead_code))]
 fn decode_task_xml_bytes(bytes: &[u8]) -> Option<String> {
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let units: Vec<u16> = bytes[2..]
@@ -171,6 +178,7 @@ pub fn parse_scheduled_task_xml(task_name: &str, xml: &str) -> Option<RawStartup
 }
 
 /// Extrait de manière heuristique et sans COM un chemin cible `.exe` depuis un raccourci `.lnk`.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn extract_exe_path_from_lnk_bytes(bytes: &[u8]) -> Option<String> {
     // 1. Recherche de chaînes UTF-16LE contenant `:\` et `.exe`
     let units: Vec<u16> = bytes

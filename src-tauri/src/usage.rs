@@ -165,6 +165,7 @@ pub fn expand_known_folder_guid_with_env(
     normalize_path(&combined)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn expand_known_folder_guid(raw: &str) -> Option<String> {
     let pf = env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".to_string());
     let pf86 =

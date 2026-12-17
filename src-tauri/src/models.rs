@@ -333,6 +333,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "découpe de chemins Windows par std::path")]
     fn infers_install_dir_from_display_icon_safely() {
         assert_eq!(
             infer_dir_from_icon_or_cmd("\"C:\\Program Files\\7-Zip\\7zFM.exe\",0"),
