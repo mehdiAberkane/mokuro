@@ -14,6 +14,9 @@ import {
 } from "lucide-react";
 import type { InstalledItem, WingetDiscoveryReport } from "../types/inventory";
 import { discoverWingetPackages } from "../services/inventoryService";
+import { useSessionState } from "../hooks/useSessionState";
+import { useWindowedList } from "../hooks/useWindowedList";
+import { compareText } from "../utils/collator";
 import {
   buildMokuroPackManifest,
   buildWingetImportManifest,
@@ -50,28 +53,28 @@ function downloadJsonFile(filename: string, payload: unknown) {
 }
 
 export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProps) {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("pack");
+  const [activeTab, setActiveTab] = useSessionState<ActiveTab>("reinstall.activeTab", "pack");
 
   // Découverte winget (commune aux deux onglets)
-  const [discovery, setDiscovery] = useState<WingetDiscoveryReport | null>(null);
-  const [discovering, setDiscovering] = useState(false);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [discovery, setDiscovery] = useSessionState<WingetDiscoveryReport | null>("reinstall.discovery", null);
+  const [discovering, setDiscovering] = useSessionState("reinstall.discovering", false);
+  const [discoveryError, setDiscoveryError] = useSessionState<string | null>("reinstall.discoveryError", null);
 
   // Onglet Pack de réinstallation
-  const [packLabel, setPackLabel] = useState("Pack PC Mokuro");
-  const [packSearch, setPackSearch] = useState("");
-  const [packFilter, setPackFilter] = useState<PackFilter>("all");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [hasCustomizedSelection, setHasCustomizedSelection] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [packLabel, setPackLabel] = useSessionState("reinstall.packLabel", "Pack PC Mokuro");
+  const [packSearch, setPackSearch] = useSessionState("reinstall.packSearch", "");
+  const [packFilter, setPackFilter] = useSessionState<PackFilter>("reinstall.packFilter", "all");
+  const [selectedIds, setSelectedIds] = useSessionState<Set<string>>("reinstall.selectedIds", () => new Set());
+  const [hasCustomizedSelection, setHasCustomizedSelection] = useSessionState("reinstall.hasCustomizedSelection", false);
+  const [feedback, setFeedback] = useSessionState<string | null>("reinstall.feedback", null);
   const [copiedKind, setCopiedKind] = useState<"winget" | "mokuro" | null>(null);
 
   // Onglet Comparateur PC Diff
-  const [remoteManifest, setRemoteManifest] = useState<ImportedManifest | null>(null);
-  const [pasteInput, setPasteInput] = useState("");
-  const [importError, setImportError] = useState<string | null>(null);
-  const [diffFilter, setDiffFilter] = useState<DiffFilter>("missing");
-  const [diffSearch, setDiffSearch] = useState("");
+  const [remoteManifest, setRemoteManifest] = useSessionState<ImportedManifest | null>("reinstall.remoteManifest", null);
+  const [pasteInput, setPasteInput] = useSessionState("reinstall.pasteInput", "");
+  const [importError, setImportError] = useSessionState<string | null>("reinstall.importError", null);
+  const [diffFilter, setDiffFilter] = useSessionState<DiffFilter>("reinstall.diffFilter", "missing");
+  const [diffSearch, setDiffSearch] = useSessionState("reinstall.diffSearch", "");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const itemsById = useMemo(
@@ -115,7 +118,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
           wid.includes(q)
         );
       })
-      .sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+      .sort((a, b) => compareText(a.name, b.name));
   }, [items, packFilter, packSearch, wingetByItemId]);
 
   const selectedItems = useMemo(
@@ -315,6 +318,9 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
         );
     }
   }, [diffFilter, diffReport, diffSearch]);
+  const visibleDiffRows = useMemo(() => new Set<unknown>(filteredDiffRows), [filteredDiffRows]);
+
+  const packRows = useWindowedList({ count: filteredPackItems.length, estimateSize: 57 });
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -574,50 +580,65 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                 description="Ajustez le filtre ou lancez la détection winget pour voir les paquets compatibles."
               />
             ) : (
-              <div className="max-h-[460px] divide-y divide-zinc-800/70 overflow-y-auto rounded-xl border border-zinc-800/80 bg-surface-950/50">
-                {filteredPackItems.map((item) => {
-                  const checked = effectiveSelectedIds.has(item.id);
-                  const wingetId = wingetByItemId[item.id] ?? null;
-                  return (
-                    <label
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-surface-900/70 cursor-pointer"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleItemSelection(item.id)}
-                          className="h-4 w-4 rounded border-zinc-700 bg-surface-950 text-indigo-500 focus:ring-indigo-500"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-medium text-zinc-100">
-                              {item.name}
-                            </span>
-                            {item.version ? (
-                              <span className="text-xs font-mono text-zinc-500">
-                                v{item.version}
+              <div
+                data-scroll-container
+                className="max-h-[460px] overflow-y-auto rounded-xl border border-zinc-800/80 bg-surface-950/50"
+              >
+                <div
+                  ref={packRows.listRef}
+                  className="divide-y divide-zinc-800/70 [overflow-anchor:none]"
+                  style={{
+                    paddingTop: packRows.paddingTop,
+                    paddingBottom: packRows.paddingBottom,
+                  }}
+                >
+                  {packRows.indexes.map((index) => {
+                    const item = filteredPackItems[index];
+                    const checked = effectiveSelectedIds.has(item.id);
+                    const wingetId = wingetByItemId[item.id] ?? null;
+                    return (
+                      <label
+                        key={item.id}
+                        ref={packRows.rowRef}
+                        data-index={index}
+                        className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-surface-900/70 cursor-pointer"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleItemSelection(item.id)}
+                            className="h-4 w-4 rounded border-zinc-700 bg-surface-950 text-indigo-500 focus:ring-indigo-500"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-sm font-medium text-zinc-100">
+                                {item.name}
                               </span>
-                            ) : null}
+                              {item.version ? (
+                                <span className="text-xs font-mono text-zinc-500">
+                                  v{item.version}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="truncate text-xs text-zinc-500">
+                              {item.publisher ?? "Éditeur inconnu"}
+                            </p>
                           </div>
-                          <p className="truncate text-xs text-zinc-500">
-                            {item.publisher ?? "Éditeur inconnu"}
-                          </p>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        {wingetId ? (
-                          <Badge tone="indigo" className="font-mono text-[11px]">
-                            {wingetId}
-                          </Badge>
-                        ) : (
-                          <Badge tone="neutral">JSON uniquement</Badge>
-                        )}
-                      </div>
-                    </label>
-                  );
-                })}
+                        <div className="flex shrink-0 items-center gap-2">
+                          {wingetId ? (
+                            <Badge tone="indigo" className="font-mono text-[11px]">
+                              {wingetId}
+                            </Badge>
+                          ) : (
+                            <Badge tone="neutral">JSON uniquement</Badge>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </Card>
@@ -780,9 +801,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                   <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800/80 bg-surface-950/50">
                     {diffFilter === "missing"
                       ? diffReport.missingLocally
-                          .filter((row) =>
-                            filteredDiffRows.includes(row as never),
-                          )
+                          .filter((row) => visibleDiffRows.has(row))
                           .map((item, idx) => (
                             <div
                               key={`${item.name}-${idx}`}
@@ -811,9 +830,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
 
                     {diffFilter === "version"
                       ? diffReport.versionDiffs
-                          .filter((row) =>
-                            filteredDiffRows.includes(row as never),
-                          )
+                          .filter((row) => visibleDiffRows.has(row))
                           .map((row) => {
                             const localItem = itemsById.get(row.localItemId);
                             return (
@@ -856,9 +873,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
 
                     {diffFilter === "only_local"
                       ? diffReport.onlyLocal
-                          .filter((row) =>
-                            filteredDiffRows.includes(row as never),
-                          )
+                          .filter((row) => visibleDiffRows.has(row))
                           .map((item, idx) => (
                             <div
                               key={`${item.name}-${idx}`}
@@ -880,9 +895,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
 
                     {diffFilter === "matching"
                       ? diffReport.matching
-                          .filter((row) =>
-                            filteredDiffRows.includes(row as never),
-                          )
+                          .filter((row) => visibleDiffRows.has(row))
                           .map((row) => {
                             const localItem = itemsById.get(row.localItemId);
                             return (

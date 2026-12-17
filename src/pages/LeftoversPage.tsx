@@ -21,6 +21,7 @@ import {
   scanOrphanLeftovers,
   trashOrphanLeftover,
 } from "../services/inventoryService";
+import { useSessionState } from "../hooks/useSessionState";
 import { anonymizePathText } from "../utils/privacy";
 import { formatBytes } from "../utils/format";
 import { Card } from "../components/ui/Card";
@@ -50,14 +51,14 @@ const CONFIDENCE_META: Record<
 };
 
 export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
-  const [report, setReport] = useState<OrphanScanReport | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [confidenceFilter, setConfidenceFilter] = useState<"all" | OrphanConfidence>("all");
-  const [categoryFilter, setCategoryFilter] = useState<"all" | FootprintCategory>("all");
+  const [report, setReport] = useSessionState<OrphanScanReport | null>("leftovers.report", null);
+  const [scanning, setScanning] = useSessionState("leftovers.scanning", false);
+  const [error, setError] = useSessionState<string | null>("leftovers.error", null);
+  const [notice, setNotice] = useSessionState<string | null>("leftovers.notice", null);
+  const [confidenceFilter, setConfidenceFilter] = useSessionState<"all" | OrphanConfidence>("leftovers.confidenceFilter", "all");
+  const [categoryFilter, setCategoryFilter] = useSessionState<"all" | FootprintCategory>("leftovers.categoryFilter", "all");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useSessionState<string | null>("leftovers.busyId", null);
 
   const runScan = async () => {
     setScanning(true);

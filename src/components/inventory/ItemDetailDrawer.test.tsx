@@ -155,4 +155,20 @@ describe("ItemDetailDrawer secure quick actions", () => {
     render(<ItemDetailDrawer item={ITEM} onClose={() => undefined} />);
     expect(screen.queryByRole("button", { name: "Mesurer en entier" })).toBeNull();
   });
+
+  it("reuses footprint and signature for the same scan and reloads them after a new one", () => {
+    const open = (scanId: number) => {
+      render(<ItemDetailDrawer item={ITEM} scanId={scanId} onClose={() => undefined} />);
+      cleanup();
+    };
+
+    open(1);
+    open(1);
+    expect(mockGetItemFootprint).toHaveBeenCalledTimes(1);
+    expect(mockVerifyItemSignature).toHaveBeenCalledTimes(1);
+
+    open(2);
+    expect(mockGetItemFootprint).toHaveBeenCalledTimes(2);
+    expect(mockVerifyItemSignature).toHaveBeenCalledTimes(2);
+  });
 });

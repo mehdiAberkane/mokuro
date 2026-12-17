@@ -1,4 +1,5 @@
 import type { InstalledItem, ItemKind } from "../types/inventory";
+import { compareText } from "./collator";
 
 export const WINGET_SCHEMA_URL = "https://aka.ms/winget-packages.schema.2.0.json";
 export const MOKURO_PACK_FORMAT = "mokuro-reinstall-pack" as const;
@@ -169,7 +170,7 @@ export function buildMokuroPackManifest(
   const sanitizedLabel = label.trim().slice(0, 80) || "Pack PC Mokuro";
   const items = selectedItems
     .map((item) => toMokuroPackItem(item, wingetByItemId))
-    .sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+    .sort((a, b) => compareText(a.name, b.name));
 
   return {
     format: MOKURO_PACK_FORMAT,
@@ -468,11 +469,11 @@ export function compareInventories(
   const onlyLocal = localItems
     .filter((item) => !matchedLocalIds.has(item.id))
     .map((item) => toMokuroPackItem(item, localWingetByItemId))
-    .sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+    .sort((a, b) => compareText(a.name, b.name));
 
-  missingLocally.sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
-  versionDiffs.sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
-  matching.sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+  missingLocally.sort((a, b) => compareText(a.name, b.name));
+  versionDiffs.sort((a, b) => compareText(a.name, b.name));
+  matching.sort((a, b) => compareText(a.name, b.name));
 
   return {
     remoteLabel: remote.label,

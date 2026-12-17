@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { InstalledItem } from "../types/inventory";
 import { UpdatesPage } from "./UpdatesPage";
+import { clearSessionState } from "../hooks/useSessionState";
 
 const mockCheckWinget = vi.fn();
 const mockUpgradeWinget = vi.fn();
@@ -35,6 +36,7 @@ const ITEMS: InstalledItem[] = [
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  clearSessionState();
 });
 
 describe("UpdatesPage", () => {
@@ -82,5 +84,36 @@ describe("UpdatesPage", () => {
     await user.click(screen.getByRole("button", { name: "Mettre à jour" }));
     expect(mockUpgradeWinget).toHaveBeenCalledWith("7zip.7zip");
     expect(await screen.findByText("7zip.7zip a été mis à jour avec succès.")).toBeTruthy();
+  });
+
+  it("keeps the winget report, even one that arrives while another page is shown", async () => {
+    const user = userEvent.setup();
+    let resolveReport: (report: unknown) => void = () => undefined;
+    mockCheckWinget.mockReturnValueOnce(new Promise((resolve) => (resolveReport = resolve)));
+    const page = <UpdatesPage items={[]} onSelectItem={vi.fn()} onRefreshInventory={vi.fn()} />;
+
+    const { unmount } = render(page);
+    await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
+    unmount();
+    resolveReport({
+      wingetAvailable: true,
+      updates: [
+        {
+          name: "Paquet fictif",
+          packageId: "Demo.Paquet",
+          currentVersion: "1.0",
+          availableVersion: "2.0",
+          source: "winget",
+          matchedItemId: null,
+        },
+      ],
+      checkedAtMs: 1,
+      error: null,
+    });
+
+    render(page);
+    expect(await screen.findByText("Demo.Paquet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revérifier (winget)" })).toBeTruthy();
+    expect(mockCheckWinget).toHaveBeenCalledTimes(1);
   });
 });

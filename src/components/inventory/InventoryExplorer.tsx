@@ -3,25 +3,19 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Check,
-  Copy,
   FilterX,
-  FolderOpen,
   Gamepad2,
   LayoutGrid,
   List,
   Package,
   ShieldAlert,
   SlidersHorizontal,
-  Trash2,
-  Zap,
 } from "lucide-react";
 import type { InstalledItem, ItemKind, ItemSource } from "../../types/inventory";
 import { openItemLocation } from "../../services/inventoryService";
 import {
   extractFilterFacets,
-  filterAndSortItems,
-  isItemObsolete,
+  filterItems,
   type ActivityFilter,
   type SizeBucket,
   type SortDirection,
@@ -29,18 +23,14 @@ import {
   type StartupFilter,
   type ViewMode,
 } from "../../utils/inventoryFilter";
-import { daysSinceIsoDate } from "../../utils/storageAnalytics";
-import {
-  formatBytes,
-  formatItemSize,
-  formatSizeSourceLabel,
-  formatSourceLabel,
-} from "../../utils/format";
+import { useGridColumns } from "../../hooks/useGridColumns";
+import { useStableOrder } from "../../hooks/useStableOrder";
+import { WINDOWING_THRESHOLD, useWindowedList } from "../../hooks/useWindowedList";
+import { formatBytes, formatSourceLabel } from "../../utils/format";
 import { Card } from "../ui/Card";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
-import { ItemIcon } from "./ItemIcon";
+import { InventoryGridCard, InventoryTableRow, type InventoryItemActions } from "./InventoryEntry";
 
 interface InventoryExplorerProps {
   items: InstalledItem[];
@@ -50,6 +40,8 @@ interface InventoryExplorerProps {
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
   onRequestUninstall?: (item: InstalledItem) => void;
+  /** Garde l'ordre des lignes pendant que les tailles arrivent (scan en cours). */
+  freezeOrder?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -86,6 +78,15 @@ const SORT_OPTIONS: Array<{ value: SortField; label: string }> = [
   { value: "publisher", label: "Éditeur" },
 ];
 
+/** Occupe la hauteur des lignes non rendues. */
+function SpacerRow({ height }: { height: number }) {
+  return (
+    <tr aria-hidden="true">
+      <td colSpan={8} className="p-0" style={{ height }} />
+    </tr>
+  );
+}
+
 export function InventoryExplorer({
   items,
   searchQuery,
@@ -94,6 +95,7 @@ export function InventoryExplorer({
   selectedItemId,
   onSelectItem,
   onRequestUninstall,
+  freezeOrder = false,
   emptyTitle = "Aucun élément trouvé",
   emptyDescription = "Ajustez vos filtres ou cliquez sur « Rafraîchir » pour lancer un nouveau scan.",
 }: InventoryExplorerProps) {
@@ -110,37 +112,35 @@ export function InventoryExplorer({
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
   const [quickActionError, setQuickActionError] = useState<string | null>(null);
 
-  const handleQuickOpenFolder = async (item: InstalledItem) => {
-    setQuickActionError(null);
-    try {
-      await openItemLocation(item.id);
-    } catch (err) {
-      setQuickActionError(
-        `${item.name} : ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  };
-
-  const handleQuickCopyPath = async (item: InstalledItem) => {
-    if (!item.installLocation) return;
-    try {
-      await navigator.clipboard.writeText(item.installLocation);
-      setCopiedPathId(item.id);
-      window.setTimeout(() => {
-        setCopiedPathId((prev) => (prev === item.id ? null : prev));
-      }, 1800);
-    } catch {
-      // Presse-papiers indisponible
-    }
-  };
-
-  const handleQuickUninstall = (item: InstalledItem) => {
-    if (onRequestUninstall) {
-      onRequestUninstall(item);
-    } else {
-      onSelectItem(item);
-    }
-  };
+  const actions = useMemo<InventoryItemActions>(
+    () => ({
+      onSelect: onSelectItem,
+      onUninstall: onRequestUninstall ?? onSelectItem,
+      onOpenFolder: async (item) => {
+        setQuickActionError(null);
+        try {
+          await openItemLocation(item.id);
+        } catch (err) {
+          setQuickActionError(
+            `${item.name} : ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      },
+      onCopyPath: async (item) => {
+        if (!item.installLocation) return;
+        try {
+          await navigator.clipboard.writeText(item.installLocation);
+          setCopiedPathId(item.id);
+          window.setTimeout(() => {
+            setCopiedPathId((prev) => (prev === item.id ? null : prev));
+          }, 1800);
+        } catch {
+          // Presse-papiers indisponible
+        }
+      },
+    }),
+    [onSelectItem, onRequestUninstall],
+  );
 
   // Synchronise un éventuel filtre de lecteur externe (ex. clic sur un disque dans Dashboard)
   const effectiveKind = lockedKind ?? kindFilter;
@@ -152,9 +152,11 @@ export function InventoryExplorer({
 
   const facets = useMemo(() => extractFilterFacets(baseItems), [baseItems]);
 
-  const filteredItems = useMemo(
+  const sortedItems = useStableOrder(baseItems, sortField, sortDirection, freezeOrder);
+
+  const visibleItems = useMemo(
     () =>
-      filterAndSortItems(baseItems, {
+      filterItems(sortedItems, {
         searchQuery,
         kind: effectiveKind,
         source: sourceFilter,
@@ -163,11 +165,9 @@ export function InventoryExplorer({
         sizeBucket,
         activity: activityFilter,
         startup: startupFilter,
-        sortField,
-        sortDirection,
       }),
     [
-      baseItems,
+      sortedItems,
       searchQuery,
       effectiveKind,
       sourceFilter,
@@ -176,14 +176,23 @@ export function InventoryExplorer({
       sizeBucket,
       activityFilter,
       startupFilter,
-      sortField,
-      sortDirection,
     ],
   );
 
+  const gridColumns = useGridColumns();
+  const tableRows = useWindowedList({
+    count: viewMode === "table" ? visibleItems.length : 0,
+    estimateSize: 63,
+  });
+  const gridRows = useWindowedList({
+    count: viewMode === "grid" ? Math.ceil(visibleItems.length / gridColumns) : 0,
+    estimateSize: 158,
+    threshold: WINDOWING_THRESHOLD / gridColumns,
+  });
+
   const filteredBytes = useMemo(
-    () => filteredItems.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0),
-    [filteredItems],
+    () => visibleItems.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0),
+    [visibleItems],
   );
 
   const hasActiveFilters =
@@ -418,7 +427,7 @@ export function InventoryExplorer({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2.5 text-xs text-zinc-400">
           <span>
-            <strong className="text-zinc-100 tabular-nums">{filteredItems.length}</strong>{" "}
+            <strong className="text-zinc-100 tabular-nums">{visibleItems.length}</strong>{" "}
             résultat(s) sur <span className="tabular-nums">{baseItems.length}</span>
           </span>
           <span>
@@ -445,7 +454,7 @@ export function InventoryExplorer({
       ) : null}
 
       {/* Results */}
-      {filteredItems.length === 0 ? (
+      {visibleItems.length === 0 ? (
         <EmptyState
           icon={lockedKind === "game" ? Gamepad2 : Package}
           title={
@@ -466,318 +475,121 @@ export function InventoryExplorer({
       ) : viewMode === "table" ? (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table
+              aria-rowcount={visibleItems.length + 1}
+              className="w-full min-w-[960px] table-fixed text-left text-sm"
+            >
+              {/* Largeurs fixes : les colonnes ne bougent pas quand les lignes défilent. */}
+              <colgroup>
+                <col />
+                <col className="w-21" />
+                <col className="w-30" />
+                <col className="w-17" />
+                <col className="w-25" />
+                <col className="w-34" />
+                <col className="w-36" />
+                <col className="w-28" />
+              </colgroup>
               <thead className="border-b border-zinc-800/80 bg-surface-950/60 text-xs uppercase tracking-wider text-zinc-500">
                 <tr>
-                  <th className="px-4 py-3 font-medium">
+                  <th className="px-3 py-3 font-medium">
                     <button
                       type="button"
                       onClick={() => toggleColumnSort("name")}
-                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-zinc-200 cursor-pointer"
                     >
                       <span>Nom</span>
                       {renderSortIcon("name")}
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">Version</th>
-                  <th className="px-4 py-3 font-medium">
+                  <th className="px-3 py-3 font-medium">Version</th>
+                  <th className="px-3 py-3 font-medium">
                     <button
                       type="button"
                       onClick={() => toggleColumnSort("size")}
-                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-zinc-200 cursor-pointer"
                     >
                       <span>Taille</span>
                       {renderSortIcon("size")}
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">Disque</th>
-                  <th className="px-4 py-3 font-medium">
+                  <th className="px-3 py-3 font-medium">Disque</th>
+                  <th className="px-3 py-3 font-medium">
                     <button
                       type="button"
                       onClick={() => toggleColumnSort("installDate")}
-                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-zinc-200 cursor-pointer"
                     >
                       <span>Installé</span>
                       {renderSortIcon("installDate")}
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">
+                  <th className="px-3 py-3 font-medium">
                     <button
                       type="button"
                       onClick={() => toggleColumnSort("lastUsed")}
-                      className="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-zinc-200 cursor-pointer"
                     >
                       <span>Dernière util.</span>
                       {renderSortIcon("lastUsed")}
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">Source</th>
-                  <th className="px-4 py-3 font-medium text-right">Actions</th>
+                  <th className="px-3 py-3 font-medium">Source</th>
+                  <th className="px-3 py-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/60">
-                {filteredItems.map((item) => {
-                  const isGame = item.kind === "game";
-                  const isSelected = selectedItemId === item.id;
+              <tbody
+                ref={tableRows.listRef}
+                className="divide-y divide-zinc-800/60 [overflow-anchor:none]"
+              >
+                {tableRows.paddingTop > 0 ? <SpacerRow height={tableRows.paddingTop} /> : null}
+                {tableRows.indexes.map((index) => {
+                  const item = visibleItems[index];
                   return (
-                    <tr
+                    <InventoryTableRow
                       key={item.id}
-                      onClick={() => onSelectItem(item)}
-                      className={`cursor-pointer transition-colors ${
-                        isSelected
-                          ? "bg-indigo-500/15"
-                          : "hover:bg-surface-850/90"
-                      }`}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <ItemIcon item={item} size="md" />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="truncate font-medium text-zinc-100">
-                                {item.name}
-                              </span>
-                              {item.startupImpact === "active" ? (
-                                <Badge tone="amber" className="shrink-0 gap-1">
-                                  <Zap className="h-3 w-3" />
-                                  Actif au démarrage
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <div className="truncate text-xs text-zinc-500">
-                              {item.publisher ?? item.installLocation ?? "—"}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-zinc-400">
-                        {item.version ?? "—"}
-                      </td>
-                      <td
-                        className="px-4 py-3 tabular-nums text-zinc-200"
-                        title={formatSizeSourceLabel(item.sizeSource)}
-                      >
-                        <div className="font-medium">{formatItemSize(item)}</div>
-                        <div className="text-[11px] text-zinc-500">
-                          {formatSizeSourceLabel(item.sizeSource)}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        {item.drive ? (
-                          <Badge tone="sky">{item.drive}</Badge>
-                        ) : (
-                          <span className="text-xs text-zinc-600">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs">
-                        {item.installDate ? (
-                          <span
-                            className={
-                              isItemObsolete(item) ? "text-amber-300" : "text-zinc-400"
-                            }
-                            title={
-                              isItemObsolete(item)
-                                ? "Non mis à jour depuis plus de 2 ans"
-                                : undefined
-                            }
-                          >
-                            {item.installDate}
-                          </span>
-                        ) : (
-                          <span className="text-zinc-600">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs">
-                        {(() => {
-                          if (!item.lastUsedAt) {
-                            return <span className="text-zinc-600">—</span>;
-                          }
-                          const days = daysSinceIsoDate(item.lastUsedAt, Date.now());
-                          if (days !== null && days >= 90) {
-                            return (
-                              <span
-                                className="text-amber-300"
-                                title={`Inactif depuis ${days} jours`}
-                              >
-                                {item.lastUsedAt}
-                              </span>
-                            );
-                          }
-                          return (
-                            <span
-                              className="text-emerald-300"
-                              title={days !== null ? `Utilisé il y a ${days} j` : undefined}
-                            >
-                              {item.lastUsedAt}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={isGame ? "emerald" : "neutral"}>
-                          {formatSourceLabel(item.source)}
-                        </Badge>
-                      </td>
-                      <td
-                        className="px-4 py-3 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center justify-end gap-1">
-                          {item.installLocation ? (
-                            <>
-                              <button
-                                type="button"
-                                title="Ouvrir le dossier d'installation"
-                                aria-label={`Ouvrir le dossier de ${item.name}`}
-                                onClick={() => void handleQuickOpenFolder(item)}
-                                className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
-                              >
-                                <FolderOpen className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                title="Copier le chemin d'installation"
-                                aria-label={`Copier le chemin de ${item.name}`}
-                                onClick={() => void handleQuickCopyPath(item)}
-                                className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
-                              >
-                                {copiedPathId === item.id ? (
-                                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            </>
-                          ) : null}
-                          {item.uninstallString ? (
-                            <button
-                              type="button"
-                              title="Désinstaller (avec confirmation)"
-                              aria-label={`Désinstaller ${item.name}`}
-                              onClick={() => handleQuickUninstall(item)}
-                              className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
+                      index={index}
+                      rowRef={tableRows.rowRef}
+                      item={item}
+                      selected={selectedItemId === item.id}
+                      copied={copiedPathId === item.id}
+                      actions={actions}
+                    />
                   );
                 })}
+                {tableRows.paddingBottom > 0 ? (
+                  <SpacerRow height={tableRows.paddingBottom} />
+                ) : null}
               </tbody>
             </table>
           </div>
         </Card>
       ) : (
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredItems.map((item) => {
-            const isGame = item.kind === "game";
-            const isSelected = selectedItemId === item.id;
-            return (
-              <Card
-                key={item.id}
-                interactive
-                onClick={() => onSelectItem(item)}
-                className={`cursor-pointer p-4 space-y-3 ${
-                  isSelected ? "border-indigo-500/60 bg-indigo-500/10" : ""
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ItemIcon item={item} size="md" />
-                    <div className="min-w-0">
-                      <h3 className="truncate text-sm font-semibold text-zinc-100" title={item.name}>
-                        {item.name}
-                      </h3>
-                      <p className="truncate text-xs text-zinc-500">
-                        {item.publisher ?? "Éditeur inconnu"}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {item.startupImpact === "active" ? (
-                      <Badge tone="amber" className="gap-1">
-                        <Zap className="h-3 w-3" />
-                        Démarrage
-                      </Badge>
-                    ) : null}
-                    <Badge tone={isGame ? "emerald" : "neutral"}>
-                      {formatSourceLabel(item.source)}
-                    </Badge>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-zinc-800/70 pt-2.5 text-xs">
-                  <div>
-                    <span className="font-semibold text-zinc-100 tabular-nums">
-                      {formatItemSize(item)}
-                    </span>
-                    <span className="ml-1.5 text-zinc-500">
-                      ({formatSizeSourceLabel(item.sizeSource)})
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {item.drive ? <Badge tone="sky">{item.drive}</Badge> : null}
-                    {item.version ? (
-                      <span className="font-mono text-zinc-500">v{item.version}</span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <p
-                    className="truncate font-mono text-[11px] text-zinc-500 min-w-0"
-                    title={item.installLocation ?? undefined}
-                  >
-                    {item.installLocation ?? "Emplacement non renseigné"}
-                  </p>
-                  <div
-                    className="inline-flex items-center gap-1 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {item.installLocation ? (
-                      <>
-                        <button
-                          type="button"
-                          title="Ouvrir le dossier d'installation"
-                          aria-label={`Ouvrir le dossier de ${item.name}`}
-                          onClick={() => void handleQuickOpenFolder(item)}
-                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Copier le chemin d'installation"
-                          aria-label={`Copier le chemin de ${item.name}`}
-                          onClick={() => void handleQuickCopyPath(item)}
-                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-surface-700 hover:text-white cursor-pointer"
-                        >
-                          {copiedPathId === item.id ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </>
-                    ) : null}
-                    {item.uninstallString ? (
-                      <button
-                        type="button"
-                        title="Désinstaller (avec confirmation)"
-                        aria-label={`Désinstaller ${item.name}`}
-                        onClick={() => handleQuickUninstall(item)}
-                        className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
+        <div
+          ref={gridRows.listRef}
+          className="[overflow-anchor:none]"
+          style={{ paddingTop: gridRows.paddingTop, paddingBottom: gridRows.paddingBottom }}
+        >
+          {gridRows.indexes.map((rowIndex) => (
+            <div
+              key={rowIndex}
+              ref={gridRows.rowRef}
+              data-index={rowIndex}
+              className="grid gap-3.5 pb-3.5 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              {visibleItems
+                .slice(rowIndex * gridColumns, (rowIndex + 1) * gridColumns)
+                .map((item) => (
+                  <InventoryGridCard
+                    key={item.id}
+                    item={item}
+                    selected={selectedItemId === item.id}
+                    copied={copiedPathId === item.id}
+                    actions={actions}
+                  />
+                ))}
+            </div>
+          ))}
         </div>
       )}
     </div>

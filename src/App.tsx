@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, CheckCircle2, RefreshCw, X } from "lucide-react";
 import type { PageId } from "./types/navigation";
 import type {
   AppInfo,
   DriveVolumeInfo,
   InstalledItem,
+  ItemIconUpdate,
   ItemSizeUpdate,
   ScanState,
   SizeScanProgress,
@@ -22,7 +23,9 @@ import {
   scanInstalledPrograms,
   setPrivacyMode,
 } from "./services/inventoryService";
-import { anonymizeInstalledItem } from "./utils/privacy";
+import { anonymizeInstalledItem, anonymizeInstalledItems } from "./utils/privacy";
+import { createUpdateBatcher } from "./utils/updateBatcher";
+import { clearSessionState } from "./hooks/useSessionState";
 import {
   INITIAL_UPDATE_STATE,
   checkForAppUpdate,
@@ -32,17 +35,41 @@ import {
   type UpdateState,
 } from "./services/updaterService";
 import { AppShell } from "./components/layout/AppShell";
-import { ItemDetailDrawer } from "./components/inventory/ItemDetailDrawer";
+import { ItemDetailDrawer as ItemDetailDrawerView } from "./components/inventory/ItemDetailDrawer";
 import { Button } from "./components/ui/Button";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
-import { DashboardPage } from "./pages/DashboardPage";
-import { ProgramsPage } from "./pages/ProgramsPage";
-import { GamesPage } from "./pages/GamesPage";
-import { StoragePage } from "./pages/StoragePage";
-import { LeftoversPage } from "./pages/LeftoversPage";
-import { UpdatesPage } from "./pages/UpdatesPage";
-import { ReinstallPackPage } from "./pages/ReinstallPackPage";
+import { DashboardPage as DashboardPageView } from "./pages/DashboardPage";
+import { ProgramsPage as ProgramsPageView } from "./pages/ProgramsPage";
+import { GamesPage as GamesPageView } from "./pages/GamesPage";
+import { StoragePage as StoragePageView } from "./pages/StoragePage";
+import { LeftoversPage as LeftoversPageView } from "./pages/LeftoversPage";
+import { UpdatesPage as UpdatesPageView } from "./pages/UpdatesPage";
+import { ReinstallPackPage as ReinstallPackPageView } from "./pages/ReinstallPackPage";
 import { SettingsPage } from "./pages/SettingsPage";
+
+// Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
+// que si leurs propres données changent.
+const DashboardPage = memo(DashboardPageView);
+const ProgramsPage = memo(ProgramsPageView);
+const GamesPage = memo(GamesPageView);
+const StoragePage = memo(StoragePageView);
+const LeftoversPage = memo(LeftoversPageView);
+const UpdatesPage = memo(UpdatesPageView);
+const ReinstallPackPage = memo(ReinstallPackPageView);
+const ItemDetailDrawer = memo(ItemDetailDrawerView);
+
+/** Applique des mises à jour par id ; les éléments inchangés gardent la même référence. */
+function applySizeUpdates(
+  items: InstalledItem[],
+  updatesById: Map<string, ItemSizeUpdate>,
+): InstalledItem[] {
+  return items.map((item) => {
+    const update = updatesById.get(item.id);
+    return update
+      ? { ...item, sizeBytes: update.sizeBytes, sizeSource: update.sizeSource }
+      : item;
+  });
+}
 
 const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
   completed: 0,
@@ -53,6 +80,8 @@ const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>("dashboard");
   const [searchQuery, setSearchQuery] = useState("");
+  // Le champ suit la frappe ; les listes filtrent ensuite, en rendu interruptible.
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [items, setItems] = useState<InstalledItem[]>([]);
   const [drives, setDrives] = useState<DriveVolumeInfo[]>([]);
@@ -227,29 +256,37 @@ export default function App() {
         // Hors contexte Tauri
       });
 
+    // Pendant un scan, les lots arrivent en rafale : un rendu au plus toutes les 250 ms.
+    let latestProgress: SizeScanProgress = INITIAL_SIZE_PROGRESS;
+    const sizeBatcher = createUpdateBatcher<ItemSizeUpdate>((updatesById) => {
+      setItems((prev) => applySizeUpdates(prev, updatesById));
+      setSizeProgress(latestProgress);
+    });
+    const iconBatcher = createUpdateBatcher<ItemIconUpdate>((updatesById) => {
+      setItems((prev) =>
+        prev.map((item) => {
+          const iconCachePath = updatesById.get(item.id)?.iconCachePath;
+          return iconCachePath ? { ...item, iconCachePath } : item;
+        }),
+      );
+    });
+
     listenSizeUpdates((batch) => {
       if (!active) return;
 
-      if (batch.updates.length > 0) {
-        const byId = new Map(batch.updates.map((u) => [u.id, u]));
-        setItems((prev) =>
-          prev.map((item) => {
-            const update = byId.get(item.id);
-            if (!update) return item;
-            return {
-              ...item,
-              sizeBytes: update.sizeBytes,
-              sizeSource: update.sizeSource,
-            };
-          }),
-        );
-      }
-
-      setSizeProgress({
+      const wasActive = latestProgress.active;
+      latestProgress = {
         completed: batch.completed,
         total: batch.total,
         active: !batch.done && batch.total > 0,
-      });
+      };
+      sizeBatcher.push(batch.updates);
+
+      // Début et fin du calcul affichés sans attendre le prochain regroupement.
+      if (latestProgress.active !== wasActive || !latestProgress.active) {
+        sizeBatcher.flush();
+        setSizeProgress(latestProgress);
+      }
     })
       .then((fn) => {
         if (active) {
@@ -265,17 +302,8 @@ export default function App() {
     listenIconUpdates((batch) => {
       if (!active || batch.updates.length === 0) return;
 
-      const byId = new Map(batch.updates.map((u) => [u.id, u.iconCachePath]));
-      setItems((prev) =>
-        prev.map((item) => {
-          const iconCachePath = byId.get(item.id);
-          if (!iconCachePath) return item;
-          return {
-            ...item,
-            iconCachePath,
-          };
-        }),
-      );
+      iconBatcher.push(batch.updates);
+      if (batch.done) iconBatcher.flush();
     })
       .then((fn) => {
         if (active) {
@@ -348,6 +376,8 @@ export default function App() {
 
     return () => {
       active = false;
+      sizeBatcher.cancel();
+      iconBatcher.cancel();
       window.clearTimeout(updateTimer);
       window.removeEventListener("focus", handleWindowFocus);
       unlistenSizes?.();
@@ -357,7 +387,7 @@ export default function App() {
   }, [runScan, checkForUpdates]);
 
   const displayItems = useMemo(
-    () => (privacyMode ? items.map(anonymizeInstalledItem) : items),
+    () => (privacyMode ? anonymizeInstalledItems(items) : items),
     [items, privacyMode],
   );
   const programs = useMemo(
@@ -400,6 +430,19 @@ export default function App() {
     }
   }, [items, scannedAtMs, scanDurationMs]);
 
+  const handleRefresh = useCallback(() => void runScan(), [runScan]);
+
+  const handleCloseDrawer = useCallback(() => {
+    setSelectedItemId(null);
+    setAutoInspectUninstall(false);
+  }, []);
+
+  // « Réessayer » repart d'un état de page neuf : sinon la même donnée referait échouer le rendu.
+  const handleErrorReset = useCallback(() => {
+    clearSessionState();
+    void runScan();
+  }, [runScan]);
+
   const handleSelectItem = useCallback((item: InstalledItem) => {
     setAutoInspectUninstall(false);
     setSelectedItemId(item.id);
@@ -411,13 +454,7 @@ export default function App() {
   }, []);
 
   const handleItemSizeUpdated = useCallback((update: ItemSizeUpdate) => {
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === update.id
-          ? { ...item, sizeBytes: update.sizeBytes, sizeSource: update.sizeSource }
-          : item,
-      ),
-    );
+    setItems((prev) => applySizeUpdates(prev, new Map([[update.id, update]])));
   }, []);
 
   const handleUninstallStarted = useCallback((item: InstalledItem) => {
@@ -465,7 +502,7 @@ export default function App() {
             scanDurationMs={scanDurationMs}
             scanState={scanState}
             sizeProgress={sizeProgress}
-            searchQuery={searchQuery}
+            searchQuery={deferredSearchQuery}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
@@ -475,7 +512,8 @@ export default function App() {
         return (
           <ProgramsPage
             items={programs}
-            searchQuery={searchQuery}
+            searchQuery={deferredSearchQuery}
+            freezeOrder={sizeProgress.active}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
@@ -485,7 +523,8 @@ export default function App() {
         return (
           <GamesPage
             items={games}
-            searchQuery={searchQuery}
+            searchQuery={deferredSearchQuery}
+            freezeOrder={sizeProgress.active}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
@@ -506,7 +545,7 @@ export default function App() {
           <UpdatesPage
             items={displayItems}
             onSelectItem={handleSelectItem}
-            onRefreshInventory={() => void runScan()}
+            onRefreshInventory={handleRefresh}
           />
         );
       case "reinstall":
@@ -541,7 +580,7 @@ export default function App() {
         onNavigate={setActivePage}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onRefresh={() => void runScan()}
+        onRefresh={handleRefresh}
         scanState={scanState}
         sizeProgress={sizeProgress}
         privacyMode={privacyMode}
@@ -636,22 +675,20 @@ export default function App() {
             Impossible de scanner le système : {scanError}
           </div>
         ) : null}
-        <ErrorBoundary key={activePage} onReset={() => void runScan()}>
+        <ErrorBoundary key={activePage} onReset={handleErrorReset}>
           {renderPage()}
         </ErrorBoundary>
       </AppShell>
 
       <ItemDetailDrawer
         item={selectedItem}
+        scanId={scannedAtMs}
         privacyMode={privacyMode}
         autoInspectUninstall={autoInspectUninstall}
-        onRefreshInventory={() => void runScan()}
+        onRefreshInventory={handleRefresh}
         onUninstallStarted={handleUninstallStarted}
         onItemSizeUpdated={handleItemSizeUpdated}
-        onClose={() => {
-          setSelectedItemId(null);
-          setAutoInspectUninstall(false);
-        }}
+        onClose={handleCloseDrawer}
       />
     </>
   );
