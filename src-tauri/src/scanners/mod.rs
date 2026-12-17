@@ -6,6 +6,8 @@ pub mod registry;
 pub mod steam;
 
 use std::collections::{HashMap, HashSet};
+use std::thread;
+use std::time::Instant;
 
 use crate::models::InstalledItem;
 
@@ -202,20 +204,107 @@ pub fn scan_with_providers(
     merge_registry_and_steam(registry_items, steam_items)
 }
 
-/// Exécute l'ensemble des scanners actifs (Registre, Steam, CLI, Launchers, Microsoft Store, Portables).
-pub fn scan_all_installed(custom_portable_dirs: &[String]) -> Vec<InstalledItem> {
-    let base = scan_with_providers(&WindowsRegistryProvider, &SteamLibraryProvider);
-    let mut extra = Vec::new();
-    extra.extend(CliManagersProvider.scan());
-    extra.extend(AdditionalLaunchersProvider.scan());
-    extra.extend(MsStoreProvider.scan());
-    if !custom_portable_dirs.is_empty() {
-        let portable_provider = PortableDirsProvider {
-            dirs: custom_portable_dirs.to_vec(),
-        };
-        extra.extend(portable_provider.scan());
+/// Durée d'une phase du scan (journalisée en mode debug pour mesurer avant d'optimiser).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhaseTiming {
+    pub name: &'static str,
+    pub elapsed_ms: u64,
+}
+
+impl PhaseTiming {
+    pub fn since(name: &'static str, started: Instant) -> Self {
+        Self {
+            name,
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }
     }
-    append_extra_items(base, extra)
+}
+
+/// Résultat d'un fournisseur exécuté en parallèle.
+pub struct ProviderOutput {
+    pub items: Vec<InstalledItem>,
+    pub timing: PhaseTiming,
+}
+
+/// Lance tous les fournisseurs en parallèle (ils sont indépendants et limités par les
+/// entrées-sorties) et rend leurs résultats **dans l'ordre de la liste**, pour que la fusion
+/// qui suit reste déterministe, quel que soit le fournisseur qui finit le premier.
+pub fn run_providers_parallel(providers: &[&dyn InventoryProvider]) -> Vec<ProviderOutput> {
+    thread::scope(|scope| {
+        let handles: Vec<_> = providers
+            .iter()
+            .map(|provider| {
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    let items = provider.scan();
+                    ProviderOutput {
+                        items,
+                        timing: PhaseTiming::since(provider.provider_name(), started),
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .zip(providers)
+            .map(|(handle, provider)| {
+                // Un fournisseur qui panique ne fait pas tomber tout le scan (builds de dev et
+                // tests ; en release, `panic = "abort"` arrête de toute façon le processus).
+                handle.join().unwrap_or_else(|_| ProviderOutput {
+                    items: Vec::new(),
+                    timing: PhaseTiming {
+                        name: provider.provider_name(),
+                        elapsed_ms: 0,
+                    },
+                })
+            })
+            .collect()
+    })
+}
+
+/// Fusionne les résultats ordonnés `[registre, steam, extras…]` exactement comme le scan
+/// séquentiel historique : Registre + Steam d'abord, puis les sources complémentaires dans l'ordre.
+pub fn merge_provider_outputs(mut outputs: Vec<Vec<InstalledItem>>) -> Vec<InstalledItem> {
+    if outputs.len() < 2 {
+        return outputs.pop().unwrap_or_default();
+    }
+    let extras: Vec<InstalledItem> = outputs.split_off(2).into_iter().flatten().collect();
+    let steam_items = outputs.pop().unwrap_or_default();
+    let registry_items = outputs.pop().unwrap_or_default();
+    append_extra_items(
+        merge_registry_and_steam(registry_items, steam_items),
+        extras,
+    )
+}
+
+/// Exécute l'ensemble des scanners actifs (Registre, Steam, CLI, Launchers, Microsoft Store,
+/// Portables) en parallèle et rend l'inventaire fusionné avec la durée de chaque fournisseur.
+pub fn scan_all_installed_timed(
+    custom_portable_dirs: &[String],
+) -> (Vec<InstalledItem>, Vec<PhaseTiming>) {
+    let portable_provider = PortableDirsProvider {
+        dirs: custom_portable_dirs.to_vec(),
+    };
+    let mut providers: Vec<&dyn InventoryProvider> = vec![
+        &WindowsRegistryProvider,
+        &SteamLibraryProvider,
+        &CliManagersProvider,
+        &AdditionalLaunchersProvider,
+        &MsStoreProvider,
+    ];
+    if !custom_portable_dirs.is_empty() {
+        providers.push(&portable_provider);
+    }
+
+    let outputs = run_providers_parallel(&providers);
+    let timings = outputs.iter().map(|o| o.timing.clone()).collect();
+    let items = merge_provider_outputs(outputs.into_iter().map(|o| o.items).collect());
+    (items, timings)
+}
+
+/// Variante sans les durées.
+pub fn scan_all_installed(custom_portable_dirs: &[String]) -> Vec<InstalledItem> {
+    scan_all_installed_timed(custom_portable_dirs).0
 }
 
 #[cfg(test)]
@@ -307,5 +396,170 @@ mod tests {
             Some("C:\\Program Files (x86)\\Steam\\steam\\games\\cs2.ico")
         );
         assert_eq!(cs2.last_used_at.as_deref(), Some("2026-11-28"));
+    }
+
+    fn fixture(id: &str, name: &str, source: ItemSource, location: Option<&str>) -> InstalledItem {
+        InstalledItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: ItemKind::Program,
+            source,
+            publisher: None,
+            version: None,
+            install_location: location.map(str::to_string),
+            drive: None,
+            size_bytes: None,
+            size_source: SizeSource::Unknown,
+            install_date: None,
+            last_used_at: None,
+            uninstall_string: None,
+            display_icon: None,
+            icon_cache_path: None,
+            steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
+        }
+    }
+
+    /// Fournisseur de test qui répond après un délai, pour que l'ordre d'arrivée
+    /// des threads diffère de l'ordre de la liste.
+    struct SlowProvider {
+        name: &'static str,
+        delay_ms: u64,
+        items: Vec<InstalledItem>,
+    }
+
+    impl InventoryProvider for SlowProvider {
+        fn provider_name(&self) -> &'static str {
+            self.name
+        }
+
+        fn scan(&self) -> Vec<InstalledItem> {
+            std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
+            self.items.clone()
+        }
+    }
+
+    struct PanickingProvider;
+
+    impl InventoryProvider for PanickingProvider {
+        fn provider_name(&self) -> &'static str {
+            "panicking"
+        }
+
+        fn scan(&self) -> Vec<InstalledItem> {
+            panic!("fournisseur en échec");
+        }
+    }
+
+    #[test]
+    fn parallel_scan_gives_exactly_the_sequential_inventory() {
+        let registry = SlowProvider {
+            name: "registry",
+            delay_ms: 40,
+            items: vec![
+                fixture(
+                    "reg:a",
+                    "Zeta",
+                    ItemSource::RegistryHklm64,
+                    Some("C:\\Apps\\Zeta"),
+                ),
+                fixture(
+                    "reg:b",
+                    "Alpha",
+                    ItemSource::RegistryHkcu,
+                    Some("C:\\Apps\\Alpha"),
+                ),
+            ],
+        };
+        let steam = SlowProvider {
+            name: "steam",
+            delay_ms: 25,
+            items: vec![fixture(
+                "steam:1",
+                "Beta",
+                ItemSource::Steam,
+                Some("D:\\Games\\Beta"),
+            )],
+        };
+        // Même id que le Registre (écarté) et même dossier qu'un jeu Steam (écarté),
+        // la première source dans l'ordre doit gagner.
+        let cli = SlowProvider {
+            name: "cli",
+            delay_ms: 0,
+            items: vec![
+                fixture("reg:a", "Zeta (doublon)", ItemSource::Scoop, None),
+                fixture(
+                    "scoop:git",
+                    "Git",
+                    ItemSource::Scoop,
+                    Some("C:\\scoop\\git"),
+                ),
+            ],
+        };
+        let launchers = SlowProvider {
+            name: "launchers",
+            delay_ms: 10,
+            items: vec![
+                fixture(
+                    "epic:beta",
+                    "Beta Epic",
+                    ItemSource::Launcher,
+                    Some("D:\\Games\\Beta"),
+                ),
+                fixture(
+                    "epic:gamma",
+                    "Gamma",
+                    ItemSource::Launcher,
+                    Some("E:\\Gamma"),
+                ),
+            ],
+        };
+        let store = SlowProvider {
+            name: "store",
+            delay_ms: 5,
+            items: vec![fixture(
+                "store:gamma",
+                "Gamma Store",
+                ItemSource::MsStore,
+                Some("e:\\gamma"),
+            )],
+        };
+        let providers: Vec<&dyn InventoryProvider> =
+            vec![&registry, &steam, &cli, &launchers, &store];
+
+        // Référence : l'orchestration séquentielle historique.
+        let mut extra = Vec::new();
+        extra.extend(cli.scan());
+        extra.extend(launchers.scan());
+        extra.extend(store.scan());
+        let sequential = append_extra_items(scan_with_providers(&registry, &steam), extra);
+
+        let outputs = run_providers_parallel(&providers);
+        let names: Vec<&str> = outputs.iter().map(|o| o.timing.name).collect();
+        assert_eq!(names, ["registry", "steam", "cli", "launchers", "store"]);
+        let parallel = merge_provider_outputs(outputs.into_iter().map(|o| o.items).collect());
+
+        assert_eq!(parallel, sequential);
+        let ids: Vec<&str> = parallel.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["reg:b", "steam:1", "epic:gamma", "scoop:git", "reg:a"]
+        );
+    }
+
+    #[test]
+    fn a_panicking_provider_does_not_abort_the_scan() {
+        let ok = SlowProvider {
+            name: "ok",
+            delay_ms: 0,
+            items: vec![fixture("reg:a", "A", ItemSource::RegistryHklm64, None)],
+        };
+        let providers: Vec<&dyn InventoryProvider> = vec![&ok, &PanickingProvider];
+        let outputs = run_providers_parallel(&providers);
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0].items.len(), 1);
+        assert!(outputs[1].items.is_empty());
+        assert_eq!(outputs[1].timing.name, "panicking");
     }
 }

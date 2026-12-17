@@ -25,8 +25,8 @@ use actions::{
 };
 use cache::{InventoryCache, update_cache_file};
 use disk_size::{
-    MeasureLimits, MeasuredSize, SizeTarget, collect_local_drive_volumes, measure_dir_size,
-    measure_targets_parallel, needs_disk_measurement,
+    MeasureLimits, MeasuredSize, SizeTarget, collect_local_drive_volumes, dedupe_size_targets,
+    fan_out_measurement, measure_dir_size, measure_targets_parallel, needs_disk_measurement,
 };
 use footprint::{
     DEFAULT_MIN_ORPHAN_BYTES, FootprintRoots, ItemFootprint, OrphanScanReport, OrphanStore,
@@ -39,6 +39,7 @@ use models::{
     SizeUpdateBatch, UninstallFinishedEvent,
 };
 use reinstall_pack::{WingetDiscoveryReport, run_winget_export_discovery};
+use scanners::PhaseTiming;
 use security_updates::{
     AuthenticodeInfo, WingetUpdateStore, WingetUpdatesReport, WingetUpgradeResult,
     run_winget_package_upgrade, run_winget_updates_check, verify_item_authenticode,
@@ -551,6 +552,65 @@ async fn get_cached_inventory(
     Ok(snapshot)
 }
 
+/// Fournisseurs (eux-mêmes en parallèle), signaux d'usage et signaux de démarrage : trois
+/// collectes indépendantes, limitées par les entrées-sorties, lancées en même temps.
+/// Rend les éléments fusionnés, la durée de chaque phase et les deux jeux de signaux.
+fn collect_inventory_parallel(
+    custom_portable_dirs: &[String],
+) -> (
+    Vec<InstalledItem>,
+    Vec<PhaseTiming>,
+    usage::UsageSignals,
+    Vec<startup::RawStartupSignal>,
+) {
+    std::thread::scope(|scope| {
+        let usage_job = scope.spawn(|| {
+            let started = Instant::now();
+            let signals = usage::collect_local_usage_signals();
+            (signals, PhaseTiming::since("usage_signals", started))
+        });
+        let startup_job = scope.spawn(|| {
+            let started = Instant::now();
+            let signals = startup::collect_local_startup_signals();
+            (signals, PhaseTiming::since("startup_signals", started))
+        });
+        let (items, mut timings) = scanners::scan_all_installed_timed(custom_portable_dirs);
+        let skipped = |name| PhaseTiming {
+            name,
+            elapsed_ms: 0,
+        };
+        let (usage_signals, usage_timing) = usage_job
+            .join()
+            .unwrap_or_else(|_| (Default::default(), skipped("usage_signals")));
+        let (startup_signals, startup_timing) = startup_job
+            .join()
+            .unwrap_or_else(|_| (Vec::new(), skipped("startup_signals")));
+        timings.push(usage_timing);
+        timings.push(startup_timing);
+        (items, timings, usage_signals, startup_signals)
+    })
+}
+
+/// Une ligne par scan en mode debug (`npm run tauri dev`) : durée de chaque fournisseur et
+/// de chaque phase, pour mesurer avant et après une optimisation.
+fn log_scan_timings(
+    total_ms: u64,
+    item_count: usize,
+    size_targets: usize,
+    timings: &[PhaseTiming],
+) {
+    if cfg!(debug_assertions) {
+        let phases: Vec<String> = timings
+            .iter()
+            .map(|t| format!("{}={}ms", t.name, t.elapsed_ms))
+            .collect();
+        eprintln!(
+            "[mokuro] scan {total_ms} ms, {item_count} éléments, {size_targets} dossiers à mesurer : {}",
+            phases.join(" ")
+        );
+    }
+}
+
 #[tauri::command]
 async fn scan_installed_programs(
     app: AppHandle,
@@ -564,7 +624,7 @@ async fn scan_installed_programs(
     let icon_cache_dir = resolve_icon_cache_dir(&app);
     let icon_cache_dir_for_bg = icon_cache_dir.clone();
 
-    let (snapshot, targets, icon_targets) = tauri::async_runtime::spawn_blocking(move || {
+    let (snapshot, size_targets, icon_targets) = tauri::async_runtime::spawn_blocking(move || {
         let start = Instant::now();
         let now_ms = now_unix_ms();
 
@@ -578,26 +638,31 @@ async fn scan_installed_programs(
             .map(MokuroSettings::load_from_path)
             .unwrap_or_default();
 
-        let mut items = scanners::scan_all_installed(&settings.custom_portable_dirs);
-        let usage_signals = usage::collect_local_usage_signals();
+        let (mut items, mut timings, usage_signals, startup_signals) =
+            collect_inventory_parallel(&settings.custom_portable_dirs);
+        timings.push(PhaseTiming::since("collect_total", start));
+
+        let enrich_started = Instant::now();
         usage::enrich_items_with_usage(&mut items, &usage_signals, true);
-        let startup_signals = startup::collect_local_startup_signals();
         startup::enrich_items_with_startup(&mut items, &startup_signals);
         cache.apply_cached_sizes(&mut items, now_ms);
         if let Some(dir) = icon_cache_dir.as_deref() {
             apply_cached_icons(dir, &mut items);
         }
 
-        let targets: Vec<SizeTarget> = items
-            .iter()
-            .filter(|item| needs_disk_measurement(item))
-            .filter_map(|item| {
-                item.install_location.as_ref().map(|path| SizeTarget {
-                    id: item.id.clone(),
-                    path: path.clone(),
+        // Un dossier partagé par plusieurs éléments n'est mesuré qu'une fois.
+        let (targets, shared) = dedupe_size_targets(
+            items
+                .iter()
+                .filter(|item| needs_disk_measurement(item))
+                .filter_map(|item| {
+                    item.install_location.as_ref().map(|path| SizeTarget {
+                        id: item.id.clone(),
+                        path: path.clone(),
+                    })
                 })
-            })
-            .collect();
+                .collect(),
+        );
 
         let icon_targets: Vec<IconTarget> = items
             .iter()
@@ -616,7 +681,9 @@ async fn scan_installed_programs(
             })
             .collect();
 
+        timings.push(PhaseTiming::since("enrich_and_cache", enrich_started));
         let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        log_scan_timings(scan_duration_ms, items.len(), targets.len(), &timings);
         let drives = collect_local_drive_volumes();
         let snapshot = InventorySnapshot {
             items,
@@ -633,12 +700,13 @@ async fn scan_installed_programs(
             });
         }
 
-        (snapshot, targets, icon_targets)
+        (snapshot, (targets, shared), icon_targets)
     })
     .await
     .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
 
     store.replace_all(&snapshot.items);
+    let (targets, shared) = size_targets;
 
     if let Some(cache_dir) = icon_cache_dir_for_bg
         && !icon_targets.is_empty()
@@ -738,15 +806,17 @@ async fn scan_installed_programs(
                 Arc::clone(&cancel_flag),
                 |measured, completed, total_count| {
                     if let Some(m) = measured {
-                        if let Ok(mut batch) = pending_batch.lock() {
-                            batch.push(ItemSizeUpdate {
-                                id: m.id.clone(),
-                                size_bytes: m.size_bytes,
-                                size_source: m.size_source,
-                            });
-                        }
-                        if let Ok(mut pending) = pending_cache.lock() {
-                            pending.0.push(m);
+                        for m in fan_out_measurement(m, &shared) {
+                            if let Ok(mut batch) = pending_batch.lock() {
+                                batch.push(ItemSizeUpdate {
+                                    id: m.id.clone(),
+                                    size_bytes: m.size_bytes,
+                                    size_source: m.size_source,
+                                });
+                            }
+                            if let Ok(mut pending) = pending_cache.lock() {
+                                pending.0.push(m);
+                            }
                         }
                         flush_cache(false);
                     }

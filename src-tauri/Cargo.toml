@@ -37,3 +37,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# En développement, les dépendances sont compilées optimisées : le scan reste représentatif
+# (et rapide) sans ralentir la recompilation du code de Mokuro lui-même.
+[profile.dev.package."*"]
+opt-level = 2
