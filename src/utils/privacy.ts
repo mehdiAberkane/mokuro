@@ -16,6 +16,24 @@ export function anonymizePathText(input: string): string {
   });
 }
 
+const anonymizedItems = new WeakMap<InstalledItem, InstalledItem>();
+
+/**
+ * Anonymise une liste en réutilisant le résultat de chaque élément inchangé : un lot de
+ * tailles ne retraite que les éléments qu'il modifie, et les lignes inchangées gardent la
+ * même référence.
+ */
+export function anonymizeInstalledItems(items: InstalledItem[]): InstalledItem[] {
+  return items.map((item) => {
+    let result = anonymizedItems.get(item);
+    if (!result) {
+      result = anonymizeInstalledItem(item);
+      anonymizedItems.set(item, result);
+    }
+    return result;
+  });
+}
+
 export function anonymizeInstalledItem(item: InstalledItem): InstalledItem {
   return {
     ...item,

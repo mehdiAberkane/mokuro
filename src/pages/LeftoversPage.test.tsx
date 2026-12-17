@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LeftoversPage } from "./LeftoversPage";
+import { clearSessionState } from "../hooks/useSessionState";
 
 const mockScanOrphans = vi.fn();
 const mockOpenOrphan = vi.fn();
@@ -16,6 +17,7 @@ vi.mock("../services/inventoryService", () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  clearSessionState();
 });
 
 describe("LeftoversPage", () => {

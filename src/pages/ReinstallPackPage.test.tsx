@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { InstalledItem } from "../types/inventory";
 import { ReinstallPackPage } from "./ReinstallPackPage";
+import { clearSessionState } from "../hooks/useSessionState";
 
 const mockDiscoverWinget = vi.fn();
 
@@ -33,6 +34,7 @@ const ITEMS: InstalledItem[] = [
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  clearSessionState();
 });
 
 describe("ReinstallPackPage", () => {

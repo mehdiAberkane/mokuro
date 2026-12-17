@@ -14,6 +14,7 @@
     "release:bump": "node scripts/release-version.mjs"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.14.33",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",

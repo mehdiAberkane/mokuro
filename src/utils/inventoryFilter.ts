@@ -1,4 +1,5 @@
 import type { InstalledItem, ItemKind, ItemSource } from "../types/inventory";
+import { compareText } from "./collator";
 import { daysSinceIsoDate } from "./storageAnalytics";
 
 export type ViewMode = "table" | "grid";
@@ -87,7 +88,7 @@ function compareNullableStrings(
   if (!a && !b) return 0;
   if (!a) return 1;
   if (!b) return -1;
-  const cmp = a.localeCompare(b, "fr", { sensitivity: "base" });
+  const cmp = compareText(a, b);
   return direction === "asc" ? cmp : -cmp;
 }
 
@@ -126,16 +127,16 @@ function matchesStartupFilter(item: InstalledItem, startup: StartupFilter): bool
   return impact === "active" || impact === "disabled";
 }
 
-export function filterAndSortItems(
+export function filterItems(
   items: InstalledItem[],
-  filter: InventoryFilterState,
+  filter: Omit<InventoryFilterState, "sortField" | "sortDirection">,
   nowMs: number = Date.now(),
 ): InstalledItem[] {
   const q = filter.searchQuery.trim().toLowerCase();
   const activity = filter.activity ?? "all";
   const startup = filter.startup ?? "all";
 
-  const filtered = items.filter((item) => {
+  return items.filter((item) => {
     if (filter.kind !== "all" && item.kind !== filter.kind) return false;
     if (filter.source !== "all" && item.source !== filter.source) return false;
     if (filter.drive !== "all" && (item.drive ?? "Inconnu") !== filter.drive) return false;
@@ -160,30 +161,44 @@ export function filterAndSortItems(
 
     return true;
   });
+}
 
-  return [...filtered].sort((a, b) => {
+export function sortItems(
+  items: InstalledItem[],
+  sortField: SortField,
+  sortDirection: SortDirection,
+): InstalledItem[] {
+  return [...items].sort((a, b) => {
     let cmp = 0;
-    switch (filter.sortField) {
+    switch (sortField) {
       case "name":
-        cmp = compareNullableStrings(a.name, b.name, filter.sortDirection);
+        cmp = compareNullableStrings(a.name, b.name, sortDirection);
         break;
       case "size":
-        cmp = compareNullableNumbers(a.sizeBytes, b.sizeBytes, filter.sortDirection);
+        cmp = compareNullableNumbers(a.sizeBytes, b.sizeBytes, sortDirection);
         break;
       case "installDate":
-        cmp = compareNullableStrings(a.installDate, b.installDate, filter.sortDirection);
+        cmp = compareNullableStrings(a.installDate, b.installDate, sortDirection);
         break;
       case "lastUsed":
-        cmp = compareNullableStrings(a.lastUsedAt, b.lastUsedAt, filter.sortDirection);
+        cmp = compareNullableStrings(a.lastUsedAt, b.lastUsedAt, sortDirection);
         break;
       case "publisher":
-        cmp = compareNullableStrings(a.publisher, b.publisher, filter.sortDirection);
+        cmp = compareNullableStrings(a.publisher, b.publisher, sortDirection);
         break;
     }
 
     if (cmp !== 0) return cmp;
-    return a.name.localeCompare(b.name, "fr", { sensitivity: "base" });
+    return compareText(a.name, b.name);
   });
+}
+
+export function filterAndSortItems(
+  items: InstalledItem[],
+  filter: InventoryFilterState,
+  nowMs: number = Date.now(),
+): InstalledItem[] {
+  return sortItems(filterItems(items, filter, nowMs), filter.sortField, filter.sortDirection);
 }
 
 export function extractFilterFacets(items: InstalledItem[]): FilterFacets {
@@ -202,7 +217,7 @@ export function extractFilterFacets(items: InstalledItem[]): FilterFacets {
   const drives = [...drivesSet].sort((a, b) => a.localeCompare(b));
   const sources = [...sourcesSet].sort((a, b) => a.localeCompare(b));
   const publishers = [...publisherCounts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr", { sensitivity: "base" }))
+    .sort((a, b) => b[1] - a[1] || compareText(a[0], b[0]))
     .map(([name]) => name);
 
   return { drives, sources, publishers };

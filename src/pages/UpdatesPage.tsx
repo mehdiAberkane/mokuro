@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -18,6 +18,7 @@ import {
   checkWingetUpdates,
   upgradeWingetPackage,
 } from "../services/inventoryService";
+import { useSessionState } from "../hooks/useSessionState";
 import { isItemObsolete } from "../utils/inventoryFilter";
 import { daysSinceIsoDate } from "../utils/storageAnalytics";
 import { formatItemSize } from "../utils/format";
@@ -38,11 +39,11 @@ export function UpdatesPage({
   onSelectItem,
   onRefreshInventory,
 }: UpdatesPageProps) {
-  const [report, setReport] = useState<WingetUpdatesReport | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [upgradingId, setUpgradingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [report, setReport] = useSessionState<WingetUpdatesReport | null>("updates.report", null);
+  const [checking, setChecking] = useSessionState("updates.checking", false);
+  const [upgradingId, setUpgradingId] = useSessionState<string | null>("updates.upgradingId", null);
+  const [error, setError] = useSessionState<string | null>("updates.error", null);
+  const [notice, setNotice] = useSessionState<string | null>("updates.notice", null);
 
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),

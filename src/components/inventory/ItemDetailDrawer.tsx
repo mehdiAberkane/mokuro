@@ -36,6 +36,7 @@ import {
   verifyItemSignature,
 } from "../../services/inventoryService";
 import { isItemObsolete } from "../../utils/inventoryFilter";
+import { loadItemDetail } from "../../utils/itemDetailCache";
 import { anonymizePathText } from "../../utils/privacy";
 import { formatItemSummary } from "../../utils/itemClipboard";
 import { Badge } from "../ui/Badge";
@@ -50,6 +51,8 @@ import {
 
 interface ItemDetailDrawerProps {
   item: InstalledItem | null;
+  /** Identifiant du scan affiché : empreinte et signature sont gardées tant qu'il ne change pas. */
+  scanId?: number | null;
   privacyMode?: boolean;
   autoInspectUninstall?: boolean;
   onRefreshInventory?: () => void;
@@ -60,6 +63,7 @@ interface ItemDetailDrawerProps {
 
 export function ItemDetailDrawer({
   item,
+  scanId = null,
   privacyMode = false,
   autoInspectUninstall = false,
   onRefreshInventory,
@@ -122,17 +126,24 @@ export function ItemDetailDrawer({
   }, []);
 
   useEffect(() => {
-    let active = true;
     setActionError(null);
     setActionSuccess(null);
     setUninstallPlan(null);
     setActionBusy(false);
+
+    if (itemId && autoInspectUninstall && hasUninstallString) {
+      void runInspectUninstall(itemId);
+    }
+  }, [itemId, autoInspectUninstall, hasUninstallString, runInspectUninstall]);
+
+  useEffect(() => {
+    let active = true;
     setFootprint(null);
     setSignature(null);
 
     if (itemId) {
       setFootprintLoading(true);
-      getItemFootprint(itemId)
+      loadItemDetail("footprint", scanId, itemId, getItemFootprint)
         .then((fp) => {
           if (active) setFootprint(fp);
         })
@@ -144,7 +155,7 @@ export function ItemDetailDrawer({
         });
 
       setSignatureLoading(true);
-      verifyItemSignature(itemId)
+      loadItemDetail("signature", scanId, itemId, verifyItemSignature)
         .then((sig) => {
           if (active) setSignature(sig);
         })
@@ -159,14 +170,10 @@ export function ItemDetailDrawer({
       setSignatureLoading(false);
     }
 
-    if (itemId && autoInspectUninstall && hasUninstallString) {
-      void runInspectUninstall(itemId);
-    }
-
     return () => {
       active = false;
     };
-  }, [itemId, autoInspectUninstall, hasUninstallString, runInspectUninstall]);
+  }, [itemId, scanId]);
 
   useEffect(() => {
     if (!item) return;
@@ -470,7 +477,7 @@ export function ItemDetailDrawer({
                 </p>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
                   {footprint && footprint.companionDirs.length > 0
-                    ? `${footprint.companionDirs.length} dossier(s) · Total ${formatBytes(footprint.combinedTotalBytes)}`
+                    ? `${footprint.companionDirs.length} dossier(s) · Total ${formatBytes((item.sizeBytes ?? 0) + footprint.companionTotalBytes)}`
                     : "AppData / Shaders"}
                 </p>
               </div>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { anonymizePathText } from "./privacy";
+import type { InstalledItem } from "../types/inventory";
+import { anonymizeInstalledItems, anonymizePathText } from "./privacy";
 
 describe("privacy anonymization", () => {
   it("replaces LocalAppData, AppData and UserProfile paths case-insensitively", () => {
@@ -20,5 +21,17 @@ describe("privacy anonymization", () => {
   it("keeps Public/Default and system paths intact", () => {
     expect(anonymizePathText("C:\\Users\\Public\\Games")).toBe("C:\\Users\\Public\\Games");
     expect(anonymizePathText("C:\\Program Files\\7-Zip")).toBe("C:\\Program Files\\7-Zip");
+  });
+
+  it("reuses the anonymized copy of unchanged items only", () => {
+    const a = { id: "a", installLocation: "C:\\Users\\Alice\\App" } as InstalledItem;
+    const b = { id: "b", installLocation: null } as InstalledItem;
+    const first = anonymizeInstalledItems([a, b]);
+    const second = anonymizeInstalledItems([{ ...a, sizeBytes: 5 }, b]);
+
+    expect(first[0].installLocation).toBe("%USERPROFILE%\\App");
+    expect(second[0].sizeBytes).toBe(5);
+    expect(second[0]).not.toBe(first[0]);
+    expect(second[1]).toBe(first[1]);
   });
 });

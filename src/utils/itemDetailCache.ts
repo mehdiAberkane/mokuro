@@ -1,0 +1,29 @@
+/**
+ * Résultats du tiroir de détail (empreinte disque, signature), gardés pour la session.
+ * Ils valent pour un scan donné : un nouveau scan vide le cache. Un échec n'est pas retenu.
+ */
+let currentScanId: number | null = null;
+const results = new Map<string, Promise<unknown>>();
+
+export function loadItemDetail<T>(
+  kind: "footprint" | "signature",
+  scanId: number | null,
+  itemId: string,
+  load: (itemId: string) => Promise<T>,
+): Promise<T> {
+  if (scanId === null) return load(itemId);
+  if (scanId !== currentScanId) {
+    results.clear();
+    currentScanId = scanId;
+  }
+  const key = `${kind}:${itemId}`;
+  const known = results.get(key);
+  if (known) return known as Promise<T>;
+
+  const request = load(itemId);
+  results.set(key, request);
+  request.catch(() => {
+    if (results.get(key) === request) results.delete(key);
+  });
+  return request;
+}

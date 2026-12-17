@@ -251,6 +251,7 @@ export function DashboardPage({
         <InventoryExplorer
           items={items}
           searchQuery={searchQuery}
+          freezeOrder={sizeProgress.active}
           selectedItemId={selectedItemId}
           onSelectItem={onSelectItem}
           onRequestUninstall={onRequestUninstall}

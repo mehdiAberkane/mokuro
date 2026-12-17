@@ -56,7 +56,7 @@ export function AppShell({
           privacyMode={privacyMode}
           onTogglePrivacyMode={onTogglePrivacyMode}
         />
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
+        <main data-scroll-container className="flex-1 overflow-y-auto p-6">{children}</main>
       </div>
     </div>
   );
