@@ -106,6 +106,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "normalize_path suppose des chemins Windows (MOK-44)"
+    )]
     fn validates_persists_and_removes_portable_dirs() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)

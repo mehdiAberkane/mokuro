@@ -87,6 +87,10 @@ fn parses_synthetic_vdf_with_escaped_paths() {
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "DisplayIcon du Registre : découpe de chemins Windows"
+)]
 fn orchestrates_registry_and_steam_providers_with_deduplication_and_filtering() {
     let registry_provider = FixtureRegistryProvider {
         fixture_path: fixtures_dir().join("registry_entries.json"),

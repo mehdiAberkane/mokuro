@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::fs_guard::is_safe_scannable_dir;
+#[cfg(windows)]
+use crate::models::clean_opt_string;
 use crate::models::{
-    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
-    normalize_path,
+    InstalledItem, ItemKind, ItemSource, SizeSource, extract_drive, normalize_path,
 };
 use crate::scanners::steam::unix_secs_to_iso_date;
 

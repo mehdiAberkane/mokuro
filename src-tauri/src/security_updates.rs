@@ -12,6 +12,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+#[cfg(windows)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -22,6 +23,7 @@ use crate::models::InstalledItem;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
 const SYSTEM32_DIR: &str = "C:\\Windows\\System32";
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -170,6 +172,7 @@ fn is_ignored_helper_exe(stem_lower: &str) -> bool {
 }
 
 /// Résout le binaire principal `.exe` d'un `InstalledItem` pour vérification Authenticode.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn resolve_primary_binary_path(item: &InstalledItem) -> Option<PathBuf> {
     if let Some(raw_icon) = item.display_icon.as_deref()
         && let Some((path_str, _)) = parse_display_icon_spec(raw_icon)
@@ -417,6 +420,7 @@ pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
 }
 
 /// Résout le chemin de `winget.exe` sans passer par aucun shell.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn resolve_winget_binary() -> PathBuf {
     if let Ok(local) = env::var("LOCALAPPDATA") {
         let candidate = PathBuf::from(local)

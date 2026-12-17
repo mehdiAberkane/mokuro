@@ -875,6 +875,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "normalize_path suppose des chemins Windows (MOK-44)"
+    )]
     fn copies_direct_ico_and_rejects_corrupt_files() {
         let temp = unique_temp_dir("direct_ico");
         let cache_dir = temp.join("icon-cache");

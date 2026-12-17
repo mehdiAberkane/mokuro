@@ -1001,6 +1001,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "normalize_path suppose des chemins Windows (MOK-44)"
+    )]
     fn computes_companion_footprint_for_appdata_mygames_and_steam_shaders() {
         let temp = unique_temp_dir("footprint");
         let roaming = temp.join("AppDataRoaming");
@@ -1068,6 +1072,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "normalize_path suppose des chemins Windows (MOK-44)"
+    )]
     fn detects_orphan_leftovers_and_excludes_protected_and_installed_dirs() {
         let temp = unique_temp_dir("orphans");
         let local = temp.join("AppDataLocal");
