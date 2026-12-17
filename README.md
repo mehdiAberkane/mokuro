@@ -29,6 +29,7 @@ Le portage macOS est en cours : l'application se compile et se lance (`npm run t
 ```powershell
 npm run build
 npm run lint
+npm run test:coverage   # tests + couverture de l'interface (rapport HTML dans coverage/)
 npm audit --audit-level=high
 cd src-tauri
 cargo fmt --check
@@ -39,7 +40,7 @@ cargo audit
 
 ### Sécurité & CI GitHub (`main` + auto-merge)
 
-- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `build-test` sur `windows-latest` et `macos-latest` (build TS/Vite, ESLint, Vitest, `cargo fmt/clippy/test` ; `npm audit` et `cargo audit` une seule fois, sous Windows), `checks` (vert si toutes les plateformes le sont), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
+- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `build-test` sur `windows-latest` et `macos-latest` (build TS/Vite, ESLint, Vitest, `cargo fmt/clippy/test` ; `npm audit` et `cargo audit` une seule fois, sous Windows ; couverture Vitest et `cargo-llvm-cov` mesurée sous Windows et affichée dans le résumé du workflow, sans seuil), `checks` (vert si toutes les plateformes le sont), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
 - **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust` sur `windows-latest` et `macos-latest`, `actions`).
 - **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`), génération de `latest.json` (updater intégré) et `SHA256SUMS.txt`, publication sur GitHub Releases à chaque tag `vX.Y.Z`.
 - **[`.github/dependabot.yml`](.github/dependabot.yml)** : mises à jour hebdomadaires groupées avec cooldown de 7 jours (`github-actions`, `npm`, `cargo`).

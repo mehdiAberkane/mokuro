@@ -19,6 +19,7 @@ dist/
 dist-ssr/
 *.local
 *.tsbuildinfo
+coverage/
 
 # Rust / Tauri
 src-tauri/target/
