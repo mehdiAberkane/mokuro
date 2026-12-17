@@ -23,6 +23,8 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
       npm-minor:
         update-types: [minor, patch]
 
