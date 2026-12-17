@@ -3,6 +3,7 @@ pub mod cache;
 pub mod disk_size;
 pub mod footprint;
 pub mod fs_guard;
+pub mod icon_cache;
 pub mod icons;
 pub mod models;
 pub mod privacy;
@@ -14,7 +15,7 @@ pub mod startup;
 pub mod usage;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -33,7 +34,8 @@ use footprint::{
     compute_item_footprint, open_orphan_directory, scan_orphan_leftovers as run_orphan_scan,
     send_orphan_to_recycle_bin,
 };
-use icons::{IconTarget, apply_cached_icons, extract_icons_parallel};
+use icon_cache::{IconCache, MAX_ICON_CACHE_BYTES};
+use icons::{IconTarget, extract_icons_parallel};
 use models::{
     IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate,
     SizeUpdateBatch, UninstallFinishedEvent,
@@ -49,6 +51,7 @@ use settings::MokuroSettings;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const CACHE_FILE_NAME: &str = "inventory-cache.json";
+const ICON_INDEX_FILE_NAME: &str = "icon-cache-index.json";
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
 const ICON_EVENT_NAME: &str = "inventory:icons-updated";
@@ -59,6 +62,9 @@ const SIZE_CACHE_FLUSH_EVERY: usize = 25;
 /// … ou au plus tard toutes les quelques secondes.
 const SIZE_CACHE_FLUSH_INTERVAL: Duration = Duration::from_secs(5);
 const ICON_BATCH_FLUSH: usize = 8;
+
+/// Une seule tâche d'icônes à la fois : la purge de l'une effacerait les fichiers de l'autre.
+static ICON_CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 struct ScanCoordinator {
@@ -161,6 +167,13 @@ pub fn resolve_icon_cache_dir(app: &AppHandle) -> Option<PathBuf> {
         .app_local_data_dir()
         .ok()
         .map(|dir| dir.join("icon-cache"))
+}
+
+/// Dossier des icônes et fichier d'index. L'index contient des chemins locaux : il reste hors du
+/// dossier que le WebView peut lire.
+fn resolve_icon_cache_paths(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
+    let index = app.path().app_cache_dir().ok()?.join(ICON_INDEX_FILE_NAME);
+    Some((resolve_icon_cache_dir(app)?, index))
 }
 
 #[tauri::command]
@@ -533,12 +546,12 @@ async fn get_cached_inventory(
     store: State<'_, InventoryStore>,
 ) -> Result<Option<InventorySnapshot>, String> {
     let cache_path = resolve_cache_path(&app);
-    let icon_cache_dir = resolve_icon_cache_dir(&app);
+    let icon_cache_paths = resolve_icon_cache_paths(&app);
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let path = cache_path?;
         let mut snap = InventoryCache::load_from_path(&path).snapshot?;
-        if let Some(dir) = icon_cache_dir.as_deref() {
-            apply_cached_icons(dir, &mut snap.items);
+        if let Some((dir, index)) = icon_cache_paths {
+            IconCache::load(&dir, &index).apply_to(&mut snap.items);
         }
         Some(snap)
     })
@@ -611,6 +624,111 @@ fn log_scan_timings(
     }
 }
 
+/// Extrait les icônes nouvelles ou périmées, transmet les chemins qui ont changé, puis nettoie
+/// le cache. Un nouveau scan interrompt l'extraction ; ce qui est déjà extrait est conservé.
+fn refresh_icons(
+    app: &AppHandle,
+    icon_dir: &Path,
+    index_path: &Path,
+    candidates: Vec<IconTarget>,
+    live_ids: &[String],
+    cancel: Arc<AtomicBool>,
+) {
+    let Ok(_guard) = ICON_CACHE_LOCK.lock() else {
+        return;
+    };
+    // Relu sous le verrou : la tâche du scan précédent a pu le compléter entre-temps.
+    let cache = IconCache::load(icon_dir, index_path);
+    let bytes_before = cache.total_bytes();
+    let now_ms = now_unix_ms();
+
+    let ready: Vec<ItemIconUpdate> = candidates
+        .iter()
+        .filter_map(|target| {
+            let path = cache.cached_path(&target.id)?;
+            (target.known_path.as_ref() != Some(&path)).then(|| ItemIconUpdate {
+                id: target.id.clone(),
+                icon_cache_path: path,
+            })
+        })
+        .collect();
+    let targets: Vec<IconTarget> = candidates
+        .into_iter()
+        .filter(|target| cache.needs_extraction(target, now_ms))
+        .collect();
+    let total = targets.len();
+
+    let emit = |updates: Vec<ItemIconUpdate>, completed: usize| {
+        let _ = app.emit(
+            ICON_EVENT_NAME,
+            IconUpdateBatch {
+                updates,
+                completed,
+                total,
+                done: completed >= total,
+            },
+        );
+    };
+    if !ready.is_empty() || total == 0 {
+        emit(ready, 0);
+    }
+
+    let cache = Mutex::new(cache);
+    if total > 0 {
+        let pending: Mutex<Vec<ItemIconUpdate>> = Mutex::new(Vec::new());
+        extract_icons_parallel(
+            targets,
+            icon_dir.to_path_buf(),
+            scanners::steam::detect_steam_root_paths(),
+            Arc::clone(&cancel),
+            |target, extracted, completed, _| {
+                if let Ok(mut cache) = cache.lock() {
+                    cache.record(target, extracted.as_ref(), now_ms);
+                }
+                let updates = pending
+                    .lock()
+                    .map(|mut batch| {
+                        if let Some(icon) = extracted {
+                            batch.push(ItemIconUpdate {
+                                id: target.id.clone(),
+                                icon_cache_path: icon.icon_cache_path,
+                            });
+                        }
+                        if batch.len() >= ICON_BATCH_FLUSH || completed == total {
+                            std::mem::take(&mut *batch)
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .unwrap_or_default();
+                if !updates.is_empty() || completed == total {
+                    emit(updates, completed);
+                }
+            },
+        );
+    }
+
+    let Ok(mut cache) = cache.into_inner() else {
+        return;
+    };
+    if !cancel.load(Ordering::Relaxed) {
+        cache.cleanup(live_ids, MAX_ICON_CACHE_BYTES, now_ms);
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "[mokuro] icônes : {total} extractions, {} fichiers, {} Ko -> {} Ko",
+                cache.file_count(),
+                bytes_before / 1024,
+                cache.total_bytes() / 1024,
+            );
+        }
+    }
+    if let Err(err) = cache.save()
+        && cfg!(debug_assertions)
+    {
+        eprintln!("[mokuro] {err}");
+    }
+}
+
 #[tauri::command]
 async fn scan_installed_programs(
     app: AppHandle,
@@ -621,142 +739,107 @@ async fn scan_installed_programs(
     let cache_path = resolve_cache_path(&app);
     let cache_path_for_bg = cache_path.clone();
     let settings_path = resolve_settings_path(&app);
-    let icon_cache_dir = resolve_icon_cache_dir(&app);
-    let icon_cache_dir_for_bg = icon_cache_dir.clone();
+    let icon_cache_paths = resolve_icon_cache_paths(&app);
+    let icon_cache_paths_for_bg = icon_cache_paths.clone();
 
-    let (snapshot, size_targets, icon_targets) = tauri::async_runtime::spawn_blocking(move || {
-        let start = Instant::now();
-        let now_ms = now_unix_ms();
+    let (snapshot, size_targets, icon_candidates) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let start = Instant::now();
+            let now_ms = now_unix_ms();
 
-        let cache = cache_path
-            .as_deref()
-            .map(InventoryCache::load_from_path)
-            .unwrap_or_default();
+            let cache = cache_path
+                .as_deref()
+                .map(InventoryCache::load_from_path)
+                .unwrap_or_default();
 
-        let settings = settings_path
-            .as_deref()
-            .map(MokuroSettings::load_from_path)
-            .unwrap_or_default();
+            let settings = settings_path
+                .as_deref()
+                .map(MokuroSettings::load_from_path)
+                .unwrap_or_default();
 
-        let (mut items, mut timings, usage_signals, startup_signals) =
-            collect_inventory_parallel(&settings.custom_portable_dirs);
-        timings.push(PhaseTiming::since("collect_total", start));
+            let (mut items, mut timings, usage_signals, startup_signals) =
+                collect_inventory_parallel(&settings.custom_portable_dirs);
+            timings.push(PhaseTiming::since("collect_total", start));
 
-        let enrich_started = Instant::now();
-        usage::enrich_items_with_usage(&mut items, &usage_signals, true);
-        startup::enrich_items_with_startup(&mut items, &startup_signals);
-        cache.apply_cached_sizes(&mut items, now_ms);
-        if let Some(dir) = icon_cache_dir.as_deref() {
-            apply_cached_icons(dir, &mut items);
-        }
+            let enrich_started = Instant::now();
+            usage::enrich_items_with_usage(&mut items, &usage_signals, true);
+            startup::enrich_items_with_startup(&mut items, &startup_signals);
+            cache.apply_cached_sizes(&mut items, now_ms);
+            if let Some((dir, index)) = icon_cache_paths {
+                IconCache::load(&dir, &index).apply_to(&mut items);
+            }
 
-        // Un dossier partagé par plusieurs éléments n'est mesuré qu'une fois.
-        let (targets, shared) = dedupe_size_targets(
-            items
-                .iter()
-                .filter(|item| needs_disk_measurement(item))
-                .filter_map(|item| {
-                    item.install_location.as_ref().map(|path| SizeTarget {
-                        id: item.id.clone(),
-                        path: path.clone(),
+            // Un dossier partagé par plusieurs éléments n'est mesuré qu'une fois.
+            let (targets, shared) = dedupe_size_targets(
+                items
+                    .iter()
+                    .filter(|item| needs_disk_measurement(item))
+                    .filter_map(|item| {
+                        item.install_location.as_ref().map(|path| SizeTarget {
+                            id: item.id.clone(),
+                            path: path.clone(),
+                        })
                     })
-                })
-                .collect(),
-        );
+                    .collect(),
+            );
 
-        let icon_targets: Vec<IconTarget> = items
-            .iter()
-            .filter(|item| {
-                item.icon_cache_path.is_none()
-                    && (item.steam_app_id.is_some()
+            let icon_candidates: Vec<IconTarget> = items
+                .iter()
+                .filter(|item| {
+                    item.steam_app_id.is_some()
                         || item.display_icon.is_some()
-                        || item.install_location.is_some())
-            })
-            .map(|item| IconTarget {
-                id: item.id.clone(),
-                name: item.name.clone(),
-                steam_app_id: item.steam_app_id,
-                display_icon: item.display_icon.clone(),
-                install_location: item.install_location.clone(),
-            })
-            .collect();
+                        || item.install_location.is_some()
+                })
+                .map(|item| IconTarget {
+                    id: item.id.clone(),
+                    name: item.name.clone(),
+                    version: item.version.clone(),
+                    steam_app_id: item.steam_app_id,
+                    display_icon: item.display_icon.clone(),
+                    install_location: item.install_location.clone(),
+                    known_path: item.icon_cache_path.clone(),
+                })
+                .collect();
 
-        timings.push(PhaseTiming::since("enrich_and_cache", enrich_started));
-        let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        log_scan_timings(scan_duration_ms, items.len(), targets.len(), &timings);
-        let drives = collect_local_drive_volumes();
-        let snapshot = InventorySnapshot {
-            items,
-            drives,
-            scanned_at_ms: now_ms,
-            scan_duration_ms,
-        };
+            timings.push(PhaseTiming::since("enrich_and_cache", enrich_started));
+            let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            log_scan_timings(scan_duration_ms, items.len(), targets.len(), &timings);
+            let drives = collect_local_drive_volumes();
+            let snapshot = InventorySnapshot {
+                items,
+                drives,
+                scanned_at_ms: now_ms,
+                scan_duration_ms,
+            };
 
-        if let Some(path) = cache_path.as_deref() {
-            let _ = update_cache_file(path, |cache| {
-                // Fin d'un scan d'inventaire complet : oublier les dossiers disparus.
-                cache.purge_missing_dirs();
-                cache.snapshot = Some(snapshot.clone());
-            });
-        }
+            if let Some(path) = cache_path.as_deref() {
+                let _ = update_cache_file(path, |cache| {
+                    // Fin d'un scan d'inventaire complet : oublier les dossiers disparus.
+                    cache.purge_missing_dirs();
+                    cache.snapshot = Some(snapshot.clone());
+                });
+            }
 
-        (snapshot, (targets, shared), icon_targets)
-    })
-    .await
-    .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
+            (snapshot, (targets, shared), icon_candidates)
+        })
+        .await
+        .map_err(|err| format!("Échec de la tâche de scan : {err}"))?;
 
     store.replace_all(&snapshot.items);
     let (targets, shared) = size_targets;
 
-    if let Some(cache_dir) = icon_cache_dir_for_bg
-        && !icon_targets.is_empty()
-    {
+    if let Some((icon_dir, icon_index_path)) = icon_cache_paths_for_bg {
         let app_icons = app.clone();
         let cancel_icons = Arc::clone(&cancel_flag);
+        let live_ids: Vec<String> = snapshot.items.iter().map(|item| item.id.clone()).collect();
         tauri::async_runtime::spawn_blocking(move || {
-            let steam_roots = scanners::steam::detect_steam_root_paths();
-            let pending_batch: Mutex<Vec<ItemIconUpdate>> = Mutex::new(Vec::new());
-
-            extract_icons_parallel(
-                icon_targets,
-                cache_dir,
-                steam_roots,
+            refresh_icons(
+                &app_icons,
+                &icon_dir,
+                &icon_index_path,
+                icon_candidates,
+                &live_ids,
                 cancel_icons,
-                |extracted, completed, total_count| {
-                    if let Some(icon) = extracted
-                        && let Ok(mut batch) = pending_batch.lock()
-                    {
-                        batch.push(ItemIconUpdate {
-                            id: icon.id,
-                            icon_cache_path: icon.icon_cache_path,
-                        });
-                    }
-
-                    let should_flush = completed == total_count
-                        || pending_batch
-                            .lock()
-                            .map(|b| b.len() >= ICON_BATCH_FLUSH)
-                            .unwrap_or(false);
-
-                    if should_flush {
-                        let updates = pending_batch
-                            .lock()
-                            .map(|mut b| std::mem::take(&mut *b))
-                            .unwrap_or_default();
-
-                        if !updates.is_empty() || completed >= total_count {
-                            let _ = app_icons.emit(
-                                ICON_EVENT_NAME,
-                                IconUpdateBatch {
-                                    updates,
-                                    completed,
-                                    total: total_count,
-                                    done: completed >= total_count,
-                                },
-                            );
-                        }
-                    }
-                },
             );
         });
     }

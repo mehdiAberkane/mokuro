@@ -2,40 +2,56 @@
 //!
 //! Respecte strictement les garanties de sécurité Mokuro :
 //! - fichiers mis en cache uniquement dans `$APPLOCALDATA/icon-cache/` (aligné sur `assetProtocol.scope`) ;
-//! - noms de fichiers déterministes par empreinte FNV-1a 64-bit (`<hash>.<ext>`) sans nom de programme ;
+//! - noms de fichiers par empreinte FNV-1a 64-bit (`<élément>-<source>.<ext>`) sans nom de programme ;
+//! - grandes images (jaquettes Steam) réduites à la taille d'affichage avant écriture ;
 //! - validation des magic bytes (PNG, JPEG, ICO, WEBP) et limite de taille (4 Mo) ;
 //! - rejet des chemins UNC, traversées `..`, liens symboliques et placeholders Cloud (`fs_guard`) ;
 //! - extraction native Win32 (`ExtractIconExW` + `GetDIBits`) encodée en PNG sans crate externe.
 
 use std::env;
 use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use image::{DynamicImage, ImageFormat, ImageReader, imageops::FilterType};
+
 use crate::fs_guard::{is_safe_scannable_dir, should_skip_entry_metadata};
-use crate::models::{InstalledItem, normalize_path};
+use crate::icon_cache::file_mtime_ms;
+use crate::models::normalize_path;
 
 const MAX_ICON_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PARALLEL_ICON_WORKERS: usize = 4;
-const CACHED_EXTENSIONS: &[&str] = &["png", "jpg", "ico", "webp"];
+/// Côté des icônes écrites : la plus grande s'affiche en 48 px, soit 96 px sur un écran 2x.
+const ICON_DISPLAY_PX: u32 = 96;
+/// Garde-fous du décodage : une image compressée minuscule peut annoncer des dimensions énormes.
+const MAX_DECODE_SIDE_PX: u32 = 8_192;
+const MAX_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
+const JPEG_QUALITY: u8 = 85;
 
 /// Cible d'extraction d'icône pour un élément donné.
 #[derive(Debug, Clone)]
 pub struct IconTarget {
     pub id: String,
     pub name: String,
+    pub version: Option<String>,
     pub steam_app_id: Option<u32>,
     pub display_icon: Option<String>,
     pub install_location: Option<String>,
+    /// Chemin déjà transmis à l'interface pour cet élément.
+    pub known_path: Option<String>,
 }
 
-/// Résultat d'extraction réussi pour un élément.
+/// Icône extraite et écrite dans le cache.
 #[derive(Debug, Clone)]
 pub struct ExtractedIcon {
-    pub id: String,
     pub icon_cache_path: String,
+    pub file_name: String,
+    pub bytes: u64,
+    pub source: PathBuf,
+    pub source_mtime_ms: Option<u64>,
 }
 
 /// Empreinte FNV-1a 64-bit hexadécimale déterministe pour nommer les fichiers du cache d'icônes.
@@ -46,34 +62,6 @@ pub fn icon_cache_stem(item_id: &str) -> String {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{hash:016x}")
-}
-
-/// Cherche si une icône est déjà présente dans le dossier de cache pour cet `item_id`.
-pub fn find_cached_icon(cache_dir: &Path, item_id: &str) -> Option<String> {
-    let stem = icon_cache_stem(item_id);
-    for ext in CACHED_EXTENSIONS {
-        let candidate = cache_dir.join(format!("{stem}.{ext}"));
-        if let Ok(meta) = fs::symlink_metadata(&candidate)
-            && meta.is_file()
-            && meta.len() > 0
-            && !should_skip_entry_metadata(&meta)
-        {
-            return candidate.to_str().map(ToString::to_string);
-        }
-    }
-    None
-}
-
-/// Applique immédiatement les chemins d'icônes déjà présents dans le cache disque.
-pub fn apply_cached_icons(cache_dir: &Path, items: &mut [InstalledItem]) {
-    if !cache_dir.is_dir() {
-        return;
-    }
-    for item in items.iter_mut() {
-        if let Some(cached) = find_cached_icon(cache_dir, &item.id) {
-            item.icon_cache_path = Some(cached);
-        }
-    }
 }
 
 /// Détecte l'extension d'une image d'après ses magic bytes (PNG, JPEG, ICO, WEBP).
@@ -196,8 +184,49 @@ fn write_cache_file_atomic(target: &Path, bytes: &[u8]) -> Option<String> {
     target.to_str().map(ToString::to_string)
 }
 
-/// Copie une image existante (PNG/JPEG/ICO/WEBP) dans le cache après vérification des magic bytes et taille.
-fn copy_image_to_cache(src: &Path, cache_dir: &Path, stem: &str) -> Option<String> {
+/// Réduit une image PNG ou JPEG plus grande que l'affichage. Une jaquette JPEG est recadrée au
+/// centre, comme le fait l'interface. Rend `None` si l'image est déjà petite ou indécodable :
+/// l'original est alors gardé tel quel.
+fn shrink_image(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
+    let format = match ext {
+        "jpg" => ImageFormat::Jpeg,
+        "png" => ImageFormat::Png,
+        _ => return None,
+    };
+    let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .ok()?;
+    if width.max(height) <= ICON_DISPLAY_PX {
+        return None;
+    }
+
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE_PX);
+    limits.max_image_height = Some(MAX_DECODE_SIDE_PX);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+
+    let mut out = Vec::new();
+    if format == ImageFormat::Jpeg {
+        let side = width.min(height).min(ICON_DISPLAY_PX);
+        let small = decoded.resize_to_fill(side, side, FilterType::Triangle);
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY);
+        DynamicImage::ImageRgb8(small.to_rgb8())
+            .write_with_encoder(encoder)
+            .ok()?;
+    } else {
+        decoded
+            .resize(ICON_DISPLAY_PX, ICON_DISPLAY_PX, FilterType::Triangle)
+            .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .ok()?;
+    }
+    (out.len() < bytes.len()).then_some(out)
+}
+
+/// Lit une image existante (PNG/JPEG/ICO/WEBP) après vérification des magic bytes et de la taille.
+fn load_image_for_cache(src: &Path) -> Option<(Vec<u8>, &'static str)> {
     let meta = fs::symlink_metadata(src).ok()?;
     if !meta.is_file()
         || meta.len() == 0
@@ -209,8 +238,8 @@ fn copy_image_to_cache(src: &Path, cache_dir: &Path, stem: &str) -> Option<Strin
 
     let bytes = fs::read(src).ok()?;
     let ext = detect_image_extension_from_bytes(&bytes)?;
-    let dst = cache_dir.join(format!("{stem}.{ext}"));
-    write_cache_file_atomic(&dst, &bytes)
+    let bytes = shrink_image(&bytes, ext).unwrap_or(bytes);
+    Some((bytes, ext))
 }
 
 /// Recherche une icône ou jaquette locale Steam dans `<steam_root>/appcache/librarycache`.
@@ -650,31 +679,42 @@ fn extract_pe_icon_png(_path: &Path, _icon_index: i32) -> Option<Vec<u8>> {
     None
 }
 
-/// Tente d'extraire ou copier une icône depuis un fichier source donné (`ico`/`png`/`jpg`/`exe`/`dll`).
+/// Extrait une icône d'un fichier source (`ico`/`png`/`jpg`/`exe`/`dll`) et l'écrit dans le cache.
 fn extract_from_source_path(
     path: &Path,
     icon_index: i32,
     cache_dir: &Path,
     stem: &str,
-) -> Option<String> {
+) -> Option<ExtractedIcon> {
     if !is_safe_local_file(path) {
         return None;
     }
+    // Date lue avant le contenu : si la source change entre-temps, le prochain scan le verra.
+    let source_mtime_ms = file_mtime_ms(path);
 
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
+    let (bytes, ext) = match ext.as_deref() {
+        Some("ico" | "png" | "jpg" | "jpeg" | "webp") => load_image_for_cache(path)?,
+        Some("exe" | "dll" | "cpl" | "ocx") => (extract_pe_icon_png(path, icon_index)?, "png"),
+        _ => return None,
+    };
 
-    match ext.as_deref() {
-        Some("ico" | "png" | "jpg" | "jpeg" | "webp") => copy_image_to_cache(path, cache_dir, stem),
-        Some("exe" | "dll" | "cpl" | "ocx") => {
-            let png = extract_pe_icon_png(path, icon_index)?;
-            let dst = cache_dir.join(format!("{stem}.png"));
-            write_cache_file_atomic(&dst, &png)
-        }
-        _ => None,
-    }
+    let tag = icon_cache_stem(&format!(
+        "{}|{icon_index}|{source_mtime_ms:?}",
+        path.display()
+    ));
+    let file_name = format!("{stem}-{}.{ext}", &tag[..8]);
+    let icon_cache_path = write_cache_file_atomic(&cache_dir.join(&file_name), &bytes)?;
+    Some(ExtractedIcon {
+        icon_cache_path,
+        file_name,
+        bytes: bytes.len() as u64,
+        source: path.to_path_buf(),
+        source_mtime_ms,
+    })
 }
 
 /// Extrait et met en cache l'icône d'une cible (Steam librarycache → `DisplayIcon` → `.exe`/`.ico` fallback).
@@ -682,39 +722,30 @@ pub fn extract_icon_for_target(
     target: &IconTarget,
     cache_dir: &Path,
     steam_roots: &[PathBuf],
-) -> Option<String> {
-    if let Some(existing) = find_cached_icon(cache_dir, &target.id) {
-        return Some(existing);
-    }
-
+) -> Option<ExtractedIcon> {
     let stem = icon_cache_stem(&target.id);
 
     // 1. Jaquette / icône locale Steam (`appcache/librarycache`)
     if let Some(app_id) = target.steam_app_id
         && let Some(steam_img) = find_steam_librarycache_image(steam_roots, app_id)
-        && let Some(cached) = copy_image_to_cache(&steam_img, cache_dir, &stem)
+        && let Some(icon) = extract_from_source_path(&steam_img, 0, cache_dir, &stem)
     {
-        return Some(cached);
+        return Some(icon);
     }
 
     // 2. `DisplayIcon` (Registre Windows / Portable)
     if let Some(raw_icon) = target.display_icon.as_deref()
         && let Some((icon_path, icon_index)) = parse_display_icon_spec(raw_icon)
-        && let Some(cached) =
+        && let Some(icon) =
             extract_from_source_path(Path::new(&icon_path), icon_index, cache_dir, &stem)
     {
-        return Some(cached);
+        return Some(icon);
     }
 
     // 3. Fallback `.ico` ou `.exe` principal dans `install_location`
-    if let Some(loc) = target.install_location.as_deref()
-        && let Some(fallback_path) = find_fallback_icon_in_install_dir(loc, &target.name)
-        && let Some(cached) = extract_from_source_path(&fallback_path, 0, cache_dir, &stem)
-    {
-        return Some(cached);
-    }
-
-    None
+    let fallback_path =
+        find_fallback_icon_in_install_dir(target.install_location.as_deref()?, &target.name)?;
+    extract_from_source_path(&fallback_path, 0, cache_dir, &stem)
 }
 
 /// Extrait les icônes d'une liste de cibles en parallèle, avec support d'annulation et callback de progression.
@@ -725,7 +756,7 @@ pub fn extract_icons_parallel<F>(
     cancel: Arc<AtomicBool>,
     on_progress: F,
 ) where
-    F: Fn(Option<ExtractedIcon>, usize, usize) + Send + Sync,
+    F: Fn(&IconTarget, Option<ExtractedIcon>, usize, usize) + Send + Sync,
 {
     let total = targets.len();
     if total == 0 {
@@ -765,19 +796,10 @@ pub fn extract_icons_parallel<F>(
                     };
 
                     let extracted =
-                        extract_icon_for_target(&target, cache_dir_ref, steam_roots_ref).map(
-                            |icon_cache_path| ExtractedIcon {
-                                id: target.id,
-                                icon_cache_path,
-                            },
-                        );
-
-                    if cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
+                        extract_icon_for_target(&target, cache_dir_ref, steam_roots_ref);
 
                     let done = completed.fetch_add(1, Ordering::SeqCst) + 1;
-                    callback(extracted, done, total);
+                    callback(&target, extracted, done, total);
                 }
             });
         }
@@ -839,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_steam_librarycache_icon_and_reuses_cache() {
+    fn extracts_steam_librarycache_icon() {
         let temp = unique_temp_dir("steam_icons");
         let steam_root = temp.join("Steam");
         let cache_dir = temp.join("icon-cache");
@@ -854,24 +876,49 @@ mod tests {
         let target = IconTarget {
             id: "steam:730".to_string(),
             name: "Counter-Strike 2".to_string(),
+            version: None,
             steam_app_id: Some(730),
             display_icon: None,
             install_location: None,
+            known_path: None,
         };
 
-        let cached_path = extract_icon_for_target(&target, &cache_dir, &[steam_root])
+        let icon = extract_icon_for_target(&target, &cache_dir, &[steam_root])
             .expect("extract steam icon");
-        assert!(cached_path.ends_with(".png"));
-        assert!(Path::new(&cached_path).is_file());
-
-        // Suppression de la source : le cache disque doit suffire
-        fs::remove_file(&src_icon).unwrap();
-        assert_eq!(
-            find_cached_icon(&cache_dir, "steam:730"),
-            Some(cached_path.clone())
-        );
+        assert!(icon.file_name.ends_with(".png"));
+        assert_eq!(icon.source, src_icon);
+        assert!(icon.source_mtime_ms.is_some());
+        assert_eq!(fs::read(&icon.icon_cache_path).unwrap(), png_bytes);
 
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn shrinks_large_covers_and_leaves_small_images_untouched() {
+        let encode = |width, height, format| {
+            let mut out = Cursor::new(Vec::new());
+            image::RgbImage::from_fn(width, height, |x, y| {
+                image::Rgb([(x * 7) as u8, (y * 5) as u8, (x ^ y) as u8])
+            })
+            .write_to(&mut out, format)
+            .unwrap();
+            out.into_inner()
+        };
+
+        let header = encode(920, 430, ImageFormat::Jpeg);
+        let small = shrink_image(&header, "jpg").expect("jaquette réduite");
+        assert!(small.len() * 5 < header.len());
+        assert_eq!(detect_image_extension_from_bytes(&small), Some("jpg"));
+        let decoded = image::load_from_memory(&small).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (96, 96));
+
+        let logo = encode(512, 256, ImageFormat::Png);
+        let small_logo = shrink_image(&logo, "png").expect("logo réduit");
+        let decoded = image::load_from_memory(&small_logo).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (96, 48));
+
+        assert!(shrink_image(&encode(32, 32, ImageFormat::Jpeg), "jpg").is_none());
+        assert!(shrink_image(&[0xFF, 0xD8, 0xFF, 0x00], "jpg").is_none());
     }
 
     #[test]
@@ -893,20 +940,24 @@ mod tests {
         let good_target = IconTarget {
             id: "reg:hklm64:GoodApp".to_string(),
             name: "GoodApp".to_string(),
+            version: None,
             steam_app_id: None,
             display_icon: Some(good_ico.to_string_lossy().to_string()),
             install_location: None,
+            known_path: None,
         };
         let cached =
             extract_icon_for_target(&good_target, &cache_dir, &[]).expect("should cache valid ico");
-        assert!(cached.ends_with(".ico"));
+        assert!(cached.file_name.ends_with(".ico"));
 
         let bad_target = IconTarget {
             id: "reg:hklm64:BadApp".to_string(),
             name: "BadApp".to_string(),
+            version: None,
             steam_app_id: None,
             display_icon: Some(bad_ico.to_string_lossy().to_string()),
             install_location: None,
+            known_path: None,
         };
         assert!(extract_icon_for_target(&bad_target, &cache_dir, &[]).is_none());
 
