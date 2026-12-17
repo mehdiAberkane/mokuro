@@ -71,6 +71,23 @@ function applySizeUpdates(
   });
 }
 
+function applyIconUpdates(
+  items: InstalledItem[],
+  updatesById: Map<string, ItemIconUpdate>,
+): InstalledItem[] {
+  return items.map((item) => {
+    const iconCachePath = updatesById.get(item.id)?.iconCachePath;
+    return iconCachePath ? { ...item, iconCachePath } : item;
+  });
+}
+
+/** Scan dont les résultats sont attendus ; tout ce qui vient d'un autre scan est ignoré. */
+interface CurrentScan {
+  id: number;
+  /** Lots arrivés avant l'inventaire de ce scan, à appliquer avec lui ; `null` ensuite. */
+  early: { sizes: Map<string, ItemSizeUpdate>; icons: Map<string, ItemIconUpdate> } | null;
+}
+
 const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
   completed: 0,
   total: 0,
@@ -107,17 +124,28 @@ export default function App() {
     lastFocusScanAt: number;
   } | null>(null);
 
+  const currentScanRef = useRef<CurrentScan>({ id: 0, early: null });
+
+  // Un scan demandé pendant un autre le remplace : il peut porter de nouveaux réglages.
   const runScan = useCallback(async () => {
+    // L'horloge évite de reprendre un identifiant déjà servi avant un rechargement de la page.
+    const id = Math.max(currentScanRef.current.id + 1, Date.now());
+    const early = { sizes: new Map(), icons: new Map() };
+    currentScanRef.current = { id, early };
     setScanState("scanning");
     setScanError(null);
+    setSizeProgress(INITIAL_SIZE_PROGRESS);
     try {
-      const snapshot = await scanInstalledPrograms();
-      setItems(snapshot.items);
+      const snapshot = await scanInstalledPrograms(id);
+      if (currentScanRef.current.id !== id) return;
+      currentScanRef.current = { id, early: null };
+      setItems(applyIconUpdates(applySizeUpdates(snapshot.items, early.sizes), early.icons));
       setDrives(snapshot.drives ?? []);
       setScannedAtMs(snapshot.scannedAtMs);
       setScanDurationMs(snapshot.scanDurationMs);
       setScanState("ready");
     } catch (error) {
+      if (currentScanRef.current.id !== id) return;
       setScanState("error");
       setScanError(error instanceof Error ? error.message : String(error));
     }
@@ -263,16 +291,12 @@ export default function App() {
       setSizeProgress(latestProgress);
     });
     const iconBatcher = createUpdateBatcher<ItemIconUpdate>((updatesById) => {
-      setItems((prev) =>
-        prev.map((item) => {
-          const iconCachePath = updatesById.get(item.id)?.iconCachePath;
-          return iconCachePath ? { ...item, iconCachePath } : item;
-        }),
-      );
+      setItems((prev) => applyIconUpdates(prev, updatesById));
     });
 
     listenSizeUpdates((batch) => {
-      if (!active) return;
+      const { id, early } = currentScanRef.current;
+      if (!active || batch.scanId !== id) return;
 
       const wasActive = latestProgress.active;
       latestProgress = {
@@ -280,10 +304,14 @@ export default function App() {
         total: batch.total,
         active: !batch.done && batch.total > 0,
       };
-      sizeBatcher.push(batch.updates);
+      if (early) {
+        for (const update of batch.updates) early.sizes.set(update.id, update);
+      } else {
+        sizeBatcher.push(batch.updates);
+      }
 
       // Début et fin du calcul affichés sans attendre le prochain regroupement.
-      if (latestProgress.active !== wasActive || !latestProgress.active) {
+      if (early || latestProgress.active !== wasActive || !latestProgress.active) {
         sizeBatcher.flush();
         setSizeProgress(latestProgress);
       }
@@ -300,8 +328,13 @@ export default function App() {
       });
 
     listenIconUpdates((batch) => {
-      if (!active || batch.updates.length === 0) return;
+      const { id, early } = currentScanRef.current;
+      if (!active || batch.scanId !== id || batch.updates.length === 0) return;
 
+      if (early) {
+        for (const update of batch.updates) early.icons.set(update.id, update);
+        return;
+      }
       iconBatcher.push(batch.updates);
       if (batch.done) iconBatcher.flush();
     })
@@ -405,14 +438,12 @@ export default function App() {
   );
 
   const handleTogglePrivacyMode = useCallback(() => {
-    setPrivacyModeState((prev) => {
-      const next = !prev;
-      void setPrivacyMode(next).catch(() => {
-        // Hors contexte Tauri
-      });
-      return next;
+    const next = !privacyMode;
+    setPrivacyModeState(next);
+    void setPrivacyMode(next).catch(() => {
+      // Hors contexte Tauri
     });
-  }, []);
+  }, [privacyMode]);
 
   const handleExportAnonymizedJson = useCallback(async () => {
     try {
@@ -486,6 +517,8 @@ export default function App() {
     [runScan],
   );
 
+  const isScanning = scanState === "scanning";
+
   const showUpdateBanner =
     updateState.availableUpdate !== null &&
     !updateState.bannerDismissed &&
@@ -546,6 +579,7 @@ export default function App() {
             items={displayItems}
             onSelectItem={handleSelectItem}
             onRefreshInventory={handleRefresh}
+            isScanning={isScanning}
           />
         );
       case "reinstall":
@@ -650,6 +684,7 @@ export default function App() {
               <Button
                 variant="secondary"
                 size="sm"
+                disabled={isScanning}
                 onClick={() => {
                   pendingUninstallRef.current = null;
                   void runScan();
@@ -686,6 +721,7 @@ export default function App() {
         privacyMode={privacyMode}
         autoInspectUninstall={autoInspectUninstall}
         onRefreshInventory={handleRefresh}
+        isScanning={isScanning}
         onUninstallStarted={handleUninstallStarted}
         onItemSizeUpdated={handleItemSizeUpdated}
         onClose={handleCloseDrawer}

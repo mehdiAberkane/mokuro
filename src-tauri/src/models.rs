@@ -113,6 +113,8 @@ pub struct ItemSizeUpdate {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SizeUpdateBatch {
+    /// Scan à l'origine du lot : l'interface ignore ceux d'un scan remplacé.
+    pub scan_id: u64,
     pub updates: Vec<ItemSizeUpdate>,
     pub completed: usize,
     pub total: usize,
@@ -129,6 +131,8 @@ pub struct ItemIconUpdate {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct IconUpdateBatch {
+    /// Scan à l'origine du lot : l'interface ignore ceux d'un scan remplacé.
+    pub scan_id: u64,
     pub updates: Vec<ItemIconUpdate>,
     pub completed: usize,
     pub total: usize,

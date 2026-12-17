@@ -31,8 +31,7 @@ export interface SizeDistributionBucket {
 export interface DormantItemEntry {
   item: InstalledItem;
   inactiveDays: number;
-  basis: "last_used" | "install_date";
-  referenceDate: string;
+  lastUsedAt: string;
 }
 
 export interface StorageAnalyticsOptions {
@@ -58,6 +57,10 @@ export interface StorageAnalytics {
   dormantHeaviest: DormantItemEntry[];
   dormantTotalBytes: number;
   dormantTotalCount: number;
+  /** Aucune trace d'utilisation trouvée : ni actifs ni dormants, on ne sait pas. */
+  unknownUsageHeaviest: InstalledItem[];
+  unknownUsageTotalBytes: number;
+  unknownUsageTotalCount: number;
   heaviestDrive: DriveAnalyticsEntry | null;
 }
 
@@ -245,33 +248,20 @@ export function computeStorageAnalytics(
     .sort((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0))
     .slice(0, 10);
 
-  // 3. Programmes et jeux dormants les plus volumineux
+  // 3. Programmes et jeux dormants, et à part ceux dont l'usage est inconnu
   const dormantAll: DormantItemEntry[] = [];
+  const unknownUsage: InstalledItem[] = [];
   for (const item of scopedItems) {
     if ((item.sizeBytes ?? 0) <= 0) continue;
 
-    if (item.lastUsedAt) {
-      const days = daysSinceIsoDate(item.lastUsedAt, nowMs);
-      if (days !== null && days >= dormantThresholdDays) {
-        dormantAll.push({
-          item,
-          inactiveDays: days,
-          basis: "last_used",
-          referenceDate: item.lastUsedAt,
-        });
-      }
-    } else if (item.installDate) {
-      const days = daysSinceIsoDate(item.installDate, nowMs);
-      if (days !== null && days >= dormantThresholdDays) {
-        dormantAll.push({
-          item,
-          inactiveDays: days,
-          basis: "install_date",
-          referenceDate: item.installDate,
-        });
-      }
+    const days = daysSinceIsoDate(item.lastUsedAt, nowMs);
+    if (item.lastUsedAt === null || days === null) {
+      unknownUsage.push(item);
+    } else if (days >= dormantThresholdDays) {
+      dormantAll.push({ item, inactiveDays: days, lastUsedAt: item.lastUsedAt });
     }
   }
+  unknownUsage.sort((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0));
 
   dormantAll.sort(
     (a, b) =>
@@ -299,6 +289,9 @@ export function computeStorageAnalytics(
     dormantHeaviest: dormantAll.slice(0, 10),
     dormantTotalBytes,
     dormantTotalCount: dormantAll.length,
+    unknownUsageHeaviest: unknownUsage.slice(0, 5),
+    unknownUsageTotalBytes: unknownUsage.reduce((sum, item) => sum + (item.sizeBytes ?? 0), 0),
+    unknownUsageTotalCount: unknownUsage.length,
     heaviestDrive: allDrives[0] ?? null,
   };
 }

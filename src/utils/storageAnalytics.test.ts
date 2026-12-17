@@ -51,7 +51,7 @@ const SAMPLE_ITEMS: InstalledItem[] = [
     drive: "C:",
     sizeBytes: 15 * GB,
     sizeSource: "disk_exact",
-    installDate: "2026-03-01", // > 270 jours, pas de lastUsedAt -> fallback install_date
+    installDate: "2026-03-01", // > 270 jours, pas de lastUsedAt -> usage inconnu
     lastUsedAt: null,
     uninstallString: "C:\\Program Files\\HeavyIDE\\uninst.exe",
     displayIcon: null,
@@ -105,13 +105,18 @@ describe("storageAnalytics", () => {
       "scoop:ripgrep",
     ]);
 
-    // Dormant (>= 90j): Old Heavy RPG (last_used) et Heavy IDE (install_date), pas Active Shooter ni ripgrep
-    expect(analytics.dormantTotalCount).toBe(2);
-    expect(analytics.dormantTotalBytes).toBe(75 * GB);
-    expect(analytics.dormantHeaviest[0].item.id).toBe("steam:100");
-    expect(analytics.dormantHeaviest[0].basis).toBe("last_used");
-    expect(analytics.dormantHeaviest[1].item.id).toBe("reg:hklm64:HeavyIDE");
-    expect(analytics.dormantHeaviest[1].basis).toBe("install_date");
+    // Dormant (>= 90j) : seulement ce qui a une date d'utilisation ancienne
+    expect(analytics.dormantHeaviest.map((entry) => entry.item.id)).toEqual(["steam:100"]);
+    expect(analytics.dormantTotalCount).toBe(1);
+    expect(analytics.dormantTotalBytes).toBe(60 * GB);
+
+    // Sans date d'utilisation : compté à part, quelle que soit la date d'installation
+    expect(analytics.unknownUsageHeaviest.map((item) => item.id)).toEqual([
+      "reg:hklm64:HeavyIDE",
+      "scoop:ripgrep",
+    ]);
+    expect(analytics.unknownUsageTotalCount).toBe(2);
+    expect(analytics.unknownUsageTotalBytes).toBe(15 * GB + 25 * MB);
   });
 
   it("filters analytics by selected drive and kind", () => {
@@ -124,8 +129,8 @@ describe("storageAnalytics", () => {
     expect(driveC.scopedCount).toBe(2);
     expect(driveC.gamesCount).toBe(0);
     expect(driveC.programsCount).toBe(2);
-    expect(driveC.dormantTotalCount).toBe(1);
-    expect(driveC.dormantHeaviest[0].item.id).toBe("reg:hklm64:HeavyIDE");
+    expect(driveC.dormantTotalCount).toBe(0);
+    expect(driveC.unknownUsageHeaviest[0].id).toBe("reg:hklm64:HeavyIDE");
     // allDrives conserve tous les lecteurs pour pouvoir basculer d'un clic
     expect(driveC.allDrives).toHaveLength(2);
   });

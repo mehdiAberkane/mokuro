@@ -56,6 +56,7 @@ interface ItemDetailDrawerProps {
   privacyMode?: boolean;
   autoInspectUninstall?: boolean;
   onRefreshInventory?: () => void;
+  isScanning?: boolean;
   onUninstallStarted?: (item: InstalledItem) => void;
   onItemSizeUpdated?: (update: ItemSizeUpdate) => void;
   onClose: () => void;
@@ -67,6 +68,7 @@ export function ItemDetailDrawer({
   privacyMode = false,
   autoInspectUninstall = false,
   onRefreshInventory,
+  isScanning = false,
   onUninstallStarted,
   onItemSizeUpdated,
   onClose,
@@ -350,7 +352,12 @@ export function ItemDetailDrawer({
                 <p>{actionSuccess}</p>
               </div>
               {onRefreshInventory ? (
-                <Button variant="secondary" size="sm" onClick={onRefreshInventory}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isScanning}
+                  onClick={onRefreshInventory}
+                >
                   <RefreshCw className="h-3 w-3" />
                   <span>Actualiser</span>
                 </Button>

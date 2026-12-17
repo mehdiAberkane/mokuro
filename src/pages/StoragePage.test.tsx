@@ -58,7 +58,9 @@ describe("StoragePage", () => {
     expect(screen.getByText("Espace occupé par lecteur")).toBeTruthy();
     expect(screen.getByText("Programmes dormants les plus lourds")).toBeTruthy();
 
-    // Les deux éléments apparaissent dans le top volumineux et les dormants
+    // Seul l'élément à date d'utilisation ancienne est dormant ; l'autre est à part
+    expect(screen.getByText("1 élément(s) potentiellement récupérable(s)")).toBeTruthy();
+    expect(screen.getByText("Usage inconnu (1)")).toBeTruthy();
     expect(screen.getAllByText("Dormant Titan").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Creative Suite").length).toBeGreaterThanOrEqual(1);
 

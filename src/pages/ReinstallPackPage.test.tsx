@@ -103,4 +103,31 @@ describe("ReinstallPackPage", () => {
     expect(screen.getByText(/Ce PC : 24\.08/i)).toBeTruthy();
     expect(screen.getByText(/Autre PC : 24\.09/i)).toBeTruthy();
   });
+
+  it("refuse un fichier trop volumineux sans le lire", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ReinstallPackPage items={ITEMS} onSelectItem={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /Comparateur PC Diff/i }));
+
+    const text = vi.fn(() => Promise.resolve("{}"));
+    const file = new File(["{}"], "pack.json", { type: "application/json" });
+    Object.defineProperties(file, { size: { value: 3 * 1024 ** 3 }, text: { value: text } });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    await user.upload(input!, file);
+
+    expect(await screen.findByText(/taille maximale autorisée/)).toBeTruthy();
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it("signale un refus du presse-papiers", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("refusé"));
+    render(<ReinstallPackPage items={ITEMS} onSelectItem={vi.fn()} />);
+
+    const copyButtons = screen
+      .getAllByRole<HTMLButtonElement>("button", { name: /Copier/ })
+      .filter((button) => !button.disabled);
+    await user.click(copyButtons[0]);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/presse-papiers/);
+  });
 });

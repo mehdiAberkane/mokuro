@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledItem } from "../types/inventory";
 import {
+  MAX_IMPORT_ITEMS,
   MOKURO_PACK_FORMAT,
   WINGET_SCHEMA_URL,
   buildMokuroPackManifest,
   buildWingetImportManifest,
   compareInventories,
   parseImportedManifest,
+  stableRowKeys,
 } from "./reinstallPack";
 
 const LOCAL_ITEMS: InstalledItem[] = [
@@ -172,5 +174,25 @@ describe("reinstallPack", () => {
     );
     expect(wingetImported.format).toBe("winget-import");
     expect(wingetImported.items).toHaveLength(2);
+  });
+
+  it("caps the number of imported items, across all winget sources", () => {
+    const items = Array.from({ length: MAX_IMPORT_ITEMS + 1 }, (_, i) => ({ name: `App ${i}` }));
+    expect(() => parseImportedManifest(JSON.stringify({ items }))).toThrow(/trop d'éléments/);
+    expect(
+      parseImportedManifest(JSON.stringify({ items: items.slice(1) })).items,
+    ).toHaveLength(MAX_IMPORT_ITEMS);
+
+    const Packages = Array.from({ length: MAX_IMPORT_ITEMS / 2 + 1 }, (_, i) => ({
+      PackageIdentifier: `Vendor.App${i}`,
+    }));
+    const Sources = [{ Packages }, { Packages }];
+    expect(() => parseImportedManifest(JSON.stringify({ Sources }))).toThrow(/trop d'éléments/);
+  });
+
+  it("gives rows with the same name distinct keys that survive filtering", () => {
+    const rows = [{ name: "Git" }, { name: "Git" }, { name: "Vim" }];
+    const keys = stableRowKeys(rows, (row) => row.name);
+    expect(rows.map((row) => keys.get(row))).toEqual(["Git#0", "Git#1", "Vim#0"]);
   });
 });

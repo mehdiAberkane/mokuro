@@ -165,6 +165,7 @@ export interface ItemSizeUpdate {
 }
 
 export interface SizeUpdateBatch {
+  scanId: number;
   updates: ItemSizeUpdate[];
   completed: number;
   total: number;
@@ -177,6 +178,7 @@ export interface ItemIconUpdate {
 }
 
 export interface IconUpdateBatch {
+  scanId: number;
   updates: ItemIconUpdate[];
   completed: number;
   total: number;
