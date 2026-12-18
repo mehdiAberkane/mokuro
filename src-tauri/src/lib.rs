@@ -30,9 +30,9 @@ use disk_size::{
     fan_out_measurement, measure_dir_size, measure_targets_parallel, needs_disk_measurement,
 };
 use footprint::{
-    DEFAULT_MIN_ORPHAN_BYTES, FootprintRoots, ItemFootprint, OrphanScanReport, OrphanStore,
-    compute_item_footprint, open_orphan_directory, scan_orphan_leftovers as run_orphan_scan,
-    send_orphan_to_recycle_bin,
+    DEFAULT_MIN_ORPHAN_BYTES, FootprintRoots, ItemFootprint, OrphanArchiveResult, OrphanScanReport,
+    OrphanStore, archive_orphan_to_zip, compute_item_footprint, default_orphan_backups_dir,
+    open_orphan_directory, scan_orphan_leftovers as run_orphan_scan, send_orphan_to_recycle_bin,
 };
 use icon_cache::{IconCache, MAX_ICON_CACHE_BYTES};
 use icons::{IconTarget, extract_icons_parallel};
@@ -90,7 +90,22 @@ impl ScanCoordinator {
             .and_then(|guard| guard.as_ref().map(Arc::clone))
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
     }
+
+    /// Annule immédiatement la génération active, s'il y en a une.
+    fn cancel_active(&self) {
+        if let Ok(mut guard) = self.active_cancel.lock()
+            && let Some(prev) = guard.take()
+        {
+            prev.store(true, Ordering::Relaxed);
+        }
+    }
 }
+
+#[derive(Default)]
+struct OrphanScanCoordinator(ScanCoordinator);
+
+#[derive(Default)]
+struct FootprintScanCoordinator(ScanCoordinator);
 
 /// État autoritaire côté Rust indexant les éléments découverts par `ItemId` :
 /// les commandes IPC sensibles n'acceptent jamais de chemin ou commande libre du frontend.
@@ -351,13 +366,14 @@ async fn execute_item_uninstall(
 async fn get_item_footprint(
     item_id: String,
     store: State<'_, InventoryStore>,
+    coordinator: State<'_, FootprintScanCoordinator>,
 ) -> Result<ItemFootprint, String> {
     let item = store
         .get(&item_id)
         .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    let cancel = coordinator.0.start_new_generation();
     tauri::async_runtime::spawn_blocking(move || {
         let roots = FootprintRoots::detect_system();
-        let cancel = AtomicBool::new(false);
         compute_item_footprint(&item, &roots, &cancel)
     })
     .await
@@ -368,15 +384,16 @@ async fn get_item_footprint(
 async fn scan_orphan_leftovers(
     store: State<'_, InventoryStore>,
     orphan_store: State<'_, OrphanStore>,
+    coordinator: State<'_, OrphanScanCoordinator>,
 ) -> Result<OrphanScanReport, String> {
     let installed = store.all();
+    let cancel = coordinator.0.start_new_generation();
     let report = tauri::async_runtime::spawn_blocking(move || {
         let roots = FootprintRoots::detect_system();
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let cancel = AtomicBool::new(false);
         run_orphan_scan(
             &installed,
             &roots,
@@ -388,8 +405,33 @@ async fn scan_orphan_leftovers(
     .await
     .map_err(|err| format!("Échec de l'analyse des résidus orphelins : {err}"))?;
 
-    orphan_store.replace_all(&report.items);
+    if !report.cancelled {
+        orphan_store.replace_all(&report.items);
+    }
     Ok(report)
+}
+
+#[tauri::command]
+fn cancel_orphan_scan(coordinator: State<'_, OrphanScanCoordinator>) {
+    coordinator.0.cancel_active();
+}
+
+#[tauri::command]
+async fn archive_orphan_leftover(
+    orphan_id: String,
+    orphan_store: State<'_, OrphanStore>,
+) -> Result<OrphanArchiveResult, String> {
+    let orphan = orphan_store
+        .get(&orphan_id)
+        .ok_or_else(|| "Résidu introuvable dans l'analyse courante.".to_string())?;
+    let path = orphan.path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        let backups_dir = default_orphan_backups_dir()?;
+        archive_orphan_to_zip(&path, &roots, &backups_dir)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'archivage .zip : {err}"))?
 }
 
 #[tauri::command]
@@ -973,6 +1015,8 @@ fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
 pub fn run() {
     tauri::Builder::default()
         .manage(ScanCoordinator::default())
+        .manage(OrphanScanCoordinator::default())
+        .manage(FootprintScanCoordinator::default())
         .manage(InventoryStore::default())
         .manage(OrphanStore::default())
         .manage(WingetUpdateStore::default())
@@ -996,7 +1040,9 @@ pub fn run() {
             execute_item_uninstall,
             get_item_footprint,
             scan_orphan_leftovers,
+            cancel_orphan_scan,
             open_orphan_location,
+            archive_orphan_leftover,
             trash_orphan_leftover,
             verify_item_signature,
             measure_item_size_full,

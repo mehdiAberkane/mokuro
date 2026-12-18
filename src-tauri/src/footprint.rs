@@ -8,17 +8,20 @@
 //! - nettoyage exclusivement via la **Corbeille Windows** (`SHFileOperationW` + `FOF_ALLOWUNDO`),
 //!   jamais de suppression définitive directe.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::disk_size::compute_dir_size_bytes;
-use crate::fs_guard::{is_safe_scannable_dir, should_skip_entry_metadata};
+use crate::fs_guard::{
+    allocated_file_size_bytes, is_safe_scannable_dir, should_skip_entry_metadata,
+};
 use crate::icons::icon_cache_stem;
 use crate::models::{InstalledItem, normalize_path};
 use crate::scanners::steam::{
@@ -29,6 +32,11 @@ use crate::scanners::steam::{
 pub const DEFAULT_MIN_ORPHAN_BYTES: u64 = 1024 * 1024;
 const HIGH_CONFIDENCE_MIN_BYTES: u64 = 10 * 1024 * 1024;
 const SECONDS_PER_DAY: u64 = 86_400;
+const ORPHAN_MAX_DEPTH: usize = 32;
+const ORPHAN_MAX_ENTRIES: usize = 250_000;
+const ORPHAN_MAX_DURATION: Duration = Duration::from_secs(15);
+/// Plafond de sécurité pour l'archivage `.zip` (2 Go) afin d'éviter de saturer le disque.
+const MAX_ARCHIVE_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -79,6 +87,8 @@ pub struct OrphanLeftover {
     pub inactive_days: Option<u64>,
     pub confidence: OrphanConfidence,
     pub reason: String,
+    pub probable_saves: bool,
+    pub contains_sensitive_files: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -88,6 +98,15 @@ pub struct OrphanScanReport {
     pub total_bytes: u64,
     pub high_confidence_count: usize,
     pub scanned_at_ms: u64,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanArchiveResult {
+    pub archive_path: String,
+    pub files_archived: usize,
+    pub archive_bytes: u64,
 }
 
 /// Racines système locales explorées (injectables dans les tests unitaires).
@@ -683,6 +702,200 @@ impl InstalledIndex {
     }
 }
 
+/// Détecte les noms de fichiers sensibles (portefeuilles crypto, coffres de mots de passe,
+/// clés privées, certificats ou bases de données locales) qui imposent une prudence maximale.
+pub fn is_sensitive_file_name(file_name: &str) -> bool {
+    let lower = file_name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if lower.starts_with("wallet")
+        || matches!(
+            lower.as_str(),
+            "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa" | "seed.txt" | "recovery.txt"
+        )
+    {
+        return true;
+    }
+    matches!(
+        Path::new(&lower).extension().and_then(|e| e.to_str()),
+        Some(
+            "kdbx"
+                | "key"
+                | "pem"
+                | "pfx"
+                | "p12"
+                | "jks"
+                | "keystore"
+                | "sqlite"
+                | "sqlite3"
+                | "db"
+                | "mdb"
+                | "accdb"
+                | "ovpn"
+        )
+    )
+}
+
+#[derive(Debug, Clone, Default)]
+struct OrphanDirStats {
+    size_bytes: u64,
+    newest_mtime_secs: Option<u64>,
+    contains_sensitive_files: bool,
+}
+
+/// Parcourt un dossier candidat en une seule passe : calcule sa taille réelle, relève la date
+/// du fichier le plus récent (évite le biais du `mtime` racine NTFS) et détecte les fichiers sensibles.
+fn inspect_orphan_dir(root: &Path, cancel: &AtomicBool) -> Option<OrphanDirStats> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let root_meta = fs::symlink_metadata(root).ok()?;
+    if !root_meta.is_dir() || should_skip_entry_metadata(&root_meta) {
+        return None;
+    }
+
+    let started = Instant::now();
+    let mut queue = VecDeque::new();
+    queue.push_back((root.to_path_buf(), 0usize));
+
+    let mut stats = OrphanDirStats::default();
+    let mut entries_seen: usize = 0;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if started.elapsed() >= ORPHAN_MAX_DURATION || entries_seen >= ORPHAN_MAX_ENTRIES {
+            break;
+        }
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read_dir.flatten() {
+            entries_seen += 1;
+            if entries_seen >= ORPHAN_MAX_ENTRIES
+                || (entries_seen.is_multiple_of(512)
+                    && (cancel.load(Ordering::Relaxed) || started.elapsed() >= ORPHAN_MAX_DURATION))
+            {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                break;
+            }
+
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if should_skip_entry_metadata(&meta) {
+                continue;
+            }
+
+            if meta.is_file() {
+                stats.size_bytes = stats
+                    .size_bytes
+                    .saturating_add(allocated_file_size_bytes(&path, &meta));
+                if let Some(secs) = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                {
+                    stats.newest_mtime_secs =
+                        Some(stats.newest_mtime_secs.map_or(secs, |prev| prev.max(secs)));
+                }
+                if !stats.contains_sensitive_files
+                    && let Some(name) = entry.file_name().to_str()
+                    && is_sensitive_file_name(name)
+                {
+                    stats.contains_sensitive_files = true;
+                }
+            } else if meta.is_dir() && depth < ORPHAN_MAX_DEPTH {
+                queue.push_back((path, depth + 1));
+            }
+        }
+    }
+
+    if stats.newest_mtime_secs.is_none() {
+        stats.newest_mtime_secs = root_meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+    }
+
+    Some(stats)
+}
+
+/// Calcule le niveau de confiance et l'explication pour un résidu orphelin :
+/// - présence de fichiers sensibles -> toujours `Low` ;
+/// - `Documents\My Games` -> jamais au-dessus de `Medium` (« sauvegardes probables ») ;
+/// - autres zones -> `High` uniquement si inactif >= 90 j et >= 10 Mo.
+pub fn classify_orphan_confidence(
+    category: FootprintCategory,
+    size_bytes: u64,
+    inactive_days: Option<u64>,
+    contains_sensitive_files: bool,
+) -> (OrphanConfidence, String) {
+    if contains_sensitive_files {
+        let base = if category == FootprintCategory::MyGames {
+            "Sauvegardes probables contenant des fichiers sensibles (base de données, clé ou coffre) — vérifiez et archivez avant nettoyage."
+        } else {
+            "Contient des fichiers sensibles (portefeuille, coffre, clé privée ou base de données) — vérification manuelle requise."
+        };
+        return (OrphanConfidence::Low, base.to_string());
+    }
+
+    if category == FootprintCategory::MyGames {
+        return match inactive_days {
+            Some(days) if days >= 30 => (
+                OrphanConfidence::Medium,
+                format!(
+                    "Sauvegardes probables d'un jeu désinstallé (dernier fichier modifié il y a {days} jours) — archivez en .zip avant nettoyage."
+                ),
+            ),
+            Some(days) => (
+                OrphanConfidence::Low,
+                format!(
+                    "Sauvegardes probables modifiées récemment (il y a {days} j) — archivez en .zip avant nettoyage."
+                ),
+            ),
+            None => (
+                OrphanConfidence::Low,
+                "Sauvegardes probables d'un jeu (date indisponible) — archivez en .zip avant nettoyage."
+                    .to_string(),
+            ),
+        };
+    }
+
+    match inactive_days {
+        Some(days) if days >= 90 && size_bytes >= HIGH_CONFIDENCE_MIN_BYTES => (
+            OrphanConfidence::High,
+            format!(
+                "Aucun programme correspondant détecté et dernier fichier modifié il y a {days} jours."
+            ),
+        ),
+        Some(days) if days >= 30 => (
+            OrphanConfidence::Medium,
+            format!(
+                "Aucun programme correspondant détecté ; dernier fichier modifié il y a {days} jours."
+            ),
+        ),
+        Some(days) => (
+            OrphanConfidence::Low,
+            format!(
+                "Fichier interne modifié récemment (il y a {days} j) — vérifier qu'il ne s'agit pas d'un outil portable."
+            ),
+        ),
+        None => (
+            OrphanConfidence::Low,
+            "Aucun programme correspondant détecté (date de modification indisponible)."
+                .to_string(),
+        ),
+    }
+}
+
 /// Scanne les dossiers `AppData`, `ProgramData` et `Documents\My Games` pour repérer les résidus orphelins
 /// probables d'applications déjà désinstallées, avec niveau de confiance et taille réelle.
 pub fn scan_orphan_leftovers(
@@ -695,13 +908,22 @@ pub fn scan_orphan_leftovers(
     let index = InstalledIndex::from_items(installed_items);
     let mut found: Vec<OrphanLeftover> = Vec::new();
     let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut cancelled = false;
 
-    for (category, _, zone_root) in roots.scan_zones() {
+    'zones: for (category, _, zone_root) in roots.scan_zones() {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
         let Ok(entries) = fs::read_dir(zone_root) else {
             continue;
         };
 
         for entry in entries.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break 'zones;
+            }
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
@@ -731,52 +953,28 @@ pub fn scan_orphan_leftovers(
                 continue;
             }
 
-            let Some(size_bytes) = compute_dir_size_bytes(Path::new(&norm_path), cancel) else {
+            let Some(stats) = inspect_orphan_dir(Path::new(&norm_path), cancel) else {
+                if cancel.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    break 'zones;
+                }
                 continue;
             };
-            if size_bytes < min_size_bytes {
+            if stats.size_bytes < min_size_bytes {
                 continue;
             }
 
-            let mtime_secs = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs());
-            let last_modified_date = mtime_secs.and_then(unix_secs_to_iso_date);
-            let inactive_days = mtime_secs.map(|m| now_secs.saturating_sub(m) / SECONDS_PER_DAY);
+            let last_modified_date = stats.newest_mtime_secs.and_then(unix_secs_to_iso_date);
+            let inactive_days = stats
+                .newest_mtime_secs
+                .map(|m| now_secs.saturating_sub(m) / SECONDS_PER_DAY);
 
-            let (confidence, reason) = match inactive_days {
-                Some(days)
-                    if days >= 90
-                        && (size_bytes >= HIGH_CONFIDENCE_MIN_BYTES
-                            || category == FootprintCategory::MyGames) =>
-                {
-                    (
-                        OrphanConfidence::High,
-                        format!(
-                            "Aucun programme correspondant détecté et inactif depuis {days} jours."
-                        ),
-                    )
-                }
-                Some(days) if days >= 30 => (
-                    OrphanConfidence::Medium,
-                    format!(
-                        "Aucun programme correspondant détecté ; dernière modification il y a {days} jours."
-                    ),
-                ),
-                Some(days) => (
-                    OrphanConfidence::Low,
-                    format!(
-                        "Modifié récemment (il y a {days} j) — vérifier qu'il ne s'agit pas d'un outil portable."
-                    ),
-                ),
-                None => (
-                    OrphanConfidence::Low,
-                    "Aucun programme correspondant détecté (date de modification indisponible)."
-                        .to_string(),
-                ),
-            };
+            let (confidence, reason) = classify_orphan_confidence(
+                category,
+                stats.size_bytes,
+                inactive_days,
+                stats.contains_sensitive_files,
+            );
 
             let id = format!(
                 "orphan:{}",
@@ -787,11 +985,13 @@ pub fn scan_orphan_leftovers(
                 name: folder_name,
                 category,
                 path: norm_path,
-                size_bytes,
+                size_bytes: stats.size_bytes,
                 last_modified_date,
                 inactive_days,
                 confidence,
                 reason,
+                probable_saves: category == FootprintCategory::MyGames,
+                contains_sensitive_files: stats.contains_sensitive_files,
             });
         }
     }
@@ -823,6 +1023,7 @@ pub fn scan_orphan_leftovers(
         total_bytes,
         high_confidence_count,
         scanned_at_ms,
+        cancelled,
     }
 }
 
@@ -879,16 +1080,134 @@ pub fn validate_orphan_target_path(
     Ok(canonical_target)
 }
 
-/// Envoie un dossier validé vers la **Corbeille Windows** via `SHFileOperationW` (`FOF_ALLOWUNDO`).
-/// Jamais de suppression définitive directe.
+/// Politique de la Corbeille Windows sur un volume (injectable dans les tests unitaires).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecycleBinPolicy {
+    pub disabled: bool,
+    pub max_capacity_bytes: Option<u64>,
+}
+
+/// Vérifie qu'un dossier de taille `folder_bytes` peut être placé dans la Corbeille
+/// sans jamais risquer une suppression définitive silencieuse.
+pub fn ensure_fits_recycle_bin(folder_bytes: u64, policy: &RecycleBinPolicy) -> Result<(), String> {
+    if policy.disabled {
+        return Err(
+            "Envoi refusé : la Corbeille Windows est désactivée sur ce lecteur (risque de suppression définitive)."
+                .to_string(),
+        );
+    }
+    if let Some(max_bytes) = policy.max_capacity_bytes
+        && folder_bytes > max_bytes
+    {
+        return Err(format!(
+            "Envoi refusé : ce dossier ({} Mo) dépasse la capacité maximale de la Corbeille sur ce lecteur ({} Mo). Archivez-le ou videz/agrandissez la Corbeille.",
+            folder_bytes / (1024 * 1024),
+            max_bytes / (1024 * 1024),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn query_recycle_bin_item_count(volume_root: &str) -> Option<i64> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+
+    let wide: Vec<u16> = OsStr::new(volume_root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut info = SHQUERYRBINFO {
+        cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+        i64Size: 0,
+        i64NumItems: 0,
+    };
+    let hr = unsafe { SHQueryRecycleBinW(wide.as_ptr(), &mut info) };
+    if hr == 0 {
+        Some(info.i64NumItems)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn read_volume_recycle_bin_policy(volume_root: &str) -> RecycleBinPolicy {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW;
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let mut policy = RecycleBinPolicy {
+        disabled: false,
+        max_capacity_bytes: None,
+    };
+
+    let wide_root: Vec<u16> = OsStr::new(volume_root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut vol_buf = [0u16; 128];
+    let ok = unsafe {
+        GetVolumeNameForVolumeMountPointW(
+            wide_root.as_ptr(),
+            vol_buf.as_mut_ptr(),
+            vol_buf.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return policy;
+    }
+
+    let len = vol_buf
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(vol_buf.len());
+    let vol_name = String::from_utf16_lossy(&vol_buf[..len]);
+    // Format attendu : `\\?\Volume{GUID}\` -> extraire `{GUID}`
+    let Some(start) = vol_name.find('{') else {
+        return policy;
+    };
+    let Some(end) = vol_name.find('}') else {
+        return policy;
+    };
+    if end <= start {
+        return policy;
+    }
+    let guid = &vol_name[start..=end];
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key_path = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\{guid}"
+    );
+    if let Ok(key) = hkcu.open_subkey(&key_path) {
+        if let Ok(nuke) = key.get_value::<u32, _>("NukeOnDelete")
+            && nuke != 0
+        {
+            policy.disabled = true;
+        }
+        if let Ok(max_mb) = key.get_value::<u32, _>("MaxCapacity")
+            && max_mb > 0
+        {
+            policy.max_capacity_bytes = Some(u64::from(max_mb) * 1024 * 1024);
+        }
+    }
+
+    policy
+}
+
+/// Envoie un dossier validé vers la **Corbeille Windows** via `SHFileOperationW` (`FOF_ALLOWUNDO | FOF_WANTNUKEWARNING`).
+/// Refuse l'opération si la Corbeille est désactivée ou trop petite pour le dossier, et vérifie après coup
+/// que le dossier a bien disparu et rejoint la Corbeille. Jamais de suppression définitive silencieuse.
 #[cfg(windows)]
 pub fn send_orphan_to_recycle_bin(target_path: &str, roots: &FootprintRoots) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::UI::Shell::{
-        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
-        SHFileOperationW,
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING,
+        SHFILEOPSTRUCTW, SHFileOperationW,
     };
 
     let canonical = validate_orphan_target_path(target_path, roots)?;
@@ -897,7 +1216,22 @@ pub fn send_orphan_to_recycle_bin(target_path: &str, roots: &FootprintRoots) -> 
         .ok_or_else(|| "Chemin canonique non UTF-8.".to_string())?;
     let clean_win_path = raw_str.strip_prefix("\\\\?\\").unwrap_or(raw_str);
 
-    // SHFileOperationW exige une liste de chaînes UTF-16 doublement terminée par NUL (\0\0)
+    // 1. Vérifier avant l'appel que la Corbeille du volume est active et suffisamment grande
+    let volume_root = if clean_win_path.len() >= 2 && clean_win_path.as_bytes()[1] == b':' {
+        format!("{}\\", &clean_win_path[..2])
+    } else {
+        return Err("Envoi refusé : impossible d'identifier le lecteur cible.".to_string());
+    };
+
+    let cancel = AtomicBool::new(false);
+    let folder_bytes = compute_dir_size_bytes(&canonical, &cancel).unwrap_or(0);
+    let policy = read_volume_recycle_bin_policy(&volume_root);
+    ensure_fits_recycle_bin(folder_bytes, &policy)?;
+
+    let before_count = query_recycle_bin_item_count(&volume_root);
+
+    // SHFileOperationW exige une liste de chaînes UTF-16 doublement terminée par NUL (\0\0).
+    // FOF_WANTNUKEWARNING surcharge FOF_NOCONFIRMATION si Windows devait détruire définitivement.
     let wide: Vec<u16> = OsStr::new(clean_win_path)
         .encode_wide()
         .chain([0u16, 0u16])
@@ -908,7 +1242,7 @@ pub fn send_orphan_to_recycle_bin(target_path: &str, roots: &FootprintRoots) -> 
         wFunc: FO_DELETE,
         pFrom: wide.as_ptr(),
         pTo: null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16,
+        fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION | FOF_SILENT) as u16,
         fAnyOperationsAborted: 0,
         hNameMappings: null_mut(),
         lpszProgressTitle: null(),
@@ -918,8 +1252,24 @@ pub fn send_orphan_to_recycle_bin(target_path: &str, roots: &FootprintRoots) -> 
     let code = unsafe { SHFileOperationW(&mut op) };
     if code != 0 || op.fAnyOperationsAborted != 0 {
         return Err(format!(
-            "Impossible d'envoyer le dossier vers la Corbeille Windows (code {code})."
+            "Envoi vers la Corbeille annulé ou impossible (code {code}). Le dossier n'a pas été supprimé définitivement."
         ));
+    }
+
+    // 2. Vérifier après coup que le dossier a bien été déplacé dans la Corbeille
+    if canonical.exists() {
+        return Err(
+            "Le dossier est toujours présent sur le disque après l'opération Corbeille."
+                .to_string(),
+        );
+    }
+    if let (Some(before), Some(after)) = (before_count, query_recycle_bin_item_count(&volume_root))
+        && after <= before
+    {
+        return Err(
+            "Avertissement : le compteur de la Corbeille n'a pas augmenté après l'opération."
+                .to_string(),
+        );
     }
 
     Ok(())
@@ -931,6 +1281,135 @@ pub fn send_orphan_to_recycle_bin(
     _roots: &FootprintRoots,
 ) -> Result<(), String> {
     Err("L'envoi vers la Corbeille Windows est uniquement pris en charge sous Windows.".to_string())
+}
+
+/// Dossier par défaut pour les archives `.zip` de sauvegarde avant nettoyage (`Documents\Mokuro-Backups`).
+pub fn default_orphan_backups_dir() -> Result<PathBuf, String> {
+    let home = env::var("USERPROFILE")
+        .or_else(|_| env::var("HOME"))
+        .map_err(|_| {
+            "Impossible de localiser le dossier Documents de l'utilisateur.".to_string()
+        })?;
+    Ok(PathBuf::from(home).join("Documents").join("Mokuro-Backups"))
+}
+
+/// Archive un dossier orphelin validé dans une archive `.zip` sûre (hors liens symboliques et
+/// plafonnée à 2 Go) avant un éventuel envoi vers la Corbeille.
+pub fn archive_orphan_to_zip(
+    target_path: &str,
+    roots: &FootprintRoots,
+    backups_dir: &Path,
+) -> Result<OrphanArchiveResult, String> {
+    let canonical = validate_orphan_target_path(target_path, roots)?;
+    let cancel = AtomicBool::new(false);
+    let total_bytes = compute_dir_size_bytes(&canonical, &cancel).unwrap_or(0);
+    if total_bytes > MAX_ARCHIVE_SOURCE_BYTES {
+        return Err(format!(
+            "Archivage refusé : le dossier dépasse le plafond de sécurité de {} Go.",
+            MAX_ARCHIVE_SOURCE_BYTES / (1024 * 1024 * 1024)
+        ));
+    }
+
+    fs::create_dir_all(backups_dir)
+        .map_err(|e| format!("Impossible de créer le dossier de sauvegarde : {e}"))?;
+
+    let raw_name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("archive");
+    let safe_name: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_name = safe_name.trim_matches('_');
+    let safe_name = if safe_name.is_empty() {
+        "archive"
+    } else {
+        safe_name
+    };
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let final_path = backups_dir.join(format!("{safe_name}-{stamp}.zip"));
+    let tmp_path = backups_dir.join(format!("{safe_name}-{stamp}.zip.tmp"));
+
+    let write_res = (|| -> Result<usize, String> {
+        let file = fs::File::create(&tmp_path)
+            .map_err(|e| format!("Impossible de créer l'archive temporaire : {e}"))?;
+        let mut zip_writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+
+        let mut queue = VecDeque::new();
+        queue.push_back((canonical.clone(), 0usize));
+        let mut files_archived = 0usize;
+
+        while let Some((dir, depth)) = queue.pop_front() {
+            let Ok(read_dir) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if should_skip_entry_metadata(&meta) {
+                    continue;
+                }
+                if meta.is_dir() && depth < ORPHAN_MAX_DEPTH {
+                    queue.push_back((path, depth + 1));
+                } else if meta.is_file() {
+                    let Ok(rel) = path.strip_prefix(&canonical) else {
+                        continue;
+                    };
+                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                    if rel_str.is_empty() || rel_str.contains("..") {
+                        continue;
+                    }
+                    zip_writer
+                        .start_file(rel_str, options)
+                        .map_err(|e| format!("Erreur d'écriture dans l'archive .zip : {e}"))?;
+                    let mut src = fs::File::open(&path)
+                        .map_err(|e| format!("Impossible de lire le fichier à archiver : {e}"))?;
+                    std::io::copy(&mut src, &mut zip_writer)
+                        .map_err(|e| format!("Erreur de copie dans l'archive .zip : {e}"))?;
+                    files_archived += 1;
+                }
+            }
+        }
+
+        let mut finished = zip_writer
+            .finish()
+            .map_err(|e| format!("Impossible de finaliser l'archive .zip : {e}"))?;
+        let _ = finished.flush();
+        Ok(files_archived)
+    })();
+
+    let files_archived = match write_res {
+        Ok(count) => count,
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+    };
+
+    fs::rename(&tmp_path, &final_path)
+        .map_err(|e| format!("Impossible de finaliser le fichier d'archive : {e}"))?;
+    let archive_bytes = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+
+    Ok(OrphanArchiveResult {
+        archive_path: final_path.to_string_lossy().to_string(),
+        files_archived,
+        archive_bytes,
+    })
 }
 
 /// Ouvre un dossier résiduel validé dans `C:\Windows\explorer.exe` sans shell.
@@ -1141,6 +1620,131 @@ mod tests {
         assert!(validate_orphan_target_path(&report.items[0].path, &roots).is_ok());
         assert!(validate_orphan_target_path(local.to_str().unwrap(), &roots).is_err());
         assert!(validate_orphan_target_path(protected.to_str().unwrap(), &roots).is_err());
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn rejects_recycle_bin_when_folder_exceeds_capacity_or_bin_disabled() {
+        let too_small = RecycleBinPolicy {
+            disabled: false,
+            max_capacity_bytes: Some(50 * 1024 * 1024),
+        };
+        assert!(ensure_fits_recycle_bin(100 * 1024 * 1024, &too_small).is_err());
+        assert!(ensure_fits_recycle_bin(10 * 1024 * 1024, &too_small).is_ok());
+
+        let disabled = RecycleBinPolicy {
+            disabled: true,
+            max_capacity_bytes: Some(1024 * 1024 * 1024),
+        };
+        assert!(ensure_fits_recycle_bin(1024, &disabled).is_err());
+    }
+
+    #[test]
+    fn caps_my_games_at_medium_and_sensitive_files_at_low() {
+        // My Games inactif depuis 400 jours et 100 Mo -> jamais High
+        let (conf_mg, reason_mg) = classify_orphan_confidence(
+            FootprintCategory::MyGames,
+            100 * 1024 * 1024,
+            Some(400),
+            false,
+        );
+        assert_eq!(conf_mg, OrphanConfidence::Medium);
+        assert!(reason_mg.to_lowercase().contains("sauvegardes probables"));
+
+        // Dossier AppData ancien et volumineux mais avec fichier sensible -> Low
+        let (conf_sens, _) = classify_orphan_confidence(
+            FootprintCategory::AppdataRoaming,
+            200 * 1024 * 1024,
+            Some(400),
+            true,
+        );
+        assert_eq!(conf_sens, OrphanConfidence::Low);
+        assert!(is_sensitive_file_name("wallet.dat"));
+        assert!(is_sensitive_file_name("passwords.kdbx"));
+        assert!(is_sensitive_file_name("client.pfx"));
+        assert!(is_sensitive_file_name("data.sqlite3"));
+        assert!(!is_sensitive_file_name("shader_cache.bin"));
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "normalize_path suppose des chemins Windows (MOK-44)"
+    )]
+    fn uses_newest_internal_file_mtime_and_archives_to_zip() {
+        let temp = unique_temp_dir("mok26_mtime_zip");
+        let local = temp.join("AppDataLocal");
+        let my_games = temp.join("MyGames");
+        let backups = temp.join("Backups");
+
+        let nested_dir = local.join("OldLookApp").join("sub").join("deep");
+        let save_dir = my_games.join("AncientRPG");
+        fs::create_dir_all(&nested_dir).unwrap();
+        fs::create_dir_all(&save_dir).unwrap();
+
+        // Fichier interne récent (maintenant) dans un sous-dossier profond
+        fs::write(nested_dir.join("active.dat"), vec![1u8; 4096]).unwrap();
+        // Sauvegarde dans My Games
+        fs::write(save_dir.join("slot1.sav"), vec![2u8; 4096]).unwrap();
+        // Dossier avec fichier sensible
+        let wallet_dir = local.join("CryptoTool");
+        fs::create_dir_all(&wallet_dir).unwrap();
+        fs::write(wallet_dir.join("wallet.dat"), vec![3u8; 4096]).unwrap();
+
+        let roots = FootprintRoots {
+            appdata_roaming: None,
+            appdata_local: Some(local),
+            program_data: None,
+            my_games: Some(my_games),
+            steam_libraries: Vec::new(),
+        };
+
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let cancel = AtomicBool::new(false);
+        let report = scan_orphan_leftovers(&[], &roots, 1024, now_secs, &cancel);
+        assert!(!report.cancelled);
+
+        let active_item = report
+            .items
+            .iter()
+            .find(|i| i.name == "OldLookApp")
+            .expect("OldLookApp détecté");
+        // Le fichier interne vient d'être écrit -> inactivité = 0 j -> jamais High
+        assert_eq!(active_item.inactive_days, Some(0));
+        assert_eq!(active_item.confidence, OrphanConfidence::Low);
+
+        let save_item = report
+            .items
+            .iter()
+            .find(|i| i.name == "AncientRPG")
+            .expect("AncientRPG détecté");
+        assert!(save_item.probable_saves);
+        assert_ne!(save_item.confidence, OrphanConfidence::High);
+
+        let wallet_item = report
+            .items
+            .iter()
+            .find(|i| i.name == "CryptoTool")
+            .expect("CryptoTool détecté");
+        assert!(wallet_item.contains_sensitive_files);
+        assert_eq!(wallet_item.confidence, OrphanConfidence::Low);
+
+        // Archivage .zip fonctionnel
+        let archived =
+            archive_orphan_to_zip(&save_item.path, &roots, &backups).expect("archive zip réussie");
+        assert_eq!(archived.files_archived, 1);
+        assert!(archived.archive_bytes > 0);
+        assert!(Path::new(&archived.archive_path).is_file());
+
+        // Annulation immédiate via drapeau partagé
+        let cancelled_flag = AtomicBool::new(true);
+        let cancelled_report = scan_orphan_leftovers(&[], &roots, 1024, now_secs, &cancelled_flag);
+        assert!(cancelled_report.cancelled);
+        assert!(cancelled_report.items.is_empty());
 
         let _ = fs::remove_dir_all(&temp);
     }

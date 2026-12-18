@@ -5,12 +5,16 @@ import { LeftoversPage } from "./LeftoversPage";
 import { clearSessionState } from "../hooks/useSessionState";
 
 const mockScanOrphans = vi.fn();
+const mockCancelOrphanScan = vi.fn();
 const mockOpenOrphan = vi.fn();
+const mockArchiveOrphan = vi.fn();
 const mockTrashOrphan = vi.fn();
 
 vi.mock("../services/inventoryService", () => ({
   scanOrphanLeftovers: () => mockScanOrphans(),
+  cancelOrphanScan: () => mockCancelOrphanScan(),
   openOrphanLocation: (...args: unknown[]) => mockOpenOrphan(...args),
+  archiveOrphanLeftover: (...args: unknown[]) => mockArchiveOrphan(...args),
   trashOrphanLeftover: (...args: unknown[]) => mockTrashOrphan(...args),
 }));
 
@@ -121,5 +125,79 @@ describe("LeftoversPage", () => {
     expect(trashButtons().map((button) => button.disabled)).toEqual([true]);
     finish[0]();
     await vi.waitFor(() => expect(screen.queryByText("ToolA")).toBeNull());
+  });
+
+  it("displays probable saves & sensitive badges, supports zip archiving and scan cancellation", async () => {
+    const user = userEvent.setup();
+    let resolveScan!: (val: unknown) => void;
+    mockScanOrphans.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveScan = resolve; }),
+    );
+    mockCancelOrphanScan.mockResolvedValueOnce(undefined);
+
+    render(<LeftoversPage />);
+    await user.click(screen.getByRole("button", { name: "Analyser les résidus" }));
+
+    const cancelBtn = await screen.findByRole("button", { name: "Annuler" });
+    await user.click(cancelBtn);
+    expect(mockCancelOrphanScan).toHaveBeenCalledTimes(1);
+
+    resolveScan({
+      items: [],
+      totalBytes: 0,
+      highConfidenceCount: 0,
+      scannedAtMs: 1,
+      cancelled: true,
+    });
+    expect(await screen.findByText("Analyse des résidus annulée.")).toBeTruthy();
+
+    mockScanOrphans.mockResolvedValueOnce({
+      items: [
+        {
+          id: "orphan:saves",
+          name: "AncientRPG",
+          category: "my_games",
+          path: "C:\\Users\\Alice\\Documents\\My Games\\AncientRPG",
+          sizeBytes: 25 * 1024 * 1024,
+          lastModifiedDate: "2025-01-01",
+          inactiveDays: 300,
+          confidence: "medium",
+          reason: "Sauvegardes probables d'un jeu désinstallé — archivez en .zip avant nettoyage.",
+          probableSaves: true,
+          containsSensitiveFiles: false,
+        },
+        {
+          id: "orphan:wallet",
+          name: "CryptoVault",
+          category: "appdata_roaming",
+          path: "C:\\Users\\Alice\\AppData\\Roaming\\CryptoVault",
+          sizeBytes: 2 * 1024 * 1024,
+          lastModifiedDate: "2024-01-01",
+          inactiveDays: 600,
+          confidence: "low",
+          reason: "Contient des fichiers sensibles — vérification manuelle requise.",
+          probableSaves: false,
+          containsSensitiveFiles: true,
+        },
+      ],
+      totalBytes: 27 * 1024 * 1024,
+      highConfidenceCount: 0,
+      scannedAtMs: 2,
+      cancelled: false,
+    });
+    mockArchiveOrphan.mockResolvedValueOnce({
+      archivePath: "C:\\Users\\Alice\\Documents\\Mokuro-Backups\\AncientRPG-123.zip",
+      filesArchived: 4,
+      archiveBytes: 512_000,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Analyser les résidus" }));
+    expect(await screen.findByText("Sauvegardes probables")).toBeTruthy();
+    expect(screen.getByText("Fichiers sensibles")).toBeTruthy();
+
+    const archiveButtons = screen.getAllByRole("button", { name: "Archiver (.zip)" });
+    await user.click(archiveButtons[0]);
+    expect(mockArchiveOrphan).toHaveBeenCalledWith("orphan:saves");
+    expect(await screen.findByText(/Archive \.zip créée pour « AncientRPG »/i)).toBeTruthy();
   });
 });
