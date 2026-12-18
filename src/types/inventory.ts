@@ -66,6 +66,8 @@ export interface OrphanLeftover {
   inactiveDays: number | null;
   confidence: OrphanConfidence;
   reason: string;
+  probableSaves?: boolean;
+  containsSensitiveFiles?: boolean;
 }
 
 export interface OrphanScanReport {
@@ -73,6 +75,13 @@ export interface OrphanScanReport {
   totalBytes: number;
   highConfidenceCount: number;
   scannedAtMs: number;
+  cancelled?: boolean;
+}
+
+export interface OrphanArchiveResult {
+  archivePath: string;
+  filesArchived: number;
+  archiveBytes: number;
 }
 
 export type SignatureStatus = "valid" | "unsigned" | "invalid" | "unavailable";

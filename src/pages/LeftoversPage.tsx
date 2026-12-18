@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   Check,
   ExternalLink,
   FolderSearch,
@@ -9,6 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
   FootprintCategory,
@@ -17,6 +19,8 @@ import type {
   OrphanScanReport,
 } from "../types/inventory";
 import {
+  archiveOrphanLeftover,
+  cancelOrphanScan,
   openOrphanLocation,
   scanOrphanLeftovers,
   trashOrphanLeftover,
@@ -67,11 +71,23 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
     setConfirmingId(null);
     try {
       const res = await scanOrphanLeftovers();
-      setReport(res);
+      if (res.cancelled) {
+        setNotice("Analyse des résidus annulée.");
+      } else {
+        setReport(res);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setScanning(false);
+    }
+  };
+
+  const handleCancelScan = async () => {
+    try {
+      await cancelOrphanScan();
+    } catch {
+      // Hors contexte Tauri
     }
   };
 
@@ -81,6 +97,23 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
       await openOrphanLocation(item.id);
     } catch (err) {
       setError(`${item.name} : ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleArchive = async (item: OrphanLeftover) => {
+    if (busyIds.has(item.id)) return;
+    setBusyIds((prev) => new Set(prev).add(item.id));
+    setError(null);
+    setNotice(null);
+    try {
+      const archived = await archiveOrphanLeftover(item.id);
+      setNotice(
+        `Archive .zip créée pour « ${item.name} » (${archived.filesArchived} fichier(s), ${formatBytes(archived.archiveBytes)}) : ${displayPath(archived.archivePath)}`,
+      );
+    } catch (err) {
+      setError(`${item.name} : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyIds((prev) => new Set([...prev].filter((id) => id !== item.id)));
     }
   };
 
@@ -145,15 +178,23 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
             </p>
           </div>
 
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={scanning || busyIds.size > 0}
-            onClick={() => void runScan()}
-          >
-            <RefreshCw className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} />
-            <span>{scanning ? "Analyse en cours…" : report ? "Relancer l'analyse" : "Analyser les résidus"}</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            {scanning ? (
+              <Button variant="secondary" size="sm" onClick={() => void handleCancelScan()}>
+                <X className="h-4 w-4" />
+                <span>Annuler</span>
+              </Button>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={scanning || busyIds.size > 0}
+              onClick={() => void runScan()}
+            >
+              <RefreshCw className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} />
+              <span>{scanning ? "Analyse en cours…" : report ? "Relancer l'analyse" : "Analyser les résidus"}</span>
+            </Button>
+          </div>
         </div>
       </Card>
 
@@ -281,6 +322,12 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                           <h3 className="text-sm font-semibold text-white">{item.name}</h3>
                           <Badge tone={conf.tone}>{conf.label}</Badge>
                           <Badge tone="sky">{CATEGORY_LABELS[item.category]}</Badge>
+                          {item.probableSaves || item.category === "my_games" ? (
+                            <Badge tone="amber">Sauvegardes probables</Badge>
+                          ) : null}
+                          {item.containsSensitiveFiles ? (
+                            <Badge tone="rose">Fichiers sensibles</Badge>
+                          ) : null}
                         </div>
                         <p className="break-all font-mono text-xs text-zinc-400">
                           {displayPath(item.path)}
@@ -305,6 +352,15 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                           <span>Ouvrir</span>
                         </Button>
                         <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => void handleArchive(item)}
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          <span>Archiver (.zip)</span>
+                        </Button>
+                        <Button
                           variant="danger"
                           size="sm"
                           disabled={isBusy}
@@ -324,8 +380,12 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                           <p>
                             Envoyer <strong>{item.name}</strong> ({formatBytes(item.sizeBytes)})
-                            vers la <strong>Corbeille Windows</strong> ? Cette action est réversible
-                            depuis la Corbeille.
+                            vers la <strong>Corbeille Windows</strong> ? Cette action est refusée
+                            si la Corbeille est désactivée ou trop petite (jamais de suppression
+                            définitive).
+                            {item.probableSaves || item.category === "my_games"
+                              ? " Sauvegardes probables : utilisez « Archiver (.zip) » avant si vous souhaitez en garder une copie."
+                              : ""}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">

@@ -8,6 +8,7 @@ import type {
   ItemFootprint,
   ItemSizeUpdate,
   MokuroSettings,
+  OrphanArchiveResult,
   OrphanScanReport,
   SizeUpdateBatch,
   UninstallFinishedEvent,
@@ -61,8 +62,16 @@ export async function scanOrphanLeftovers(): Promise<OrphanScanReport> {
   return invoke<OrphanScanReport>("scan_orphan_leftovers");
 }
 
+export async function cancelOrphanScan(): Promise<void> {
+  return invoke<void>("cancel_orphan_scan");
+}
+
 export async function openOrphanLocation(orphanId: string): Promise<void> {
   return invoke<void>("open_orphan_location", { orphanId });
+}
+
+export async function archiveOrphanLeftover(orphanId: string): Promise<OrphanArchiveResult> {
+  return invoke<OrphanArchiveResult>("archive_orphan_leftover", { orphanId });
 }
 
 export async function trashOrphanLeftover(orphanId: string): Promise<void> {
