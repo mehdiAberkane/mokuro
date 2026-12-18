@@ -963,6 +963,13 @@ async fn scan_installed_programs(
     Ok(snapshot)
 }
 
+/// Drapeaux de persistance de la fenêtre principale (MOK-62) : taille, position et état maximisé,
+/// sans `VISIBLE`, `FULLSCREEN` ni `DECORATIONS` (ne restaure jamais une fenêtre cachée ou minimisée).
+fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(ScanCoordinator::default())
@@ -971,6 +978,12 @@ pub fn run() {
         .manage(WingetUpdateStore::default())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_filename("window-state.json")
+                .with_state_flags(window_state_flags())
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             get_settings,
@@ -1007,6 +1020,18 @@ mod tests {
         assert_eq!(info.name, "mokuro");
         assert!(!info.version.is_empty());
         assert!(!info.platform.is_empty());
+    }
+
+    #[test]
+    fn window_state_flags_persist_size_position_and_maximized_only() {
+        use tauri_plugin_window_state::StateFlags;
+        let flags = window_state_flags();
+        assert!(flags.contains(StateFlags::SIZE));
+        assert!(flags.contains(StateFlags::POSITION));
+        assert!(flags.contains(StateFlags::MAXIMIZED));
+        assert!(!flags.contains(StateFlags::VISIBLE));
+        assert!(!flags.contains(StateFlags::FULLSCREEN));
+        assert!(!flags.contains(StateFlags::DECORATIONS));
     }
 
     /// Tauri refuse à l'exécution toute commande absente de `build.rs` ou des capabilities :
