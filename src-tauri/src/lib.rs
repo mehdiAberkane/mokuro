@@ -18,6 +18,7 @@ pub mod security_updates;
 pub mod settings;
 pub mod startup;
 pub mod usage;
+pub mod widget_summary;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -184,6 +185,17 @@ fn resolve_history_path(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join(HISTORY_FILE_NAME))
 }
 
+/// Dossier lu par le widget macOS (`macos-widget/MokuroWidget.entitlements`) ; `None` ailleurs.
+fn resolve_widget_dir(app: &AppHandle) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join(widget_summary::WIDGET_DIR_NAME))
+}
+
 fn resolve_settings_path(app: &AppHandle) -> Option<PathBuf> {
     app.path()
         .app_config_dir()
@@ -256,10 +268,15 @@ async fn remove_portable_dir(app: AppHandle, path: String) -> Result<MokuroSetti
 async fn set_privacy_mode(app: AppHandle, enabled: bool) -> Result<MokuroSettings, String> {
     let settings_path = resolve_settings_path(&app)
         .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    let widget_dir = resolve_widget_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let mut current = MokuroSettings::load_from_path(&settings_path);
         current.privacy_mode = enabled;
         current.save_to_path(&settings_path)?;
+        // Les noms disparaissent du widget tout de suite ; ils reviennent au prochain scan.
+        if enabled && let Some(dir) = widget_dir.as_deref() {
+            widget_summary::hide_names(dir)?;
+        }
         Ok(current)
     })
     .await
@@ -662,6 +679,7 @@ async fn verify_item_signature(
 
 #[tauri::command]
 async fn check_package_updates(
+    app: AppHandle,
     store: State<'_, InventoryStore>,
     package_store: State<'_, PackageUpdateStore>,
 ) -> Result<PackageUpdatesReport, String> {
@@ -673,6 +691,14 @@ async fn check_package_updates(
     .map_err(|err| format!("Échec de la vérification des mises à jour : {err}"))?;
 
     package_store.replace_all(&report.updates);
+    if let Some(dir) = resolve_widget_dir(&app) {
+        let count = report.manager_available.then_some(report.updates.len());
+        if let Err(err) = widget_summary::record_updates_available(&dir, count)
+            && cfg!(debug_assertions)
+        {
+            eprintln!("[mokuro] {err}");
+        }
+    }
     Ok(report)
 }
 
@@ -923,29 +949,59 @@ async fn get_scan_history_snapshot(
         .map_err(|err| format!("Lecture de l'historique : {err}"))
 }
 
-/// Enregistre l'instantané d'un scan terminé, avec les tailles mesurées pendant le scan.
-fn record_scan_history(
-    path: Option<&Path>,
-    mut snapshot: history::HistorySnapshot,
-    measured: Vec<(String, u64, SizeSource)>,
-) {
-    let Some(path) = path else {
-        return;
-    };
-    let by_id: HashMap<String, (u64, SizeSource)> = measured
-        .into_iter()
-        .map(|(id, size, source)| (id, (size, source)))
-        .collect();
-    for item in &mut snapshot.items {
-        if let Some((size, source)) = by_id.get(&item.id) {
-            item.size_bytes = Some(*size);
-            item.size_source = *source;
+/// Fin d'un scan : historique et résumé du widget macOS, avec les tailles mesurées pendant le scan.
+struct ScanOutputs {
+    history_path: Option<PathBuf>,
+    /// `Some` sur macOS seulement : le widget n'existe pas ailleurs.
+    widget_dir: Option<PathBuf>,
+    settings_path: Option<PathBuf>,
+}
+
+impl ScanOutputs {
+    fn resolve(app: &AppHandle) -> Self {
+        Self {
+            history_path: resolve_history_path(app),
+            widget_dir: resolve_widget_dir(app),
+            settings_path: resolve_settings_path(app),
         }
     }
-    if let Err(err) = history::record(path, snapshot)
-        && cfg!(debug_assertions)
-    {
-        eprintln!("[mokuro] {err}");
+
+    fn record(
+        &self,
+        mut snapshot: history::HistorySnapshot,
+        measured: Vec<(String, u64, SizeSource)>,
+    ) {
+        let by_id: HashMap<String, (u64, SizeSource)> = measured
+            .into_iter()
+            .map(|(id, size, source)| (id, (size, source)))
+            .collect();
+        for item in &mut snapshot.items {
+            if let Some((size, source)) = by_id.get(&item.id) {
+                item.size_bytes = Some(*size);
+                item.size_source = *source;
+            }
+        }
+
+        if let Some(dir) = self.widget_dir.as_deref() {
+            let privacy_mode = self
+                .settings_path
+                .as_deref()
+                .map(MokuroSettings::load_from_path)
+                .unwrap_or_default()
+                .privacy_mode;
+            if let Err(err) = widget_summary::record_scan(dir, &snapshot, privacy_mode)
+                && cfg!(debug_assertions)
+            {
+                eprintln!("[mokuro] {err}");
+            }
+        }
+
+        if let Some(path) = self.history_path.as_deref()
+            && let Err(err) = history::record(path, snapshot)
+            && cfg!(debug_assertions)
+        {
+            eprintln!("[mokuro] {err}");
+        }
     }
 }
 
@@ -1056,7 +1112,7 @@ async fn scan_installed_programs(
 
     store.replace_all(&snapshot.items);
     let (targets, shared) = size_targets;
-    let history_path = resolve_history_path(&app);
+    let scan_outputs = ScanOutputs::resolve(&app);
     let history_snapshot = history::HistorySnapshot::from_inventory(&snapshot);
 
     if let Some((icon_dir, icon_index_path)) = icon_cache_paths_for_bg {
@@ -1173,8 +1229,7 @@ async fn scan_installed_programs(
 
             // Un scan interrompu n'a pas de tailles complètes : il n'entre pas dans l'historique.
             if !cancel_flag.load(Ordering::Relaxed) {
-                record_scan_history(
-                    history_path.as_deref(),
+                scan_outputs.record(
                     history_snapshot,
                     measured_sizes.into_inner().unwrap_or_default(),
                 );
@@ -1182,7 +1237,7 @@ async fn scan_installed_programs(
         });
     } else {
         tauri::async_runtime::spawn_blocking(move || {
-            record_scan_history(history_path.as_deref(), history_snapshot, Vec::new());
+            scan_outputs.record(history_snapshot, Vec::new());
         });
         let _ = app.emit(
             SIZE_EVENT_NAME,

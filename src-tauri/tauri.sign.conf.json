@@ -1,6 +1,7 @@
 {
   "build": {
-    "beforeBuildCommand": null
+    "beforeBuildCommand": null,
+    "beforeBundleCommand": null
   },
   "bundle": {
     "createUpdaterArtifacts": true

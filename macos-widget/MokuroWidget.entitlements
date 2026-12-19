@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Obligatoire pour une extension WidgetKit. -->
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <!-- Seul accès hors du conteneur : le résumé écrit par Mokuro, en lecture seule. -->
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+  <array>
+    <string>/Library/Application Support/com.mokuro.app/widget/</string>
+  </array>
+</dict>
+</plist>
