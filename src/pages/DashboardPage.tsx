@@ -21,6 +21,7 @@ interface DashboardPageProps {
   scanState: ScanState;
   sizeProgress: SizeScanProgress;
   searchQuery: string;
+  onSearchChange?: (value: string) => void;
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
   onRequestUninstall?: (item: InstalledItem) => void;
@@ -34,6 +35,7 @@ export function DashboardPage({
   scanState,
   sizeProgress,
   searchQuery,
+  onSearchChange,
   selectedItemId,
   onSelectItem,
   onRequestUninstall,
@@ -251,6 +253,7 @@ export function DashboardPage({
         <InventoryExplorer
           items={items}
           searchQuery={searchQuery}
+          onSearchChange={onSearchChange}
           freezeOrder={sizeProgress.active}
           selectedItemId={selectedItemId}
           onSelectItem={onSelectItem}

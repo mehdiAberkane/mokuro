@@ -665,6 +665,7 @@ export default function App() {
             scanState={scanState}
             sizeProgress={sizeProgress}
             searchQuery={deferredSearchQuery}
+            onSearchChange={setSearchQuery}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
@@ -675,6 +676,7 @@ export default function App() {
           <ProgramsPage
             items={programs}
             searchQuery={deferredSearchQuery}
+            onSearchChange={setSearchQuery}
             freezeOrder={sizeProgress.active}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
@@ -686,6 +688,7 @@ export default function App() {
           <GamesPage
             items={games}
             searchQuery={deferredSearchQuery}
+            onSearchChange={setSearchQuery}
             freezeOrder={sizeProgress.active}
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}

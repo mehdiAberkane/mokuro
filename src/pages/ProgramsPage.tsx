@@ -4,6 +4,7 @@ import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
 interface ProgramsPageProps {
   items: InstalledItem[];
   searchQuery: string;
+  onSearchChange?: (value: string) => void;
   freezeOrder?: boolean;
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
@@ -13,6 +14,7 @@ interface ProgramsPageProps {
 export function ProgramsPage({
   items,
   searchQuery,
+  onSearchChange,
   freezeOrder,
   selectedItemId,
   onSelectItem,
@@ -23,6 +25,7 @@ export function ProgramsPage({
       <InventoryExplorer
         items={items}
         searchQuery={searchQuery}
+        onSearchChange={onSearchChange}
         freezeOrder={freezeOrder}
         lockedKind="program"
         selectedItemId={selectedItemId}
