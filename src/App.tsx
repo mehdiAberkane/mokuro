@@ -4,6 +4,7 @@ import type { PageId } from "./types/navigation";
 import type {
   AppInfo,
   DriveVolumeInfo,
+  HistorySnapshot,
   InstalledItem,
   ItemIconUpdate,
   ItemSizeUpdate,
@@ -15,16 +16,19 @@ import {
   exportAnonymizedInventory,
   fetchAppInfo,
   getCachedInventory,
+  getScanHistorySnapshot,
   getSettings,
   listenIconUpdates,
   listenSizeUpdates,
   listenUninstallFinished,
+  listScanHistory,
   removePortableDir,
   scanInstalledPrograms,
   setPrivacyMode,
 } from "./services/inventoryService";
 import { anonymizeInstalledItem, anonymizeInstalledItems } from "./utils/privacy";
 import { createUpdateBatcher } from "./utils/updateBatcher";
+import { newItemIds, previousScan } from "./utils/scanHistory";
 import { clearSessionState } from "./hooks/useSessionState";
 import {
   INITIAL_UPDATE_STATE,
@@ -46,6 +50,7 @@ import { LeftoversPage as LeftoversPageView } from "./pages/LeftoversPage";
 import { UpdatesPage as UpdatesPageView } from "./pages/UpdatesPage";
 import { ReinstallPackPage as ReinstallPackPageView } from "./pages/ReinstallPackPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { EvolutionPage } from "./pages/EvolutionPage";
 
 // Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
 // que si leurs propres données changent.
@@ -108,6 +113,8 @@ export default function App() {
   const [scanDurationMs, setScanDurationMs] = useState<number | null>(null);
   const [scanState, setScanState] = useState<ScanState>("idle");
   const [scanError, setScanError] = useState<string | null>(null);
+  // Scan précédent enregistré dans l'historique : sert à repérer les éléments nouveaux.
+  const [previousSnapshot, setPreviousSnapshot] = useState<HistorySnapshot | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
   const [privacyMode, setPrivacyModeState] = useState(false);
@@ -419,10 +426,33 @@ export default function App() {
     };
   }, [runScan, checkForUpdates]);
 
-  const displayItems = useMemo(
-    () => (privacyMode ? anonymizeInstalledItems(items) : items),
-    [items, privacyMode],
-  );
+  useEffect(() => {
+    if (scannedAtMs === null) return;
+    let active = true;
+    listScanHistory()
+      .then((history) => {
+        const previous = previousScan(history, scannedAtMs);
+        return previous === null ? null : getScanHistorySnapshot(previous);
+      })
+      .then((snapshot) => {
+        if (active) setPreviousSnapshot(snapshot);
+      })
+      .catch(() => {
+        // Historique illisible ou hors contexte Tauri : pas de pastille « Nouveau ».
+      });
+    return () => {
+      active = false;
+    };
+  }, [scannedAtMs]);
+
+  const displayItems = useMemo(() => {
+    const visible = privacyMode ? anonymizeInstalledItems(items) : items;
+    const fresh = previousSnapshot ? newItemIds(visible, previousSnapshot) : null;
+    if (!fresh || fresh.size === 0) return visible;
+    return visible.map((item) =>
+      fresh.has(item.id) ? { ...item, isNewSinceLastScan: true } : item,
+    );
+  }, [items, privacyMode, previousSnapshot]);
   const programs = useMemo(
     () => displayItems.filter((item) => item.kind === "program"),
     [displayItems],
@@ -571,6 +601,8 @@ export default function App() {
             onSelectItem={handleSelectItem}
           />
         );
+      case "evolution":
+        return <EvolutionPage scannedAtMs={scannedAtMs} />;
       case "leftovers":
         return <LeftoversPage privacyMode={privacyMode} />;
       case "updates":

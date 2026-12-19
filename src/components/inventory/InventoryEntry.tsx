@@ -105,8 +105,15 @@ export const InventoryTableRow = memo(function InventoryTableRow({
         <div className="flex items-center gap-3 min-w-0">
           <ItemIcon item={item} size="md" />
           <div className="min-w-0">
-            <div className="truncate font-medium text-zinc-100" title={item.name}>
-              {item.name}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium text-zinc-100" title={item.name}>
+                {item.name}
+              </span>
+              {item.isNewSinceLastScan ? (
+              <Badge tone="sky" className="shrink-0">
+                Nouveau
+              </Badge>
+            ) : null}
             </div>
             <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500">
               <span className="truncate">{item.publisher ?? item.installLocation ?? "—"}</span>
@@ -234,6 +241,11 @@ export const InventoryGridCard = memo(function InventoryGridCard({
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+{item.isNewSinceLastScan ? (
+            <Badge tone="sky" className="shrink-0">
+              Nouveau
+            </Badge>
+          ) : null}
           {item.startupImpact === "active" ? (
             <Badge tone="amber" className="gap-1">
               <Zap className="h-3 w-3" />

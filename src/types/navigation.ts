@@ -3,6 +3,7 @@ export type PageId =
   | "programs"
   | "games"
   | "storage"
+  | "evolution"
   | "leftovers"
   | "updates"
   | "reinstall"
@@ -39,6 +40,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Stockage",
     title: "Analyse du stockage",
     subtitle: "Répartition de l'espace disque par lecteur, catégorie et volume",
+  },
+  evolution: {
+    id: "evolution",
+    label: "Évolution",
+    title: "Évolution de l'inventaire",
+    subtitle: "Ce qui a été installé, retiré, mis à jour ou a grossi entre deux scans",
   },
   leftovers: {
     id: "leftovers",

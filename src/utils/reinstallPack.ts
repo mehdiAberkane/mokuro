@@ -133,7 +133,7 @@ export function normalizeCompareKey(raw: string): string {
   return parts.join("");
 }
 
-function normalizeVersionForCompare(version: string | null | undefined): string | null {
+export function normalizeVersionForCompare(version: string | null | undefined): string | null {
   if (!version) return null;
   const cleaned = version.trim().replace(/^v(?=\d)/i, "");
   return cleaned.length > 0 ? cleaned : null;

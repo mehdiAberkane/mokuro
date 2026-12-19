@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { clearSessionState } from "./hooks/useSessionState";
-import type { InstalledItem, InventorySnapshot, SizeUpdateBatch } from "./types/inventory";
+import type {
+  HistorySnapshot,
+  HistorySummary,
+  InstalledItem,
+  InventorySnapshot,
+  SizeUpdateBatch,
+} from "./types/inventory";
 
 interface PendingScan {
   scanId: number;
@@ -13,6 +19,10 @@ interface PendingScan {
 
 const scans: PendingScan[] = [];
 const mockSetPrivacyMode = vi.fn((_enabled: boolean) => Promise.resolve());
+const mockListScanHistory = vi.fn(() => Promise.resolve([] as HistorySummary[]));
+const mockGetScanHistorySnapshot = vi.fn(
+  (_at: number): Promise<HistorySnapshot | null> => Promise.resolve(null),
+);
 let emitSizes: (batch: SizeUpdateBatch) => void = () => {};
 let emitUninstallFinished: () => void = () => {};
 
@@ -32,6 +42,8 @@ vi.mock("./services/inventoryService", () => ({
     return Promise.resolve(() => {});
   },
   setPrivacyMode: (enabled: boolean) => mockSetPrivacyMode(enabled),
+  listScanHistory: () => mockListScanHistory(),
+  getScanHistorySnapshot: (at: number) => mockGetScanHistorySnapshot(at),
 }));
 
 vi.mock("./services/updaterService", async (importOriginal) => ({
@@ -124,5 +136,18 @@ describe("App", () => {
 
     await userEvent.setup().click(screen.getByRole("button", { name: /Capture/ }));
     expect(mockSetPrivacyMode.mock.calls).toEqual([[true]]);
+  });
+
+  it("marks items absent from the previous recorded scan as new", async () => {
+    mockListScanHistory.mockResolvedValue([
+      { scannedAtMs: 0, itemCount: 1, totalBytes: 0, bytesByDrive: {}, gamesBytes: 0, programsBytes: 0, storeBytes: 0 },
+    ]);
+    mockGetScanHistorySnapshot.mockResolvedValue({ scannedAtMs: 0, items: [] });
+    await act(async () => scans[0].resolve(snapshot("Outil neuf")));
+    const nav = screen.getByRole("navigation", { name: "Navigation principale" });
+    await userEvent.setup().click(within(nav).getByRole("button", { name: /Logiciels/ }));
+
+    expect(await screen.findByText("Nouveau")).toBeTruthy();
+    expect(mockGetScanHistorySnapshot).toHaveBeenCalledWith(0);
   });
 });

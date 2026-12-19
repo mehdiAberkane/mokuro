@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-scan-history-snapshot"
+description = "Enables the get_scan_history_snapshot command without any pre-configured scope."
+commands.allow = ["get_scan_history_snapshot"]
+
+[[permission]]
+identifier = "deny-get-scan-history-snapshot"
+description = "Denies the get_scan_history_snapshot command without any pre-configured scope."
+commands.deny = ["get_scan_history_snapshot"]

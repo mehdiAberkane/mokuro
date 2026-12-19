@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
   AuthenticodeInfo,
+  HistorySnapshot,
+  HistorySummary,
   IconUpdateBatch,
   InventorySnapshot,
   ItemFootprint,
@@ -130,4 +132,15 @@ export async function listenUninstallFinished(
   return listen<UninstallFinishedEvent>("inventory:uninstall-finished", (event) => {
     handler(event.payload);
   });
+}
+
+/** Résumés des scans enregistrés, du plus ancien au plus récent. */
+export async function listScanHistory(): Promise<HistorySummary[]> {
+  return invoke<HistorySummary[]>("list_scan_history");
+}
+
+export async function getScanHistorySnapshot(
+  scannedAtMs: number,
+): Promise<HistorySnapshot | null> {
+  return invoke<HistorySnapshot | null>("get_scan_history_snapshot", { scannedAtMs });
 }
