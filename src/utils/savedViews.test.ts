@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
   MAX_SAVED_VIEWS,
-  SAVED_VIEWS_STORAGE_KEY,
+  SAVED_VIEWS_STORAGE_SLOT,
   parseSavedView,
   resetSavedViewsCache,
   sameViewState,
@@ -58,11 +58,11 @@ describe("savedViews", () => {
     expect(reloaded.result.current.views.map((v) => v.name)).toEqual(["gros JEUX"]);
 
     act(() => reloaded.result.current.remove(reloaded.result.current.views[0].id));
-    expect(JSON.parse(localStorage.getItem(SAVED_VIEWS_STORAGE_KEY)!)).toEqual([]);
+    expect(JSON.parse(localStorage.getItem(SAVED_VIEWS_STORAGE_SLOT)!)).toEqual([]);
   });
 
   it("ignores an unreadable store and caps the number of views", () => {
-    localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, "{not json");
+    localStorage.setItem(SAVED_VIEWS_STORAGE_SLOT, "{not json");
     const hook = renderHook(() => useSavedViews("all"));
     expect(hook.result.current.views).toEqual([]);
     act(() => {

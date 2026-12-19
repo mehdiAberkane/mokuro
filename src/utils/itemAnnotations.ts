@@ -9,7 +9,7 @@ export interface ItemAnnotation {
 
 export type ItemAnnotations = Record<string, ItemAnnotation>;
 
-export const ITEM_ANNOTATIONS_STORAGE_KEY = "mokuro.itemAnnotations.v1";
+export const ITEM_ANNOTATIONS_STORAGE_SLOT = "mokuro.itemAnnotations.v1";
 export const SUGGESTED_TAGS = ["À garder", "Licence payée", "À réinstaller"] as const;
 export const KEEP_TAG = SUGGESTED_TAGS[0];
 export const MAX_NOTE_LENGTH = 1000;
@@ -55,7 +55,7 @@ export function parseAnnotations(raw: unknown): ItemAnnotations {
   return result;
 }
 
-const store = createLocalStore(ITEM_ANNOTATIONS_STORAGE_KEY, parseAnnotations);
+const store = createLocalStore(ITEM_ANNOTATIONS_STORAGE_SLOT, parseAnnotations);
 
 /** Oublie le cache en mémoire (tests). */
 export const resetItemAnnotationsCache = store.reset;

@@ -31,7 +31,7 @@ export interface SavedView {
   state: ViewState;
 }
 
-export const SAVED_VIEWS_STORAGE_KEY = "mokuro.savedViews.v1";
+export const SAVED_VIEWS_STORAGE_SLOT = "mokuro.savedViews.v1";
 export const MAX_SAVED_VIEWS = 30;
 export const MAX_VIEW_NAME_LENGTH = 60;
 const MAX_TEXT_LENGTH = 200;
@@ -78,7 +78,7 @@ export function parseSavedView(raw: unknown): SavedView | null {
   return { id: v.id, name, scope, state: state as ViewState };
 }
 
-const store = createLocalStore<SavedView[]>(SAVED_VIEWS_STORAGE_KEY, (parsed) =>
+const store = createLocalStore<SavedView[]>(SAVED_VIEWS_STORAGE_SLOT, (parsed) =>
   Array.isArray(parsed)
     ? parsed
         .map(parseSavedView)

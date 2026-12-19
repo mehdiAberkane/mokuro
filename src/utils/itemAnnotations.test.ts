@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
-  ITEM_ANNOTATIONS_STORAGE_KEY,
+  ITEM_ANNOTATIONS_STORAGE_SLOT,
   MAX_TAGS_PER_ITEM,
   normalizeAnnotation,
   parseAnnotations,
@@ -47,6 +47,6 @@ describe("itemAnnotations", () => {
     act(() => toggleItemTag("steam:1", "licence PAYÉE"));
     act(() => setItemNote("steam:1", ""));
     expect(result.current.annotation).toBeUndefined();
-    expect(JSON.parse(localStorage.getItem(ITEM_ANNOTATIONS_STORAGE_KEY)!)).toEqual({});
+    expect(JSON.parse(localStorage.getItem(ITEM_ANNOTATIONS_STORAGE_SLOT)!)).toEqual({});
   });
 });
