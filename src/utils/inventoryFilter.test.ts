@@ -127,6 +127,32 @@ describe("inventoryFilter", () => {
     expect(stats.topHeaviest[0].id).toBe("steam:900100");
   });
 
+  it("offers and applies a Mac App Store source filter for macOS items", () => {
+    const macItems: InstalledItem[] = [
+      {
+        ...SYNTHETIC_ITEMS[0],
+        id: "mac:com.store.app",
+        name: "Store App",
+        source: "mac_app_store",
+        installLocation: "/Applications/Store App.app",
+        drive: "/",
+      },
+      {
+        ...SYNTHETIC_ITEMS[0],
+        id: "mac:com.web.app",
+        name: "Web App",
+        source: "mac_app",
+        installLocation: "/Applications/Web App.app",
+        drive: "/",
+      },
+    ];
+    const facets = extractFilterFacets(macItems);
+    expect(facets.sources).toEqual(["mac_app", "mac_app_store"]);
+    expect(facets.drives).toEqual(["/"]);
+    const onlyStore = filterAndSortItems(macItems, { ...DEFAULT_FILTER, source: "mac_app_store" });
+    expect(onlyStore.map((item) => item.id)).toEqual(["mac:com.store.app"]);
+  });
+
   it("filters by recent, dormant and never-detected usage activity", () => {
     const nowMs = Date.UTC(2026, 11, 2); // 2026-12-02
     const itemsWithDormant: InstalledItem[] = [
