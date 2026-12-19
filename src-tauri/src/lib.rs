@@ -643,12 +643,15 @@ async fn measure_item_size_full(
 #[tauri::command]
 async fn verify_item_signature(
     item_id: String,
+    online: Option<bool>,
     store: State<'_, InventoryStore>,
 ) -> Result<AuthenticodeInfo, String> {
+    // Par défaut, aucune requête réseau : la révocation n'est lue que dans le cache de Windows.
+    let online = online.unwrap_or(false);
     let item = store
         .get(&item_id)
         .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || verify_item_authenticode(&item))
+    tauri::async_runtime::spawn_blocking(move || verify_item_authenticode(&item, online))
         .await
         .map_err(|err| format!("Échec de vérification de la signature Authenticode : {err}"))
 }

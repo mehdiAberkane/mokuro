@@ -103,8 +103,12 @@ export async function measureItemSizeFull(itemId: string): Promise<ItemSizeUpdat
   return invoke<ItemSizeUpdate>("measure_item_size_full", { itemId });
 }
 
-export async function verifyItemSignature(itemId: string): Promise<AuthenticodeInfo> {
-  return invoke<AuthenticodeInfo>("verify_item_signature", { itemId });
+/** `online` autorise Windows à télécharger les listes de révocation (sinon cache seulement). */
+export async function verifyItemSignature(
+  itemId: string,
+  online = false,
+): Promise<AuthenticodeInfo> {
+  return invoke<AuthenticodeInfo>("verify_item_signature", { itemId, online });
 }
 
 export async function checkWingetUpdates(): Promise<WingetUpdatesReport> {

@@ -27,3 +27,14 @@ export function loadItemDetail<T>(
   });
   return request;
 }
+
+/** Remplace un résultat gardé (par exemple après une vérification en ligne demandée). */
+export function storeItemDetail<T>(
+  kind: "footprint" | "signature" | "saves",
+  scanId: number | null,
+  itemId: string,
+  value: T,
+): void {
+  if (scanId === null || scanId !== currentScanId) return;
+  results.set(`${kind}:${itemId}`, Promise.resolve(value));
+}

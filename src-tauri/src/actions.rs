@@ -204,8 +204,8 @@ fn is_in_user_writable_dir(path: &str) -> bool {
 
 #[cfg(windows)]
 fn signature_of(path: &str) -> (SignatureStatus, Option<String>) {
-    let (status, signer, _) = crate::security_updates::verify_file_authenticode(Path::new(path));
-    (status, signer)
+    let signature = crate::security_updates::verify_file_authenticode(Path::new(path), false);
+    (signature.status, signature.signer)
 }
 
 #[cfg(not(windows))]
