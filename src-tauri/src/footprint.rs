@@ -326,7 +326,7 @@ const PROTECTED_DIR_NAMES: &[&str] = &[
     "application data",
 ];
 
-const GENERIC_TOKENS: &[&str] = &[
+pub(crate) const GENERIC_TOKENS: &[&str] = &[
     "app",
     "apps",
     "bin",
@@ -403,7 +403,7 @@ pub fn normalize_match_key(raw: &str) -> String {
     cleaned
 }
 
-fn is_protected_folder_name(folder_name: &str) -> bool {
+pub(crate) fn is_protected_folder_name(folder_name: &str) -> bool {
     let trimmed = folder_name.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('.')
@@ -738,15 +738,15 @@ pub fn is_sensitive_file_name(file_name: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Default)]
-struct OrphanDirStats {
-    size_bytes: u64,
-    newest_mtime_secs: Option<u64>,
-    contains_sensitive_files: bool,
+pub(crate) struct OrphanDirStats {
+    pub(crate) size_bytes: u64,
+    pub(crate) newest_mtime_secs: Option<u64>,
+    pub(crate) contains_sensitive_files: bool,
 }
 
 /// Parcourt un dossier candidat en une seule passe : calcule sa taille réelle, relève la date
 /// du fichier le plus récent (évite le biais du `mtime` racine NTFS) et détecte les fichiers sensibles.
-fn inspect_orphan_dir(root: &Path, cancel: &AtomicBool) -> Option<OrphanDirStats> {
+pub(crate) fn inspect_orphan_dir(root: &Path, cancel: &AtomicBool) -> Option<OrphanDirStats> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }

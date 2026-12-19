@@ -9,6 +9,7 @@ pub mod icons;
 pub mod models;
 pub mod privacy;
 pub mod reinstall_pack;
+pub mod saves;
 pub mod scanners;
 pub mod security_updates;
 pub mod settings;
@@ -388,6 +389,23 @@ async fn get_item_footprint(
     })
     .await
     .map_err(|err| format!("Échec du calcul de l'empreinte disque : {err}"))
+}
+
+/// Sauvegardes probables d'un jeu de l'inventaire courant (lecture seule, résolu par ID).
+#[tauri::command]
+async fn get_game_saves(
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<saves::GameSaves, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = saves::SaveRoots::detect_system();
+        saves::find_game_saves(&item, &roots, &AtomicBool::new(false))
+    })
+    .await
+    .map_err(|err| format!("Échec de la recherche des sauvegardes : {err}"))
 }
 
 #[tauri::command]
@@ -1116,6 +1134,7 @@ pub fn run() {
             inspect_item_uninstall,
             execute_item_uninstall,
             get_item_footprint,
+            get_game_saves,
             scan_orphan_leftovers,
             cancel_orphan_scan,
             open_orphan_location,

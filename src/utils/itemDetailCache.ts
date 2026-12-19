@@ -6,7 +6,7 @@ let currentScanId: number | null = null;
 const results = new Map<string, Promise<unknown>>();
 
 export function loadItemDetail<T>(
-  kind: "footprint" | "signature",
+  kind: "footprint" | "signature" | "saves",
   scanId: number | null,
   itemId: string,
   load: (itemId: string) => Promise<T>,

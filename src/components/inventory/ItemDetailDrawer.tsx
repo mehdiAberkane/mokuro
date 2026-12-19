@@ -28,6 +28,7 @@ import type {
   UninstallPlan,
 } from "../../types/inventory";
 import { ItemNotesSection } from "./ItemNotesSection";
+import { GameSavesSection } from "./GameSavesSection";
 import {
   executeItemUninstall,
   getItemFootprint,
@@ -433,6 +434,10 @@ export function ItemDetailDrawer({
           ) : null}
 
           <ItemNotesSection itemId={item.id} />
+
+          {item.kind === "game" ? (
+            <GameSavesSection itemId={item.id} scanId={scanId} displayText={displayText} />
+          ) : null}
 
           {/* Storage & Size */}
           <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">

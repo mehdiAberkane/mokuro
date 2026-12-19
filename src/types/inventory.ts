@@ -56,6 +56,33 @@ export interface ItemFootprint {
 
 export type OrphanConfidence = "high" | "medium" | "low";
 
+export type SaveLocation =
+  | "my_games"
+  | "saved_games"
+  | "appdata_local_low"
+  | "appdata_roaming"
+  | "steam_userdata";
+
+export interface SaveFolder {
+  location: SaveLocation;
+  label: string;
+  path: string;
+  sizeBytes: number;
+  lastModifiedDate: string | null;
+  /** Sûreté de la correspondance entre le dossier et le jeu. */
+  confidence: OrphanConfidence;
+  reason: string;
+  containsSensitiveFiles: boolean;
+}
+
+export interface GameSaves {
+  itemId: string;
+  folders: SaveFolder[];
+  totalBytes: number;
+  /** `true` si Steam synchronise ce jeu en ligne ; `null` si inconnu. */
+  steamCloud: boolean | null;
+}
+
 export interface OrphanLeftover {
   id: string;
   name: string;
