@@ -1,5 +1,7 @@
 import type { InstalledItem, ItemKind } from "../types/inventory";
 import { compareText } from "./collator";
+import { normalizeAnnotation, type ItemAnnotations } from "./itemAnnotations";
+import { anonymizePathText } from "./privacy";
 
 export const WINGET_SCHEMA_URL = "https://aka.ms/winget-packages.schema.2.0.json";
 export const MOKURO_PACK_FORMAT = "mokuro-reinstall-pack" as const;
@@ -16,6 +18,10 @@ export interface MokuroPackItem {
   source: string | null;
   wingetId: string | null;
   steamAppId: number | null;
+  /** Note personnelle, chemins de profil masqués. Absente si vide. */
+  note?: string;
+  /** Étiquettes personnelles. Absentes si aucune. */
+  tags?: string[];
 }
 
 export interface MokuroPackManifest {
@@ -146,7 +152,10 @@ export function normalizeVersionForCompare(version: string | null | undefined): 
 export function toMokuroPackItem(
   item: InstalledItem,
   wingetByItemId: Record<string, string>,
+  annotations: ItemAnnotations = {},
 ): MokuroPackItem {
+  const annotation = annotations[item.id];
+  const note = annotation?.note.trim() ? anonymizePathText(annotation.note.trim()) : null;
   const rawWinget = wingetByItemId[item.id];
   const wingetId = rawWinget && isValidWingetId(rawWinget) ? rawWinget.trim() : null;
   return {
@@ -157,6 +166,8 @@ export function toMokuroPackItem(
     source: item.source,
     wingetId,
     steamAppId: item.steamAppId ?? null,
+    ...(note ? { note } : {}),
+    ...(annotation?.tags.length ? { tags: [...annotation.tags] } : {}),
   };
 }
 
@@ -168,10 +179,11 @@ export function buildMokuroPackManifest(
   wingetByItemId: Record<string, string>,
   label = "Pack PC Mokuro",
   now: Date = new Date(),
+  annotations: ItemAnnotations = {},
 ): MokuroPackManifest {
   const sanitizedLabel = label.trim().slice(0, 80) || "Pack PC Mokuro";
   const items = selectedItems
-    .map((item) => toMokuroPackItem(item, wingetByItemId))
+    .map((item) => toMokuroPackItem(item, wingetByItemId, annotations))
     .sort((a, b) => compareText(a.name, b.name));
 
   return {
@@ -296,6 +308,16 @@ export function stableRowKeys<T extends object>(
  * 2. Un export d'inventaire anonymisé Mokuro (`{ items: [...] }`),
  * 3. Un manifeste officiel `winget export` / `winget import` (`{ Sources: [...] }`).
  */
+/** Note et étiquettes d'une entrée importée, validées comme celles saisies ici. */
+function annotationFields(entry: Record<string, unknown>): Pick<MokuroPackItem, "note" | "tags"> {
+  const annotation = normalizeAnnotation({ note: entry.note, tags: entry.tags });
+  if (!annotation) return {};
+  return {
+    ...(annotation.note.trim() ? { note: annotation.note.trim() } : {}),
+    ...(annotation.tags.length ? { tags: annotation.tags } : {}),
+  };
+}
+
 export function parseImportedManifest(rawJson: string): ImportedManifest {
   assertImportSize(rawJson.length);
 
@@ -341,6 +363,7 @@ export function parseImportedManifest(rawJson: string): ImportedManifest {
         source: asNonEmptyString(entry.source),
         wingetId,
         steamAppId,
+        ...annotationFields(entry),
       });
     }
 
