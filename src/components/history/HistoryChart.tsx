@@ -34,7 +34,7 @@ function buildSeries(summaries: readonly HistorySummary[], mode: HistoryChartMod
   const drives = [...new Set(summaries.flatMap((s) => Object.keys(s.bytesByDrive)))].sort();
   return drives.map((drive, index) => ({
     key: drive,
-    label: drive === "?" ? "Lecteur inconnu" : drive,
+    label: drive === "?" ? "Volume inconnu" : drive,
     color: PALETTE[index % PALETTE.length],
     values: summaries.map((s) => s.bytesByDrive[drive] ?? 0),
   }));
@@ -67,7 +67,7 @@ export function HistoryChart({
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         className="w-full"
         role="img"
-        aria-label={`Espace occupé par ${mode === "drive" ? "lecteur" : "catégorie"} au fil des scans`}
+        aria-label={`Espace occupé par ${mode === "drive" ? "volume" : "catégorie"} au fil des scans`}
       >
         {ticks.map((tick) => (
           <g key={tick}>

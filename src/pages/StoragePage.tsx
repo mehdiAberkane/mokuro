@@ -26,6 +26,7 @@ import {
   CategoryDonutChart,
   DriveStackedBarChart,
 } from "../components/storage/StorageCharts";
+import { platformLabels } from "../utils/platform";
 
 interface StoragePageProps {
   items: InstalledItem[];
@@ -61,7 +62,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
         <EmptyState
           icon={HardDrive}
           title="Analyse du stockage par disque"
-          description="Lancez un scan pour visualiser la répartition par lecteur (C:, D:, …), le poids des logiciels face aux jeux, les plus volumineux et les programmes dormants."
+          description={`Lancez un scan pour visualiser la répartition par volume (${platformLabels().volumeExamples}), le poids des logiciels face aux jeux, les plus volumineux et les programmes dormants.`}
         />
       </div>
     );
@@ -72,7 +73,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
   const handleDownloadReport = () => {
     const report = buildStorageReport(analytics, {
       kindLabel: { all: "logiciels et jeux", program: "logiciels", game: "jeux" }[kindFilter],
-      driveLabel: driveFilter === "all" ? "tous les lecteurs" : `lecteur ${driveFilter}`,
+      driveLabel: driveFilter === "all" ? "tous les volumes" : `volume ${driveFilter}`,
       dormantThresholdDays,
     });
     downloadTextFile(`mokuro-rapport-stockage-${fileDateStamp()}.md`, report, "text/markdown");
@@ -118,12 +119,12 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
             </div>
 
             <select
-              aria-label="Filtrer l'analyse par lecteur"
+              aria-label="Filtrer l'analyse par volume"
               value={driveFilter}
               onChange={(e) => setDriveFilter(e.target.value)}
               className="h-8 rounded-lg border border-zinc-800 bg-surface-950/90 px-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none cursor-pointer"
             >
-              <option value="all">Tous les lecteurs ({analytics.allDrives.length})</option>
+              <option value="all">Tous les volumes ({analytics.allDrives.length})</option>
               {analytics.allDrives.map((entry) => (
                 <option key={entry.drive} value={entry.drive}>
                   Disque {entry.drive} ({formatBytes(entry.totalBytes)})
@@ -165,11 +166,11 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
         </div>
       </Card>
 
-      {/* Capacité réelle et espace libre des disques Windows */}
+      {/* Capacité réelle et espace libre des volumes */}
       {drives.length > 0 ? (
         <section
           className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-          aria-label="Capacité réelle des disques Windows"
+          aria-label="Capacité réelle des volumes"
         >
           {drives.map((vol) => {
             const usedPct =
@@ -268,14 +269,14 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
         </Card>
 
         <Card className="p-5">
-          <p className="text-xs font-medium text-zinc-400">Lecteur le plus chargé</p>
+          <p className="text-xs font-medium text-zinc-400">Volume le plus chargé</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight text-white tabular-nums">
             {analytics.heaviestDrive ? analytics.heaviestDrive.drive : "—"}
           </p>
           <p className="mt-2 text-xs text-zinc-500">
             {analytics.heaviestDrive
               ? `${formatBytes(analytics.heaviestDrive.totalBytes)} (${analytics.heaviestDrive.percent}% du total)`
-              : "Aucun lecteur détecté"}
+              : "Aucun volume détecté"}
           </p>
         </Card>
 
@@ -359,7 +360,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <HardDrive className="h-4 w-4 text-sky-400" />
-              <h2 className="text-base font-semibold text-white">Espace occupé par lecteur</h2>
+              <h2 className="text-base font-semibold text-white">Espace occupé par volume</h2>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-zinc-400">
               <span className="inline-flex items-center gap-1.5">

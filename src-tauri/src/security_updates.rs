@@ -3,7 +3,7 @@
 //!
 //! Garanties de sécurité :
 //! - zéro appel shell (`cmd`/`powershell`), exécution directe de `winget.exe` (`CREATE_NO_WINDOW`, `current_dir = C:\Windows\System32`) ;
-//! - état autoritaire `WingetUpdateStore` par `package_id` + validation stricte d'identifiant `winget` ;
+//! - état autoritaire `PackageUpdateStore` par `package_id` + validation stricte d'identifiant `winget` ;
 //! - vérification Authenticode Win32 native (`WinVerifyTrust` avec `WTD_UI_NONE` + extraction du signataire)
 //!   uniquement sur fichiers locaux réels filtrés par `fs_guard`.
 
@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::fs_guard::{is_safe_scannable_dir, should_skip_entry_metadata};
 use crate::icons::parse_display_icon_spec;
 use crate::models::InstalledItem;
+use crate::package_manager::PackageManagerKind;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -51,7 +52,7 @@ pub struct AuthenticodeInfo {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct WingetPackageUpdate {
+pub struct PackageUpdate {
     pub name: String,
     pub package_id: String,
     pub current_version: String,
@@ -62,16 +63,18 @@ pub struct WingetPackageUpdate {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct WingetUpdatesReport {
-    pub winget_available: bool,
-    pub updates: Vec<WingetPackageUpdate>,
+pub struct PackageUpdatesReport {
+    /// Gestionnaire de paquets qui a produit ce rapport.
+    pub manager: PackageManagerKind,
+    pub manager_available: bool,
+    pub updates: Vec<PackageUpdate>,
     pub checked_at_ms: u64,
     pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct WingetUpgradeResult {
+pub struct PackageUpgradeResult {
     pub package_id: String,
     pub success: bool,
     pub message: String,
@@ -79,12 +82,12 @@ pub struct WingetUpgradeResult {
 
 /// État autoritaire côté Rust des mises à jour `winget` découvertes.
 #[derive(Default)]
-pub struct WingetUpdateStore {
-    by_id: RwLock<HashMap<String, WingetPackageUpdate>>,
+pub struct PackageUpdateStore {
+    by_id: RwLock<HashMap<String, PackageUpdate>>,
 }
 
-impl WingetUpdateStore {
-    pub fn replace_all(&self, updates: &[WingetPackageUpdate]) {
+impl PackageUpdateStore {
+    pub fn replace_all(&self, updates: &[PackageUpdate]) {
         if let Ok(mut map) = self.by_id.write() {
             map.clear();
             for u in updates {
@@ -666,7 +669,7 @@ pub(crate) fn normalize_package_key(raw: &str) -> String {
 pub fn parse_winget_upgrade_output(
     stdout: &str,
     installed_items: &[InstalledItem],
-) -> Vec<WingetPackageUpdate> {
+) -> Vec<PackageUpdate> {
     let mut exact_map: HashMap<String, String> = HashMap::new();
     let mut item_keys: Vec<(String, String)> = Vec::new();
     for item in installed_items {
@@ -780,7 +783,7 @@ pub fn parse_winget_upgrade_output(
                     .map(|(_, id)| id.clone())
             });
 
-        updates.push(WingetPackageUpdate {
+        updates.push(PackageUpdate {
             name,
             package_id,
             current_version,
@@ -813,7 +816,7 @@ fn tokenize_winget_row(line: &str) -> Vec<String> {
 
 /// Exécute `winget upgrade` en lecture seule (sans shell, sans fenêtre console) et croise les résultats.
 #[cfg(windows)]
-pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> WingetUpdatesReport {
+pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpdatesReport {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -837,15 +840,17 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> WingetUpda
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let updates = parse_winget_upgrade_output(&stdout, installed_items);
-            WingetUpdatesReport {
-                winget_available: true,
+            PackageUpdatesReport {
+                manager: PackageManagerKind::Winget,
+                manager_available: true,
                 updates,
                 checked_at_ms,
                 error: None,
             }
         }
-        Err(err) => WingetUpdatesReport {
-            winget_available: false,
+        Err(err) => PackageUpdatesReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: false,
             updates: Vec::new(),
             checked_at_ms,
             error: Some(format!(
@@ -856,18 +861,19 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> WingetUpda
 }
 
 #[cfg(not(windows))]
-pub fn run_winget_updates_check(_installed_items: &[InstalledItem]) -> WingetUpdatesReport {
-    WingetUpdatesReport {
-        winget_available: false,
+pub fn run_winget_updates_check(_installed_items: &[InstalledItem]) -> PackageUpdatesReport {
+    PackageUpdatesReport {
+        manager: PackageManagerKind::Winget,
+        manager_available: false,
         updates: Vec::new(),
         checked_at_ms: 0,
         error: Some("winget est uniquement disponible sous Windows.".to_string()),
     }
 }
 
-/// Met à jour un paquet `winget` validé à la demande (sans shell, ID validé contre `WingetUpdateStore`).
+/// Met à jour un paquet `winget` validé à la demande (sans shell, ID validé contre `PackageUpdateStore`).
 #[cfg(windows)]
-pub fn run_winget_package_upgrade(package_id: &str) -> Result<WingetUpgradeResult, String> {
+pub fn run_winget_package_upgrade(package_id: &str) -> Result<PackageUpgradeResult, String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -892,7 +898,7 @@ pub fn run_winget_package_upgrade(package_id: &str) -> Result<WingetUpgradeResul
         .map_err(|e| format!("Impossible d'exécuter winget : {e}"))?;
 
     if output.status.success() {
-        Ok(WingetUpgradeResult {
+        Ok(PackageUpgradeResult {
             package_id: package_id.to_string(),
             success: true,
             message: format!("{package_id} a été mis à jour avec succès."),
@@ -910,7 +916,7 @@ pub fn run_winget_package_upgrade(package_id: &str) -> Result<WingetUpgradeResul
                 .unwrap_or("Échec de la mise à jour winget.")
                 .to_string()
         };
-        Ok(WingetUpgradeResult {
+        Ok(PackageUpgradeResult {
             package_id: package_id.to_string(),
             success: false,
             message: detail,
@@ -919,7 +925,7 @@ pub fn run_winget_package_upgrade(package_id: &str) -> Result<WingetUpgradeResul
 }
 
 #[cfg(not(windows))]
-pub fn run_winget_package_upgrade(_package_id: &str) -> Result<WingetUpgradeResult, String> {
+pub fn run_winget_package_upgrade(_package_id: &str) -> Result<PackageUpgradeResult, String> {
     Err("La mise à jour winget est uniquement prise en charge sous Windows.".to_string())
 }
 

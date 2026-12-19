@@ -43,7 +43,7 @@ const CSV_COLUMNS: Array<[string, (item: InstalledItem) => string | number | nul
   ["Taille (octets)", (i) => i.sizeBytes],
   ["Taille", (i) => (i.sizeBytes === null ? null : formatBytes(i.sizeBytes))],
   ["Fiabilité de la taille", (i) => formatSizeSourceLabel(i.sizeSource)],
-  ["Lecteur", (i) => i.drive],
+  ["Volume", (i) => i.drive],
   ["Installé le", (i) => i.installDate],
   ["Dernière utilisation", (i) => i.lastUsedAt],
 ];
@@ -95,9 +95,9 @@ export function buildStorageReport(analytics: StorageAnalytics, scope: ReportSco
     `- Éléments : ${analytics.scopedCount} (${analytics.programsCount} logiciels, ${analytics.gamesCount} jeux)`,
     `- Espace occupé : ${formatBytes(analytics.scopedBytes)} (logiciels ${analytics.programsPercent} %, jeux ${analytics.gamesPercent} %)`,
     "",
-    "## Par lecteur",
+    "## Par volume",
     "",
-    row(["Lecteur", "Espace occupé", "Part", "Éléments"]),
+    row(["Volume", "Espace occupé", "Part", "Éléments"]),
     row(["---", "---:", "---:", "---:"]),
     ...analytics.allDrives.map((d) =>
       row([markdownText(d.drive), formatBytes(d.totalBytes), `${d.percent} %`, String(d.totalCount)]),
@@ -110,7 +110,7 @@ export function buildStorageReport(analytics: StorageAnalytics, scope: ReportSco
   if (analytics.topHeaviest.length === 0) {
     lines.push("Aucune taille connue.");
   } else {
-    lines.push(row(["Nom", "Taille", "Lecteur"]), row(["---", "---:", "---"]));
+    lines.push(row(["Nom", "Taille", "Volume"]), row(["---", "---:", "---"]));
     for (const item of analytics.topHeaviest) {
       lines.push(row([markdownText(item.name), formatBytes(item.sizeBytes), markdownText(item.drive ?? "—")]));
     }

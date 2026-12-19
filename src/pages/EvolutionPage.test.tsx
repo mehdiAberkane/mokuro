@@ -75,7 +75,7 @@ describe("EvolutionPage", () => {
     expect(screen.getByText("NewTool")).toBeTruthy();
     expect(screen.getByText("OldGame")).toBeTruthy();
     expect(screen.getByText("1.0 → 1.1")).toBeTruthy();
-    expect(screen.getByRole("img", { name: /par lecteur/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /par volume/ })).toBeTruthy();
 
     await userEvent.setup().selectOptions(screen.getByLabelText("Scan de départ"), String(T[1]));
     expect(await screen.findByText(/\+4(,0)? Go/)).toBeTruthy();

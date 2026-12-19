@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discover-installed-packages"
+description = "Enables the discover_installed_packages command without any pre-configured scope."
+commands.allow = ["discover_installed_packages"]
+
+[[permission]]
+identifier = "deny-discover-installed-packages"
+description = "Denies the discover_installed_packages command without any pre-configured scope."
+commands.deny = ["discover_installed_packages"]

@@ -12,8 +12,8 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import type { InstalledItem, WingetDiscoveryReport } from "../types/inventory";
-import { discoverWingetPackages } from "../services/inventoryService";
+import type { InstalledItem, PackageDiscoveryReport } from "../types/inventory";
+import { discoverInstalledPackages } from "../services/inventoryService";
 import { useSessionState } from "../hooks/useSessionState";
 import { useWindowedList } from "../hooks/useWindowedList";
 import { compareText } from "../utils/collator";
@@ -53,7 +53,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   const annotations = useItemAnnotations();
 
   // Découverte winget (commune aux deux onglets)
-  const [discovery, setDiscovery] = useSessionState<WingetDiscoveryReport | null>("reinstall.discovery", null);
+  const [discovery, setDiscovery] = useSessionState<PackageDiscoveryReport | null>("reinstall.discovery", null);
   const [discovering, setDiscovering] = useSessionState("reinstall.discovering", false);
   const [discoveryError, setDiscoveryError] = useSessionState<string | null>("reinstall.discoveryError", null);
 
@@ -162,7 +162,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     setDiscoveryError(null);
     setFeedback(null);
     try {
-      const report = await discoverWingetPackages();
+      const report = await discoverInstalledPackages();
       setDiscovery(report);
       if (report.error) {
         setDiscoveryError(report.error);
@@ -454,7 +454,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                     Manifeste officiel <code className="text-indigo-300">winget import</code>
                   </h3>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Prêt à réinstaller automatiquement vos logiciels sur un nouveau Windows.
+                    Prêt à réinstaller automatiquement vos logiciels sur un nouvel ordinateur Windows.
                   </p>
                 </div>
                 <Badge tone={selectedWingetPackages.length > 0 ? "indigo" : "neutral"}>

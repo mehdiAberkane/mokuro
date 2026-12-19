@@ -55,7 +55,7 @@ describe("StoragePage", () => {
     render(<StoragePage items={ITEMS} onSelectItem={onSelectItem} />);
 
     expect(screen.getByText("Logiciels vs Jeux vidéo")).toBeTruthy();
-    expect(screen.getByText("Espace occupé par lecteur")).toBeTruthy();
+    expect(screen.getByText("Espace occupé par volume")).toBeTruthy();
     expect(screen.getByText("Programmes dormants les plus lourds")).toBeTruthy();
 
     // Seul l'élément à date d'utilisation ancienne est dormant ; l'autre est à part
@@ -66,7 +66,7 @@ describe("StoragePage", () => {
 
     // Filtrer sur le disque C: via le selecteur
     await user.selectOptions(
-      screen.getByLabelText("Filtrer l'analyse par lecteur"),
+      screen.getByLabelText("Filtrer l'analyse par volume"),
       "C:",
     );
 

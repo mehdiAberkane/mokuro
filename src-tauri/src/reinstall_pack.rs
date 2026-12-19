@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::models::InstalledItem;
+use crate::package_manager::PackageManagerKind;
 use crate::security_updates::{is_valid_winget_id, normalize_package_key};
 
 #[cfg(windows)]
@@ -27,7 +28,7 @@ const SYSTEM32_DIR: &str = "C:\\Windows\\System32";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DiscoveredWingetPackage {
+pub struct DiscoveredPackage {
     pub package_identifier: String,
     pub source: String,
     pub matched_item_id: Option<String>,
@@ -35,9 +36,11 @@ pub struct DiscoveredWingetPackage {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct WingetDiscoveryReport {
-    pub winget_available: bool,
-    pub packages: Vec<DiscoveredWingetPackage>,
+pub struct PackageDiscoveryReport {
+    /// Gestionnaire de paquets qui a produit ce rapport.
+    pub manager: PackageManagerKind,
+    pub manager_available: bool,
+    pub packages: Vec<DiscoveredPackage>,
     pub matched_by_item_id: HashMap<String, String>,
     pub checked_at_ms: u64,
     pub error: Option<String>,
@@ -74,7 +77,7 @@ struct RawWingetPackage {
 pub fn parse_winget_export_json(
     raw_json: &str,
     installed_items: &[InstalledItem],
-) -> Result<(Vec<DiscoveredWingetPackage>, HashMap<String, String>), String> {
+) -> Result<(Vec<DiscoveredPackage>, HashMap<String, String>), String> {
     let cleaned = raw_json.trim_start_matches('\u{FEFF}').trim();
     if cleaned.is_empty() {
         return Ok((Vec::new(), HashMap::new()));
@@ -108,7 +111,7 @@ pub fn parse_winget_export_json(
     }
 
     let mut seen_ids: HashSet<String> = HashSet::new();
-    let mut packages: Vec<DiscoveredWingetPackage> = Vec::new();
+    let mut packages: Vec<DiscoveredPackage> = Vec::new();
     let mut matched_by_item_id: HashMap<String, String> = HashMap::new();
 
     for source_block in parsed.sources {
@@ -163,7 +166,7 @@ pub fn parse_winget_export_json(
                     .or_insert_with(|| pkg_id.clone());
             }
 
-            packages.push(DiscoveredWingetPackage {
+            packages.push(DiscoveredPackage {
                 package_identifier: pkg_id,
                 source: source_name.clone(),
                 matched_item_id,
@@ -188,7 +191,7 @@ impl Drop for TempFileGuard {
 /// Exécute `winget export` en lecture seule (sans shell, sans fenêtre console) vers un fichier
 /// temporaire nettoyé immédiatement après lecture, et retourne les correspondances avec Mokuro.
 #[cfg(windows)]
-pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> WingetDiscoveryReport {
+pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> PackageDiscoveryReport {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -225,8 +228,9 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> WingetD
                 } else {
                     stderr
                 };
-                return WingetDiscoveryReport {
-                    winget_available: true,
+                return PackageDiscoveryReport {
+                    manager: PackageManagerKind::Winget,
+                    manager_available: true,
                     packages: Vec::new(),
                     matched_by_item_id: HashMap::new(),
                     checked_at_ms,
@@ -236,23 +240,26 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> WingetD
 
             match std::fs::read_to_string(&temp_path) {
                 Ok(content) => match parse_winget_export_json(&content, installed_items) {
-                    Ok((packages, matched_by_item_id)) => WingetDiscoveryReport {
-                        winget_available: true,
+                    Ok((packages, matched_by_item_id)) => PackageDiscoveryReport {
+                        manager: PackageManagerKind::Winget,
+                        manager_available: true,
                         packages,
                         matched_by_item_id,
                         checked_at_ms,
                         error: None,
                     },
-                    Err(err) => WingetDiscoveryReport {
-                        winget_available: true,
+                    Err(err) => PackageDiscoveryReport {
+                        manager: PackageManagerKind::Winget,
+                        manager_available: true,
                         packages: Vec::new(),
                         matched_by_item_id: HashMap::new(),
                         checked_at_ms,
                         error: Some(err),
                     },
                 },
-                Err(err) => WingetDiscoveryReport {
-                    winget_available: true,
+                Err(err) => PackageDiscoveryReport {
+                    manager: PackageManagerKind::Winget,
+                    manager_available: true,
                     packages: Vec::new(),
                     matched_by_item_id: HashMap::new(),
                     checked_at_ms,
@@ -262,8 +269,9 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> WingetD
                 },
             }
         }
-        Err(err) => WingetDiscoveryReport {
-            winget_available: false,
+        Err(err) => PackageDiscoveryReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: false,
             packages: Vec::new(),
             matched_by_item_id: HashMap::new(),
             checked_at_ms,
@@ -275,13 +283,14 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> WingetD
 }
 
 #[cfg(not(windows))]
-pub fn run_winget_export_discovery(_installed_items: &[InstalledItem]) -> WingetDiscoveryReport {
+pub fn run_winget_export_discovery(_installed_items: &[InstalledItem]) -> PackageDiscoveryReport {
     let checked_at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
-    WingetDiscoveryReport {
-        winget_available: false,
+    PackageDiscoveryReport {
+        manager: PackageManagerKind::Winget,
+        manager_available: false,
         packages: Vec::new(),
         matched_by_item_id: HashMap::new(),
         checked_at_ms,

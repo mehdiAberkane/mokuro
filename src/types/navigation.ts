@@ -27,7 +27,7 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     id: "programs",
     label: "Logiciels",
     title: "Logiciels installés",
-    subtitle: "Applications Windows détectées avec emplacement, taille et version",
+    subtitle: "Applications détectées avec emplacement, taille et version",
   },
   games: {
     id: "games",
@@ -39,7 +39,7 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     id: "storage",
     label: "Stockage",
     title: "Analyse du stockage",
-    subtitle: "Répartition de l'espace disque par lecteur, catégorie et volume",
+    subtitle: "Répartition de l'espace disque par volume et par catégorie",
   },
   evolution: {
     id: "evolution",
@@ -57,7 +57,7 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     id: "updates",
     label: "Mises à jour",
     title: "Centre de mises à jour & Obsolescence",
-    subtitle: "Mises à jour logicielles via winget et détection des programmes non mis à jour depuis plus de 2 ans",
+    subtitle: "Mises à jour logicielles via le gestionnaire de paquets et détection des programmes non mis à jour depuis plus de 2 ans",
   },
   reinstall: {
     id: "reinstall",
