@@ -7,6 +7,7 @@ import { formatItemSize, formatSizeSourceLabel, formatSourceLabel } from "../../
 import { Card } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { ItemIcon } from "./ItemIcon";
+import { handleNavEntryKeyDown } from "../../utils/shortcuts";
 
 /** Actions d'une ligne. L'objet doit être stable d'un rendu à l'autre (lignes en `memo`). */
 export interface InventoryItemActions {
@@ -15,6 +16,9 @@ export interface InventoryItemActions {
   onCopyPath: (item: InstalledItem) => void;
   onUninstall: (item: InstalledItem) => void;
 }
+
+const NAV_FOCUS_CLASS =
+  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500";
 
 interface InventoryEntryProps {
   item: InstalledItem;
@@ -93,9 +97,12 @@ export const InventoryTableRow = memo(function InventoryTableRow({
     <tr
       ref={rowRef}
       data-index={index}
+      data-nav-index={index}
       aria-rowindex={index + 2}
+      tabIndex={0}
       onClick={() => actions.onSelect(item)}
-      className={`cursor-pointer transition-colors ${
+      onKeyDown={(event) => handleNavEntryKeyDown(event, index, 1, () => actions.onSelect(item))}
+      className={`cursor-pointer transition-colors ${NAV_FOCUS_CLASS} ${
         selected
           ? "bg-indigo-500/15"
           : "hover:bg-surface-850/90"
@@ -213,18 +220,30 @@ export const InventoryTableRow = memo(function InventoryTableRow({
   );
 });
 
+interface InventoryGridCardProps extends InventoryEntryProps {
+  index: number;
+  columns: number;
+}
+
 export const InventoryGridCard = memo(function InventoryGridCard({
   item,
   selected,
   copied,
   actions,
-}: InventoryEntryProps) {
+  index,
+  columns,
+}: InventoryGridCardProps) {
   const isGame = item.kind === "game";
   return (
     <Card
       interactive
+      data-nav-index={index}
+      tabIndex={0}
       onClick={() => actions.onSelect(item)}
-      className={`cursor-pointer p-4 space-y-3 ${
+      onKeyDown={(event) =>
+        handleNavEntryKeyDown(event, index, columns, () => actions.onSelect(item))
+      }
+      className={`cursor-pointer p-4 space-y-3 ${NAV_FOCUS_CLASS} ${
         selected ? "border-indigo-500/60 bg-indigo-500/10" : ""
       }`}
     >

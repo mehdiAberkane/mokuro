@@ -561,6 +561,7 @@ export function InventoryExplorer({
               </thead>
               <tbody
                 ref={tableRows.listRef}
+                data-nav-list
                 className="divide-y divide-zinc-800/60 [overflow-anchor:none]"
               >
                 {tableRows.paddingTop > 0 ? <SpacerRow height={tableRows.paddingTop} /> : null}
@@ -588,6 +589,7 @@ export function InventoryExplorer({
       ) : (
         <div
           ref={gridRows.listRef}
+          data-nav-list
           className="[overflow-anchor:none]"
           style={{ paddingTop: gridRows.paddingTop, paddingBottom: gridRows.paddingBottom }}
         >
@@ -600,9 +602,11 @@ export function InventoryExplorer({
             >
               {visibleItems
                 .slice(rowIndex * gridColumns, (rowIndex + 1) * gridColumns)
-                .map((item) => (
+                .map((item, offset) => (
                   <InventoryGridCard
                     key={item.id}
+                    index={rowIndex * gridColumns + offset}
+                    columns={gridColumns}
                     item={item}
                     selected={selectedItemId === item.id}
                     copied={copiedPathId === item.id}

@@ -72,6 +72,29 @@ describe("InventoryExplorer & ItemDetailDrawer", () => {
     expect(onSelect).toHaveBeenCalledWith(ITEMS[1]);
   });
 
+  it("moves between rows with the arrow keys and opens one with Enter", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <InventoryExplorer items={ITEMS} searchQuery="" selectedItemId={null} onSelectItem={onSelect} />,
+    );
+
+    const rows = screen.getAllByRole("row").slice(1);
+    rows[0].focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(rows[1]);
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(rows[1]);
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(onSelect).toHaveBeenCalledWith(ITEMS[1]);
+
+    await user.click(screen.getByRole("button", { name: "Vue grille" }));
+    const card = screen.getByText("Mock Studio").closest<HTMLElement>("[data-nav-index]")!;
+    card.focus();
+    await user.keyboard(" ");
+    expect(onSelect).toHaveBeenLastCalledWith(ITEMS[0]);
+  });
+
   it("renders item details in drawer and closes on Escape", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

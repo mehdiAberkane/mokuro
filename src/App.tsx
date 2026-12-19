@@ -1,5 +1,14 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, CheckCircle2, RefreshCw, X } from "lucide-react";
+import {
+  ArrowDownToLine,
+  CheckCircle2,
+  Eye,
+  Gamepad2,
+  Package,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
 import type { PageId } from "./types/navigation";
 import type {
   AppInfo,
@@ -39,6 +48,9 @@ import {
   type UpdateState,
 } from "./services/updaterService";
 import { AppShell } from "./components/layout/AppShell";
+import { CommandPalette, type PaletteCommand } from "./components/layout/CommandPalette";
+import { PRIMARY_NAV, SETTINGS_NAV } from "./components/layout/navEntries";
+import { foldText, matchGlobalShortcut, modifierLabel } from "./utils/shortcuts";
 import { ItemDetailDrawer as ItemDetailDrawerView } from "./components/inventory/ItemDetailDrawer";
 import { Button } from "./components/ui/Button";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
@@ -549,6 +561,93 @@ export default function App() {
 
   const isScanning = scanState === "scanning";
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+  const focusSearch = useCallback(() => {
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const shortcut = matchGlobalShortcut(event);
+      if (!shortcut) return;
+      event.preventDefault();
+      if (shortcut === "palette") {
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      setPaletteOpen(false);
+      if (shortcut === "search") focusSearch();
+      // F5 et Ctrl+R ne rechargent jamais la page, même pendant un scan.
+      else if (!isScanning) void runScan();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [focusSearch, isScanning, runScan]);
+
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const mod = modifierLabel();
+    return [
+      ...[...PRIMARY_NAV, SETTINGS_NAV].map((entry) => ({
+        id: `page:${entry.id}`,
+        label: entry.label,
+        group: "Aller à",
+        icon: entry.icon,
+        run: () => setActivePage(entry.id),
+      })),
+      {
+        id: "action:rescan",
+        label: "Rafraîchir l'inventaire",
+        group: "Actions",
+        icon: RefreshCw,
+        shortcut: "F5",
+        keywords: "scan rescanner analyser",
+        run: () => {
+          if (!isScanning) void runScan();
+        },
+      },
+      {
+        id: "action:search",
+        label: "Rechercher dans l'inventaire",
+        group: "Actions",
+        icon: Search,
+        shortcut: `${mod} F`,
+        run: focusSearch,
+      },
+      {
+        id: "action:privacy",
+        label: privacyMode ? "Désactiver le mode Confidentialité" : "Activer le mode Confidentialité",
+        group: "Actions",
+        icon: Eye,
+        keywords: "capture anonymiser masquer",
+        run: handleTogglePrivacyMode,
+      },
+    ];
+  }, [focusSearch, handleTogglePrivacyMode, isScanning, privacyMode, runScan]);
+
+  const paletteEntries = useCallback(
+    (query: string): PaletteCommand[] => {
+      const folded = foldText(query);
+      const matches: PaletteCommand[] = [];
+      for (const item of displayItems) {
+        if (!foldText(`${item.name} ${item.publisher ?? ""}`).includes(folded)) continue;
+        matches.push({
+          id: `item:${item.id}`,
+          label: item.name,
+          group: "Éléments",
+          icon: item.kind === "game" ? Gamepad2 : Package,
+          run: () => handleSelectItem(item),
+        });
+        if (matches.length === 8) break;
+      }
+      return matches;
+    },
+    [displayItems, handleSelectItem],
+  );
+
   const showUpdateBanner =
     updateState.availableUpdate !== null &&
     !updateState.bannerDismissed &&
@@ -653,6 +752,8 @@ export default function App() {
         onTogglePrivacyMode={handleTogglePrivacyMode}
         counts={{ programs: programs.length, games: games.length }}
         version={appInfo?.version ?? "0.1.0"}
+        searchInputRef={searchInputRef}
+        onOpenPalette={openPalette}
       >
         {showUpdateBanner && updateState.availableUpdate ? (
           <div className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/12 px-4 py-3 text-sm text-sky-100">
@@ -747,6 +848,12 @@ export default function App() {
         </ErrorBoundary>
       </AppShell>
 
+      <CommandPalette
+        open={paletteOpen}
+        onClose={closePalette}
+        commands={paletteCommands}
+        searchEntries={paletteEntries}
+      />
       <ItemDetailDrawer
         item={selectedItem}
         scanId={scannedAtMs}

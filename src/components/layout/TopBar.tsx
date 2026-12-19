@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
-import { Eye, EyeOff, RefreshCw, Search, X } from "lucide-react";
+import type { RefObject } from "react";
+import { Command, Eye, EyeOff, RefreshCw, Search, X } from "lucide-react";
+import { NAV_LIST_SELECTOR, focusNavEntry, modifierLabel } from "../../utils/shortcuts";
 import type { PageMeta } from "../../types/navigation";
 import { Button } from "../ui/Button";
 
@@ -11,6 +12,8 @@ interface TopBarProps {
   isRefreshing: boolean;
   privacyMode: boolean;
   onTogglePrivacyMode: () => void;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  onOpenPalette: () => void;
 }
 
 export function TopBar({
@@ -21,21 +24,10 @@ export function TopBar({
   isRefreshing,
   privacyMode,
   onTogglePrivacyMode,
+  searchInputRef,
+  onOpenPalette,
 }: TopBarProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
+  const mod = modifierLabel();
   return (
     <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-zinc-800/80 bg-surface-900/75 px-6 backdrop-blur-md">
       <div className="min-w-0">
@@ -53,10 +45,16 @@ export function TopBar({
             aria-hidden="true"
           />
           <input
-            ref={inputRef}
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
+            onKeyDown={(e) => {
+              // ↓ passe de la recherche au premier élément de la liste affichée.
+              if (e.key === "ArrowDown" && focusNavEntry(document.querySelector(NAV_LIST_SELECTOR), 0)) {
+                e.preventDefault();
+              }
+            }}
             placeholder="Rechercher un logiciel, jeu, éditeur…"
             aria-label="Recherche globale"
             className="h-9 w-full rounded-lg border border-zinc-800 bg-surface-950/90 pl-9 pr-14 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors focus:border-indigo-500/70 focus:outline-none"
@@ -72,10 +70,21 @@ export function TopBar({
             </button>
           ) : (
             <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-zinc-800 bg-surface-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
-              Ctrl K
+              {mod} F
             </kbd>
           )}
         </div>
+
+        <Button
+          variant="secondary"
+          size="md"
+          onClick={onOpenPalette}
+          aria-label="Palette de commandes"
+          title={`Palette de commandes (${mod}+K)`}
+          className="px-2.5"
+        >
+          <Command className="h-4 w-4" />
+        </Button>
 
         <Button
           variant={privacyMode ? "primary" : "secondary"}
@@ -101,6 +110,7 @@ export function TopBar({
           onClick={onRefresh}
           disabled={isRefreshing}
           aria-label="Rafraîchir l'inventaire"
+          title="Rafraîchir l'inventaire (F5)"
         >
           <RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
           <span>{isRefreshing ? "Analyse…" : "Rafraîchir"}</span>
