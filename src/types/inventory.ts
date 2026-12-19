@@ -151,6 +151,35 @@ export interface InstalledItem {
   steamAppId: number | null;
   startupImpact?: StartupImpact;
   startupEntries?: StartupEntry[];
+  /** Interface seulement : absent du scan précédent enregistré dans l'historique. */
+  isNewSinceLastScan?: boolean;
+}
+
+/** Élément tel qu'enregistré dans l'historique des scans (sans chemin). */
+export interface HistoryItem {
+  id: string;
+  name: string;
+  version: string | null;
+  kind: ItemKind;
+  source: ItemSource;
+  drive: string | null;
+  sizeBytes: number | null;
+  sizeSource: SizeSource;
+}
+
+export interface HistorySnapshot {
+  scannedAtMs: number;
+  items: HistoryItem[];
+}
+
+export interface HistorySummary {
+  scannedAtMs: number;
+  itemCount: number;
+  totalBytes: number;
+  bytesByDrive: Record<string, number>;
+  gamesBytes: number;
+  programsBytes: number;
+  storeBytes: number;
 }
 
 export interface DriveVolumeInfo {

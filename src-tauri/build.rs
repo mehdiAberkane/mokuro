@@ -22,6 +22,8 @@ fn main() {
         "check_winget_updates",
         "upgrade_winget_package",
         "discover_winget_packages",
+        "list_scan_history",
+        "get_scan_history_snapshot",
     ]);
 
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))

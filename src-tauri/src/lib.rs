@@ -3,6 +3,7 @@ pub mod cache;
 pub mod disk_size;
 pub mod footprint;
 pub mod fs_guard;
+pub mod history;
 pub mod icon_cache;
 pub mod icons;
 pub mod models;
@@ -37,7 +38,7 @@ use footprint::{
 use icon_cache::{IconCache, MAX_ICON_CACHE_BYTES};
 use icons::{IconTarget, extract_icons_parallel};
 use models::{
-    IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate,
+    IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
     SizeUpdateBatch, UninstallFinishedEvent,
 };
 use reinstall_pack::{WingetDiscoveryReport, run_winget_export_discovery};
@@ -51,6 +52,7 @@ use settings::MokuroSettings;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const CACHE_FILE_NAME: &str = "inventory-cache.json";
+const HISTORY_FILE_NAME: &str = "scan-history.json";
 const ICON_INDEX_FILE_NAME: &str = "icon-cache-index.json";
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
@@ -167,6 +169,14 @@ fn resolve_cache_path(app: &AppHandle) -> Option<PathBuf> {
         .app_cache_dir()
         .ok()
         .map(|dir| dir.join(CACHE_FILE_NAME))
+}
+
+/// Historique des scans : dossier de données local, jamais le cache (qui peut être vidé).
+fn resolve_history_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join(HISTORY_FILE_NAME))
 }
 
 fn resolve_settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -774,6 +784,55 @@ fn refresh_icons(
 }
 
 #[tauri::command]
+async fn list_scan_history(app: AppHandle) -> Result<Vec<history::HistorySummary>, String> {
+    let Some(path) = resolve_history_path(&app) else {
+        return Ok(Vec::new());
+    };
+    tauri::async_runtime::spawn_blocking(move || history::summaries(&path))
+        .await
+        .map_err(|err| format!("Lecture de l'historique : {err}"))
+}
+
+#[tauri::command]
+async fn get_scan_history_snapshot(
+    app: AppHandle,
+    scanned_at_ms: u64,
+) -> Result<Option<history::HistorySnapshot>, String> {
+    let Some(path) = resolve_history_path(&app) else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || history::find(&path, scanned_at_ms))
+        .await
+        .map_err(|err| format!("Lecture de l'historique : {err}"))
+}
+
+/// Enregistre l'instantané d'un scan terminé, avec les tailles mesurées pendant le scan.
+fn record_scan_history(
+    path: Option<&Path>,
+    mut snapshot: history::HistorySnapshot,
+    measured: Vec<(String, u64, SizeSource)>,
+) {
+    let Some(path) = path else {
+        return;
+    };
+    let by_id: HashMap<String, (u64, SizeSource)> = measured
+        .into_iter()
+        .map(|(id, size, source)| (id, (size, source)))
+        .collect();
+    for item in &mut snapshot.items {
+        if let Some((size, source)) = by_id.get(&item.id) {
+            item.size_bytes = Some(*size);
+            item.size_source = *source;
+        }
+    }
+    if let Err(err) = history::record(path, snapshot)
+        && cfg!(debug_assertions)
+    {
+        eprintln!("[mokuro] {err}");
+    }
+}
+
+#[tauri::command]
 async fn scan_installed_programs(
     app: AppHandle,
     coordinator: State<'_, ScanCoordinator>,
@@ -880,6 +939,8 @@ async fn scan_installed_programs(
 
     store.replace_all(&snapshot.items);
     let (targets, shared) = size_targets;
+    let history_path = resolve_history_path(&app);
+    let history_snapshot = history::HistorySnapshot::from_inventory(&snapshot);
 
     if let Some((icon_dir, icon_index_path)) = icon_cache_paths_for_bg {
         let app_icons = app.clone();
@@ -903,6 +964,7 @@ async fn scan_installed_programs(
         tauri::async_runtime::spawn_blocking(move || {
             let total = targets.len();
             let pending_batch: Mutex<Vec<ItemSizeUpdate>> = Mutex::new(Vec::new());
+            let measured_sizes: Mutex<Vec<(String, u64, SizeSource)>> = Mutex::new(Vec::new());
             // Mesures pas encore écrites dans le cache, et date de la dernière écriture.
             let pending_cache: Mutex<(Vec<MeasuredSize>, Instant)> =
                 Mutex::new((Vec::new(), Instant::now()));
@@ -952,6 +1014,9 @@ async fn scan_installed_programs(
                                     size_source: m.size_source,
                                 });
                             }
+                            if let Ok(mut sizes) = measured_sizes.lock() {
+                                sizes.push((m.id.clone(), m.size_bytes, m.size_source));
+                            }
                             if let Ok(mut pending) = pending_cache.lock() {
                                 pending.0.push(m);
                             }
@@ -988,8 +1053,20 @@ async fn scan_installed_programs(
             // Même après une annulation, les mesures terminées sont valides : on les garde
             // pour que le scan suivant ne les recalcule pas.
             flush_cache(true);
+
+            // Un scan interrompu n'a pas de tailles complètes : il n'entre pas dans l'historique.
+            if !cancel_flag.load(Ordering::Relaxed) {
+                record_scan_history(
+                    history_path.as_deref(),
+                    history_snapshot,
+                    measured_sizes.into_inner().unwrap_or_default(),
+                );
+            }
         });
     } else {
+        tauri::async_runtime::spawn_blocking(move || {
+            record_scan_history(history_path.as_deref(), history_snapshot, Vec::new());
+        });
         let _ = app.emit(
             SIZE_EVENT_NAME,
             SizeUpdateBatch {
@@ -1050,7 +1127,9 @@ pub fn run() {
             upgrade_winget_package,
             discover_winget_packages,
             get_cached_inventory,
-            scan_installed_programs
+            scan_installed_programs,
+            list_scan_history,
+            get_scan_history_snapshot
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
