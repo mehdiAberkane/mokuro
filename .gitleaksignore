@@ -1,2 +1,4 @@
 # Faux positif : nom d'un emplacement du stockage local du WebView, pas un secret (MOK-43).
 8e6384da0cea2a007de335acb26e281923926f32:src/utils/itemAnnotations.ts:generic-api-key:12
+# Faux positif : jeton de plan factice d'un test (MOK-27), remplacé ensuite.
+70069c0509f9ff341ec2e00b9959d1519ef87c00:src/components/inventory/ItemDetailDrawer.test.tsx:generic-api-key:80

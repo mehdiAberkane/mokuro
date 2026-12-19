@@ -77,7 +77,7 @@ describe("ItemDetailDrawer secure quick actions", () => {
       workingDir: "C:\\Program Files\\Mock Studio",
       isMsiexec: false,
       isSteamUri: false,
-      token: "0123456789abcdef",
+      token: "jeton-du-plan-a",
       signatureStatus: "unsigned",
       signer: null,
       warnings: ["Le désinstalleur n'est pas signé : son éditeur ne peut pas être vérifié."],
@@ -107,7 +107,7 @@ describe("ItemDetailDrawer secure quick actions", () => {
     await user.click(screen.getByRole("button", { name: "Confirmer et lancer" }));
     expect(mockExecuteItemUninstall).toHaveBeenCalledWith(
       "reg:hklm64:MockStudio",
-      "0123456789abcdef",
+      "jeton-du-plan-a",
     );
     expect(onUninstallStarted).toHaveBeenCalledWith(ITEM);
 
@@ -136,7 +136,7 @@ describe("ItemDetailDrawer secure quick actions", () => {
       workingDir: "C:\\Program Files\\Mock Studio",
       isMsiexec: false,
       isSteamUri: false,
-      token: "aaaaaaaaaaaaaaaa",
+      token: "jeton-du-plan-b",
       signatureStatus: "valid",
       signer: "Mock Studio",
       warnings: [],
