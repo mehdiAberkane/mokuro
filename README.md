@@ -42,11 +42,11 @@ cargo audit
 
 - **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `build-test` sur `windows-latest` et `macos-latest` (build TS/Vite, ESLint, Vitest, `cargo fmt/clippy/test` ; `npm audit` et `cargo audit` une seule fois, sous Windows ; couverture Vitest et `cargo-llvm-cov` mesurée sous Windows et affichée dans le résumé du workflow, sans seuil), `checks` (vert si toutes les plateformes le sont), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
 - **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust` sur `windows-latest` et `macos-latest`, `actions`).
-- **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`), génération de `latest.json` (updater intégré) et `SHA256SUMS.txt`, publication sur GitHub Releases à chaque tag `vX.Y.Z`.
+- **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`) et macOS Apple Silicon (`.dmg` + archive `.app.tar.gz` de l'updater, signature ad hoc sans notarisation), génération d'un seul `latest.json` pour les deux plateformes (updater intégré) et de `SHA256SUMS.txt`, publication sur GitHub Releases à chaque tag `vX.Y.Z`.
 - **[`.github/dependabot.yml`](.github/dependabot.yml)** : mises à jour hebdomadaires groupées avec cooldown de 7 jours (`github-actions`, `npm`, `cargo`).
 - **GitHub Security** : *Secret Scanning*, *Push Protection*, *Vulnerability Alerts* et *Dependabot Security Updates* activés.
 
-## Publier une nouvelle release Windows
+## Publier une nouvelle release (Windows et macOS)
 
 ```powershell
 # 1. Mettre à jour la version partout (package.json, tauri.conf.json, Cargo.toml + locks)
@@ -59,4 +59,6 @@ git tag v0.2.0
 git push origin main v0.2.0
 ```
 
-Une fois la GitHub Release publiée, toute instance de Mokuro installée sur Windows détecte automatiquement la mise à jour depuis **Paramètres → Mises à jour de l'application**.
+Une fois la GitHub Release publiée, toute instance de Mokuro installée sur Windows ou sur macOS détecte automatiquement la mise à jour depuis **Paramètres → Mises à jour de l'application**.
+
+Sur macOS, le `.dmg` n'est pas encore notarisé (MOK-56) : la toute première installation s'ouvre par clic droit → **Ouvrir** sur `Mokuro.app`. Les versions suivantes s'installent depuis l'application.
