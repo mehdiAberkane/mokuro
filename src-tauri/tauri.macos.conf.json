@@ -1,5 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "sh macos-widget/build.sh"
+  },
   "bundle": {
     "targets": [
       "app",
@@ -11,7 +14,10 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.3",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "files": {
+        "PlugIns/MokuroWidget.appex": "../macos-widget/build/MokuroWidget.appex"
+      }
     }
   }
 }

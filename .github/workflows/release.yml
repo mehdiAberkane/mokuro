@@ -147,10 +147,13 @@ jobs:
           rm -f "$RUNNER_TEMP/probe.txt" "$RUNNER_TEMP/probe.txt.sig"
           echo "Clé de signature Minisign validée."
 
-      - name: Compiler l'interface et le binaire Rust sans clé de signature
+      # Le widget (MOK-64) est compilé ici, sans la clé : tauri.sign.conf.json désactive
+      # le beforeBundleCommand qui le compile lors d'un `tauri build` local.
+      - name: Compiler l'interface, le binaire Rust et le widget sans clé de signature
         run: |
           npm run build
           npx tauri build --no-bundle --config src-tauri/tauri.sign.conf.json
+          sh macos-widget/build.sh
 
       # Signature de code ad hoc (signingIdentity "-") : pas de compte Apple, pas de notarisation.
       - name: Empaqueter l'app macOS (.app, .dmg) et signer l'archive de l'updater
@@ -169,6 +172,9 @@ jobs:
           OUT_DIR="$RUNNER_TEMP/macos-assets"
           mkdir -p "$OUT_DIR"
           codesign --verify --deep --strict "$BUNDLE/macos/Mokuro.app"
+          # Le widget doit garder son bac à sable, sans quoi macOS refuse de le charger.
+          codesign -d --entitlements - --xml "$BUNDLE/macos/Mokuro.app/Contents/PlugIns/MokuroWidget.appex" 2>/dev/null \
+            | tr -d ' \t\n' | grep -q '<key>com.apple.security.app-sandbox</key><true/>'
           cp "$BUNDLE"/dmg/*.dmg "$OUT_DIR/"
           # Nom versionné : l'archive porte sinon le même nom à chaque release.
           cp "$BUNDLE/macos/Mokuro.app.tar.gz" "$OUT_DIR/Mokuro_${VERSION}_aarch64.app.tar.gz"

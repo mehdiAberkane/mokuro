@@ -34,3 +34,6 @@ src-tauri/WixTools/
 Thumbs.db
 *.log
 npm-debug.log*
+
+# Widget macOS compilé (macos-widget/build.sh)
+macos-widget/build/
