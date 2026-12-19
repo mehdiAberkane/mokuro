@@ -77,6 +77,10 @@ describe("ItemDetailDrawer secure quick actions", () => {
       workingDir: "C:\\Program Files\\Mock Studio",
       isMsiexec: false,
       isSteamUri: false,
+      token: "jeton-du-plan-a",
+      signatureStatus: "unsigned",
+      signer: null,
+      warnings: ["Le désinstalleur n'est pas signé : son éditeur ne peut pas être vérifié."],
     });
     mockExecuteItemUninstall.mockResolvedValueOnce(undefined);
 
@@ -97,14 +101,51 @@ describe("ItemDetailDrawer secure quick actions", () => {
     expect(await screen.findByText("Confirmation de désinstallation (vérifiée)")).toBeTruthy();
     expect(screen.getByText("C:\\Program Files\\Mock Studio\\unins000.exe")).toBeTruthy();
     expect(screen.getByText("/SILENT")).toBeTruthy();
+    expect(screen.getByText("Non signé")).toBeTruthy();
+    expect(screen.getByText(/n'est pas signé : son éditeur/)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Confirmer et lancer" }));
-    expect(mockExecuteItemUninstall).toHaveBeenCalledWith("reg:hklm64:MockStudio");
+    expect(mockExecuteItemUninstall).toHaveBeenCalledWith(
+      "reg:hklm64:MockStudio",
+      "jeton-du-plan-a",
+    );
     expect(onUninstallStarted).toHaveBeenCalledWith(ITEM);
 
     const refreshBtn = await screen.findByRole("button", { name: "Actualiser" });
     await user.click(refreshBtn);
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("never shows an inspection answer that arrives after another item was opened", async () => {
+    const user = userEvent.setup();
+    let resolveInspection: (plan: unknown) => void = () => {};
+    mockInspectItemUninstall.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveInspection = resolve;
+      }),
+    );
+    const other: InstalledItem = { ...ITEM, id: "reg:hklm64:Other", name: "Other App" };
+
+    const { rerender } = render(<ItemDetailDrawer item={ITEM} onClose={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Désinstaller…" }));
+    rerender(<ItemDetailDrawer item={other} onClose={vi.fn()} />);
+
+    resolveInspection({
+      executable: "C:\\Program Files\\Mock Studio\\unins000.exe",
+      args: [],
+      workingDir: "C:\\Program Files\\Mock Studio",
+      isMsiexec: false,
+      isSteamUri: false,
+      token: "jeton-du-plan-b",
+      signatureStatus: "valid",
+      signer: "Mock Studio",
+      warnings: [],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.queryByText("Confirmation de désinstallation (vérifiée)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirmer et lancer" })).toBeNull();
+    expect(mockExecuteItemUninstall).not.toHaveBeenCalled();
   });
 
   it("displays security rejection error returned by Rust when uninstall is blocked", async () => {

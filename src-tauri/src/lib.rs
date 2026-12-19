@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use actions::{
-    UninstallPlan, build_uninstall_plan, execute_uninstall_plan, open_item_directory,
-    should_watch_post_exit_cleanup,
+    UninstallPlan, build_uninstall_plan, check_plan_token, execute_uninstall_plan,
+    open_item_directory, should_watch_post_exit_cleanup,
 };
 use cache::{InventoryCache, update_cache_file};
 use disk_size::{
@@ -309,6 +309,7 @@ async fn inspect_item_uninstall(
 async fn execute_item_uninstall(
     app: AppHandle,
     item_id: String,
+    plan_token: String,
     store: State<'_, InventoryStore>,
 ) -> Result<(), String> {
     let item = store
@@ -317,8 +318,10 @@ async fn execute_item_uninstall(
     let item_name = item.name.clone();
     let install_location = item.install_location.clone();
 
-    let (mut child, plan) = tauri::async_runtime::spawn_blocking(move || {
+    let (child, plan) = tauri::async_runtime::spawn_blocking(move || {
         let plan = build_uninstall_plan(&item, true)?;
+        // La commande lancée doit être exactement celle que l'utilisateur a confirmée.
+        check_plan_token(&plan, &plan_token)?;
         let child = execute_uninstall_plan(&plan)?;
         Ok::<_, String>((child, plan))
     })
@@ -328,7 +331,7 @@ async fn execute_item_uninstall(
     // Surveillance asynchrone de la fin du désinstalleur pour rafraîchir automatiquement l'inventaire.
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
-        let exit_code = child.wait().ok().and_then(|status| status.code());
+        let exit_code = child.wait();
         let elapsed_ms = started.elapsed().as_millis();
 
         let _ = app.emit(

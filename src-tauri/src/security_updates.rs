@@ -323,17 +323,6 @@ fn extract_authenticode_signer(wide_path: &[u16]) -> Option<String> {
 /// Vérifie la signature Authenticode Win32 (`WinVerifyTrust`) du binaire principal d'un `InstalledItem`.
 #[cfg(windows)]
 pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
-    use std::ffi::OsStr;
-    use std::mem::{size_of, zeroed};
-    use std::os::windows::ffi::OsStrExt;
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::Security::WinTrust::{
-        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
-        WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
-        WTD_UI_NONE, WinVerifyTrust,
-    };
-
     let Some(bin_path) = resolve_primary_binary_path(item) else {
         return AuthenticodeInfo {
             item_id: item.id.clone(),
@@ -346,7 +335,31 @@ pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
     };
 
     let bin_str = bin_path.to_string_lossy().to_string();
-    let wide: Vec<u16> = OsStr::new(&bin_path)
+    let (status, signer, detail) = verify_file_authenticode(&bin_path);
+    AuthenticodeInfo {
+        item_id: item.id.clone(),
+        binary_path: Some(bin_str),
+        status,
+        signer,
+        detail: detail.to_string(),
+    }
+}
+
+/// Vérifie la signature Authenticode d'un fichier : statut, signataire et explication.
+#[cfg(windows)]
+pub fn verify_file_authenticode(path: &Path) -> (SignatureStatus, Option<String>, &'static str) {
+    use std::ffi::OsStr;
+    use std::mem::{size_of, zeroed};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Security::WinTrust::{
+        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
+        WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+        WTD_UI_NONE, WinVerifyTrust,
+    };
+
+    let wide: Vec<u16> = OsStr::new(path)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -399,13 +412,7 @@ pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
         None
     };
 
-    AuthenticodeInfo {
-        item_id: item.id.clone(),
-        binary_path: Some(bin_str),
-        status,
-        signer,
-        detail: detail.to_string(),
-    }
+    (status, signer, detail)
 }
 
 #[cfg(not(windows))]
