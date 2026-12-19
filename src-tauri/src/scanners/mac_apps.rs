@@ -127,6 +127,12 @@ pub fn publisher_from_bundle_id(bundle_id: &str) -> Option<String> {
     Some(head.to_uppercase().chain(chars).collect())
 }
 
+/// Une app installée par le Mac App Store contient `Contents/_MASReceipt/receipt` (MOK-48).
+pub fn has_app_store_receipt(bundle: &Path) -> bool {
+    fs::symlink_metadata(bundle.join("Contents").join("_MASReceipt").join("receipt"))
+        .is_ok_and(|meta| meta.is_file())
+}
+
 /// Lit un bundle `.app` ; `None` si son `Info.plist` est absent ou illisible.
 pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
     let plist_path = bundle.join("Contents").join("Info.plist");
@@ -177,7 +183,11 @@ pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
         },
         name,
         kind,
-        source: ItemSource::MacApp,
+        source: if has_app_store_receipt(bundle) {
+            ItemSource::MacAppStore
+        } else {
+            ItemSource::MacApp
+        },
         publisher: bundle_id.as_deref().and_then(publisher_from_bundle_id),
         version,
         drive: extract_drive(&location),
@@ -357,5 +367,36 @@ mod tests {
             Some("Valvesoftware")
         );
         assert_eq!(publisher_from_bundle_id("single"), None);
+    }
+
+    #[test]
+    fn marks_mac_app_store_apps_without_duplicating_them() {
+        let root = temp_dir();
+        let store = make_app(
+            &root,
+            "Store App",
+            &[("CFBundleIdentifier", "com.store.app")],
+            false,
+        );
+        fs::create_dir_all(store.join("Contents/_MASReceipt")).unwrap();
+        fs::write(store.join("Contents/_MASReceipt/receipt"), b"receipt").unwrap();
+        // Dossier _MASReceipt vide : app téléchargée, pas du Mac App Store.
+        let web = make_app(
+            &root,
+            "Web App",
+            &[("CFBundleIdentifier", "com.web.app")],
+            true,
+        );
+        fs::create_dir_all(web.join("Contents/_MASReceipt")).unwrap();
+
+        let items = scan_application_roots(&[root.clone(), root.clone()]);
+        assert_eq!(items.len(), 2);
+        let source_of = |id: &str| items.iter().find(|i| i.id == id).map(|i| i.source);
+        assert_eq!(
+            source_of("mac:com.store.app"),
+            Some(ItemSource::MacAppStore)
+        );
+        assert_eq!(source_of("mac:com.web.app"), Some(ItemSource::MacApp));
+        let _ = fs::remove_dir_all(&root);
     }
 }
