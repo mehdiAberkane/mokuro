@@ -20,6 +20,7 @@
     "allow-inspect-item-uninstall",
     "allow-execute-item-uninstall",
     "allow-get-item-footprint",
+    "allow-get-game-saves",
     "allow-scan-orphan-leftovers",
     "allow-cancel-orphan-scan",
     "allow-open-orphan-location",

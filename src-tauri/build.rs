@@ -12,6 +12,7 @@ fn main() {
         "inspect_item_uninstall",
         "execute_item_uninstall",
         "get_item_footprint",
+        "get_game_saves",
         "scan_orphan_leftovers",
         "cancel_orphan_scan",
         "open_orphan_location",

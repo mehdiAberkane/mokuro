@@ -7,6 +7,7 @@ import type {
   HistorySummary,
   IconUpdateBatch,
   InventorySnapshot,
+  GameSaves,
   ItemFootprint,
   ItemSizeUpdate,
   MokuroSettings,
@@ -58,6 +59,10 @@ export async function executeItemUninstall(itemId: string): Promise<void> {
 
 export async function getItemFootprint(itemId: string): Promise<ItemFootprint> {
   return invoke<ItemFootprint>("get_item_footprint", { itemId });
+}
+
+export async function getGameSaves(itemId: string): Promise<GameSaves> {
+  return invoke<GameSaves>("get_game_saves", { itemId });
 }
 
 export async function scanOrphanLeftovers(): Promise<OrphanScanReport> {
