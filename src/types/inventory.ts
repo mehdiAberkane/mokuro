@@ -30,6 +30,12 @@ export interface UninstallPlan {
   workingDir: string;
   isMsiexec: boolean;
   isSteamUri: boolean;
+  /** Empreinte de l'élément et de la commande, exigée à l'exécution. */
+  token: string;
+  /** Signature du désinstalleur ; `null` pour msiexec (binaire de Windows). */
+  signatureStatus: SignatureStatus | null;
+  signer: string | null;
+  warnings: string[];
 }
 
 export type FootprintCategory =

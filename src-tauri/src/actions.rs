@@ -3,25 +3,85 @@
 //! - parsing Windows natif via `CommandLineToArgvW` + défense contre les *Unquoted Uninstall Paths* ;
 //! - interdiction absolue des shells (`cmd`, `powershell`, `wscript`, `mshta`, etc.) et scripts ;
 //! - validation stricte de `msiexec.exe` (`/I{GUID}` ou `/X{GUID}`) ;
-//! - prévention du *DLL Search Order Hijacking* via `current_dir` fixé sur `C:\Windows\System32`
-//!   ou le dossier canonique vérifié.
+//! - prévention du *DLL Search Order Hijacking* via `current_dir` fixé sur le dossier système
+//!   (résolu par `GetSystemDirectoryW`) ou le dossier canonique vérifié ;
+//! - règle positive : aucun binaire de `%SystemRoot%` hormis `msiexec.exe` ;
+//! - plan lié à son élément par un jeton exigé à l'exécution (MOK-27) ;
+//! - lancement par `ShellExecuteExW` pour laisser Windows demander l'élévation (UAC).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
+use std::sync::OnceLock;
 
 use serde::Serialize;
 
 use crate::fs_guard::should_skip_entry_metadata;
 use crate::models::{InstalledItem, normalize_path};
+use crate::security_updates::SignatureStatus;
 
-const SYSTEM32_DIR: &str = "C:\\Windows\\System32";
-const MSIEXEC_CANONICAL: &str = "C:\\Windows\\System32\\msiexec.exe";
+/// Valeurs par défaut, utilisées seulement si l'API Windows ne répond pas (et hors Windows).
+const DEFAULT_WINDOWS_DIR: &str = "C:\\Windows";
+const DEFAULT_SYSTEM_DIR: &str = "C:\\Windows\\System32";
+
 #[cfg(windows)]
-const EXPLORER_CANONICAL: &str = "C:\\Windows\\explorer.exe";
+fn read_windows_path(fetch: unsafe extern "system" fn(*mut u16, u32) -> u32) -> Option<String> {
+    let mut buf = [0u16; 512];
+    // SAFETY: le tampon et sa taille sont valides ; la fonction écrit au plus `buf.len()` unités.
+    let len = unsafe { fetch(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    (len > 0 && len < buf.len()).then(|| String::from_utf16_lossy(&buf[..len]))
+}
 
-/// Shells et LOLBins strictement interdits comme exécutables de désinstallation.
+/// Dossier Windows réel (`GetWindowsDirectoryW`), même si Windows n'est pas sur `C:`.
+fn windows_dir() -> &'static str {
+    static DIR: OnceLock<String> = OnceLock::new();
+    DIR.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+            if let Some(dir) = read_windows_path(GetWindowsDirectoryW) {
+                return dir;
+            }
+        }
+        DEFAULT_WINDOWS_DIR.to_string()
+    })
+}
+
+/// Dossier système réel (`GetSystemDirectoryW`, en général `…\System32`).
+fn system_dir() -> &'static str {
+    static DIR: OnceLock<String> = OnceLock::new();
+    DIR.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+            if let Some(dir) = read_windows_path(GetSystemDirectoryW) {
+                return dir;
+            }
+        }
+        DEFAULT_SYSTEM_DIR.to_string()
+    })
+}
+
+fn msiexec_canonical() -> String {
+    format!("{}\\msiexec.exe", system_dir())
+}
+
+/// Vrai si `path` est `dir` lui-même ou se trouve dessous (comparaison sans casse).
+fn is_under_dir(path: &str, dir: &str) -> bool {
+    let path = path.replace('/', "\\").to_ascii_lowercase();
+    let dir = dir
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    path == dir
+        || path
+            .strip_prefix(&dir)
+            .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// Noms de shells et LOLBins refusés où qu'ils se trouvent. Ce n'est qu'une défense
+/// d'appoint : la règle principale refuse tout binaire situé sous `%SystemRoot%`.
 const FORBIDDEN_EXECUTABLES: &[&str] = &[
     "cmd",
     "cmd.exe",
@@ -69,6 +129,111 @@ pub struct UninstallPlan {
     pub working_dir: String,
     pub is_msiexec: bool,
     pub is_steam_uri: bool,
+    /// Empreinte de l'élément et de la commande : exigée à l'exécution pour que la commande
+    /// lancée soit exactement celle que l'utilisateur a lue.
+    pub token: String,
+    /// Signature Authenticode du désinstalleur (`None` pour `msiexec`, binaire de Windows).
+    pub signature_status: Option<SignatureStatus>,
+    pub signer: Option<String>,
+    /// Points d'attention affichés dans la confirmation (non signé, dossier inscriptible…).
+    pub warnings: Vec<String>,
+}
+
+/// Empreinte FNV-1a 64 bits de l'élément et de la commande. Elle ne sert pas à authentifier
+/// (la commande est de toute façon reconstruite côté Rust) mais à détecter tout écart entre
+/// le plan affiché et le plan exécuté.
+pub fn plan_token(item_id: &str, executable: &str, args: &[String], working_dir: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |part: &str| {
+        for byte in part.bytes().chain(std::iter::once(0x1f)) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    feed(item_id);
+    feed(executable);
+    for arg in args {
+        feed(arg);
+    }
+    feed(working_dir);
+    format!("{hash:016x}")
+}
+
+/// Refuse l'exécution si le plan reconstruit ne correspond plus à celui que l'utilisateur a confirmé.
+pub fn check_plan_token(plan: &UninstallPlan, confirmed_token: &str) -> Result<(), String> {
+    if plan.token == confirmed_token {
+        Ok(())
+    } else {
+        Err("La commande de désinstallation a changé depuis la confirmation : relancez l'inspection.".to_string())
+    }
+}
+
+impl UninstallPlan {
+    fn new(
+        item: &InstalledItem,
+        executable: String,
+        args: Vec<String>,
+        working_dir: String,
+        is_msiexec: bool,
+        is_steam_uri: bool,
+    ) -> Self {
+        let token = plan_token(&item.id, &executable, &args, &working_dir);
+        Self {
+            executable,
+            args,
+            working_dir,
+            is_msiexec,
+            is_steam_uri,
+            token,
+            signature_status: None,
+            signer: None,
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// Dossiers où n'importe quel programme de l'utilisateur peut écrire : un désinstalleur
+/// qui s'y trouve a pu être remplacé sans élévation.
+fn is_in_user_writable_dir(path: &str) -> bool {
+    ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP"]
+        .iter()
+        .filter_map(|var| std::env::var(var).ok())
+        .filter(|dir| dir.len() > 3)
+        .any(|dir| is_under_dir(path, &dir))
+}
+
+#[cfg(windows)]
+fn signature_of(path: &str) -> (SignatureStatus, Option<String>) {
+    let (status, signer, _) = crate::security_updates::verify_file_authenticode(Path::new(path));
+    (status, signer)
+}
+
+#[cfg(not(windows))]
+fn signature_of(_path: &str) -> (SignatureStatus, Option<String>) {
+    (SignatureStatus::Unavailable, None)
+}
+
+/// Complète le plan d'un désinstalleur `.exe` avec sa signature et les avertissements.
+fn annotate_plan(mut plan: UninstallPlan, check_signature: bool) -> UninstallPlan {
+    if check_signature {
+        let (status, signer) = signature_of(&plan.executable);
+        match status {
+            SignatureStatus::Unsigned => plan.warnings.push(
+                "Le désinstalleur n'est pas signé : son éditeur ne peut pas être vérifié."
+                    .to_string(),
+            ),
+            SignatureStatus::Invalid => plan
+                .warnings
+                .push("La signature du désinstalleur est invalide ou non approuvée.".to_string()),
+            SignatureStatus::Valid | SignatureStatus::Unavailable => {}
+        }
+        plan.signature_status = Some(status);
+        plan.signer = signer;
+    }
+    if is_in_user_writable_dir(&plan.executable) {
+        plan.warnings.push("Le désinstalleur se trouve dans un dossier de votre profil, où n'importe quel programme peut écrire.".to_string());
+    }
+    plan
 }
 
 /// Retire le préfixe `\\?\` ajouté par `fs::canonicalize` sur Windows.
@@ -250,13 +415,10 @@ fn is_forbidden_executable(exe_raw: &str) -> bool {
 
 fn is_msiexec_name(exe_raw: &str) -> bool {
     let lower = exe_raw.trim().replace('/', "\\").to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "msiexec"
-            | "msiexec.exe"
-            | "c:\\windows\\system32\\msiexec.exe"
-            | "c:\\windows\\syswow64\\msiexec.exe"
-    )
+    lower == "msiexec"
+        || lower == "msiexec.exe"
+        || lower == msiexec_canonical().to_ascii_lowercase()
+        || lower == format!("{}\\syswow64\\msiexec.exe", windows_dir()).to_ascii_lowercase()
 }
 
 /// Valide strictement les arguments `msiexec.exe` : uniquement `/X{GUID}` ou `/I{GUID}`
@@ -404,13 +566,15 @@ pub fn build_uninstall_plan(
             "C:\\Program Files (x86)\\Steam\\steam.exe".to_string()
         };
 
-        return Ok(UninstallPlan {
-            executable: steam_exe,
-            args: vec![format!("steam://uninstall/{parsed_id}")],
-            working_dir: SYSTEM32_DIR.to_string(),
-            is_msiexec: false,
-            is_steam_uri: true,
-        });
+        let plan = UninstallPlan::new(
+            item,
+            steam_exe,
+            vec![format!("steam://uninstall/{parsed_id}")],
+            system_dir().to_string(),
+            false,
+            true,
+        );
+        return Ok(annotate_plan(plan, verify_fs));
     }
 
     let (exe_raw, args) = split_executable_and_args(raw)?;
@@ -425,13 +589,14 @@ pub fn build_uninstall_plan(
     // Cas 2 : msiexec.exe -> validation stricte /X{GUID} ou /I{GUID} + binaire System32 fixe
     if is_msiexec_name(&exe_raw) {
         let validated_args = validate_msiexec_args(&args)?;
-        return Ok(UninstallPlan {
-            executable: MSIEXEC_CANONICAL.to_string(),
-            args: validated_args,
-            working_dir: SYSTEM32_DIR.to_string(),
-            is_msiexec: true,
-            is_steam_uri: false,
-        });
+        return Ok(UninstallPlan::new(
+            item,
+            msiexec_canonical(),
+            validated_args,
+            system_dir().to_string(),
+            true,
+            false,
+        ));
     }
 
     // Cas 3 : désinstalleur .exe dédié
@@ -491,34 +656,37 @@ pub fn build_uninstall_plan(
         // Anti-DLL Search Order Hijacking : fixer current_dir sur System32 pour les binaires système/Steam,
         // sinon sur le dossier parent canonique vérifié de l'exécutable.
         let cwd = if is_steam_uri {
-            SYSTEM32_DIR.to_string()
+            system_dir().to_string()
         } else {
             canonical
                 .parent()
                 .and_then(strip_verbatim_prefix)
-                .unwrap_or_else(|| SYSTEM32_DIR.to_string())
+                .unwrap_or_else(|| system_dir().to_string())
         };
         (canonical_str, cwd)
     } else {
         let cwd = if is_steam_uri {
-            SYSTEM32_DIR.to_string()
+            system_dir().to_string()
         } else {
             Path::new(&exe_norm)
                 .parent()
                 .and_then(|p| p.to_str())
                 .map(ToString::to_string)
-                .unwrap_or_else(|| SYSTEM32_DIR.to_string())
+                .unwrap_or_else(|| system_dir().to_string())
         };
         (exe_norm, cwd)
     };
 
-    Ok(UninstallPlan {
-        executable: final_exe,
-        args,
-        working_dir,
-        is_msiexec: false,
-        is_steam_uri,
-    })
+    // Règle positive : hormis `msiexec.exe` (traité plus haut), aucun binaire de Windows
+    // (`reg.exe`, `shutdown.exe`, copie renommée de `cmd.exe`…) ne peut servir de désinstalleur.
+    if is_under_dir(&final_exe, windows_dir()) {
+        return Err(format!(
+            "Exécution bloquée : `{final_exe}` est un programme de Windows, pas un désinstalleur."
+        ));
+    }
+
+    let plan = UninstallPlan::new(item, final_exe, args, working_dir, false, is_steam_uri);
+    Ok(annotate_plan(plan, verify_fs))
 }
 
 /// Ouvre le répertoire d'installation d'un `InstalledItem` via `C:\Windows\explorer.exe`
@@ -548,9 +716,9 @@ pub fn open_item_directory(item: &InstalledItem) -> Result<(), String> {
     let canonical_str = strip_verbatim_prefix(&canonical)
         .ok_or_else(|| "Ouverture refusée hors disque local.".to_string())?;
 
-    Command::new(EXPLORER_CANONICAL)
+    Command::new(format!("{}\\explorer.exe", windows_dir()))
         .arg(&canonical_str)
-        .current_dir(SYSTEM32_DIR)
+        .current_dir(system_dir())
         .spawn()
         .map_err(|e| format!("Impossible d'ouvrir l'Explorateur Windows : {e}"))?;
 
@@ -569,19 +737,127 @@ pub fn should_watch_post_exit_cleanup(plan: &UninstallPlan, elapsed_ms: u128) ->
     !plan.is_steam_uri && !plan.is_msiexec && elapsed_ms < 3_000
 }
 
-/// Lance un `UninstallPlan` déjà validé directement (sans shell, avec `current_dir` verrouillé)
-/// et retourne le handle `Child` pour surveiller la fin du désinstalleur en arrière-plan.
+/// Met un argument entre guillemets selon les règles de `CommandLineToArgvW`, pour que le
+/// programme lancé retrouve exactement la liste d'arguments validée.
+pub fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Désinstalleur lancé, dont on peut attendre la fin.
+pub struct RunningUninstaller {
+    #[cfg(windows)]
+    process: windows_sys::Win32::Foundation::HANDLE,
+}
+
+// SAFETY: un handle de processus Windows peut être utilisé depuis n'importe quel thread.
+unsafe impl Send for RunningUninstaller {}
+
+impl RunningUninstaller {
+    /// Attend la fin du désinstalleur et renvoie son code de sortie, si Windows le donne.
+    #[cfg(windows)]
+    pub fn wait(self) -> Option<i32> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, INFINITE, WaitForSingleObject,
+        };
+        if self.process.is_null() {
+            return None;
+        }
+        let mut code: u32 = 0;
+        // SAFETY: `process` est un handle valide rendu par `ShellExecuteExW`, fermé une seule fois.
+        let ok = unsafe {
+            WaitForSingleObject(self.process, INFINITE);
+            let ok = GetExitCodeProcess(self.process, &mut code);
+            CloseHandle(self.process);
+            ok
+        };
+        (ok != 0).then_some(code as i32)
+    }
+
+    #[cfg(not(windows))]
+    pub fn wait(self) -> Option<i32> {
+        None
+    }
+}
+
+/// Lance un `UninstallPlan` déjà validé, sans shell, avec le répertoire de travail verrouillé.
+/// `ShellExecuteExW` (verbe par défaut) laisse Windows afficher l'UAC quand le manifeste du
+/// désinstalleur exige l'administrateur, là où `CreateProcess` échouait (erreur 740).
 #[cfg(windows)]
-pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<std::process::Child, String> {
-    Command::new(&plan.executable)
-        .args(&plan.args)
-        .current_dir(&plan.working_dir)
-        .spawn()
-        .map_err(|e| format!("Impossible de lancer le désinstalleur : {e}"))
+pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<RunningUninstaller, String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide = |value: &str| -> Vec<u16> {
+        OsStr::new(value)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let file = wide(&plan.executable);
+    let parameters = wide(
+        &plan
+            .args
+            .iter()
+            .map(|a| quote_windows_arg(a))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let directory = wide(&plan.working_dir);
+
+    // SAFETY: structure C entièrement initialisée à zéro, puis remplie ; les chaînes vivent
+    // jusqu'à la fin de l'appel.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpFile = file.as_ptr();
+    info.lpParameters = parameters.as_ptr();
+    info.lpDirectory = directory.as_ptr();
+    info.nShow = SW_SHOWNORMAL;
+
+    // SAFETY: `info` est valide et correctement dimensionné.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(if err.raw_os_error() == Some(1223) {
+            "Désinstallation annulée : l'autorisation administrateur a été refusée.".to_string()
+        } else {
+            format!("Impossible de lancer le désinstalleur : {err}")
+        });
+    }
+    Ok(RunningUninstaller {
+        process: info.hProcess,
+    })
 }
 
 #[cfg(not(windows))]
-pub fn execute_uninstall_plan(_plan: &UninstallPlan) -> Result<std::process::Child, String> {
+pub fn execute_uninstall_plan(_plan: &UninstallPlan) -> Result<RunningUninstaller, String> {
     Err("La désinstallation est uniquement prise en charge sous Windows.".to_string())
 }
 
@@ -629,6 +905,11 @@ mod tests {
             "\\\\attacker\\share\\uninst.exe",
             "C:\\Program Files\\App\\..\\..\\Windows\\System32\\cmd.exe",
             "scoop uninstall ripgrep",
+            // Règle positive : aucun binaire de Windows, même absent de la liste de noms.
+            "C:\\Windows\\System32\\reg.exe delete HKCU\\Software /f",
+            "C:\\Windows\\System32\\shutdown.exe /s /t 0",
+            "\"C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\msbuild.exe\" evil.proj",
+            "C:\\Windows\\Temp\\renamed-shell.exe /c calc",
         ];
 
         for cmd in dangerous {
@@ -644,12 +925,12 @@ mod tests {
     fn validates_msiexec_strictly_for_product_guids_only() {
         let valid_x = sample_item("MsiExec.exe /X{12345678-1234-1234-1234-1234567890AB}", None);
         let plan_x = build_uninstall_plan(&valid_x, false).expect("valid /X{GUID}");
-        assert_eq!(plan_x.executable, MSIEXEC_CANONICAL);
+        assert_eq!(plan_x.executable, msiexec_canonical());
         assert_eq!(
             plan_x.args,
             vec!["/X{12345678-1234-1234-1234-1234567890AB}"]
         );
-        assert_eq!(plan_x.working_dir, SYSTEM32_DIR);
+        assert_eq!(plan_x.working_dir, system_dir());
         assert!(plan_x.is_msiexec);
 
         let valid_split = sample_item(
@@ -690,7 +971,7 @@ mod tests {
         let plan_s = build_uninstall_plan(&steam_uri, false).expect("steam uri");
         assert!(plan_s.is_steam_uri);
         assert_eq!(plan_s.args, vec!["steam://uninstall/730"]);
-        assert_eq!(plan_s.working_dir, SYSTEM32_DIR);
+        assert_eq!(plan_s.working_dir, system_dir());
 
         let mismatched_steam = sample_item("steam://uninstall/999", Some(730));
         assert!(build_uninstall_plan(&mismatched_steam, false).is_err());
@@ -721,13 +1002,14 @@ mod tests {
 
     #[test]
     fn watches_post_exit_cleanup_only_for_fast_non_msi_non_steam_uninstallers() {
-        let exe_plan = UninstallPlan {
-            executable: "C:\\Program Files\\App\\Uninstall.exe".to_string(),
-            args: Vec::new(),
-            working_dir: "C:\\Program Files\\App".to_string(),
-            is_msiexec: false,
-            is_steam_uri: false,
-        };
+        let exe_plan = UninstallPlan::new(
+            &sample_item("x", None),
+            "C:\\Program Files\\App\\Uninstall.exe".to_string(),
+            Vec::new(),
+            "C:\\Program Files\\App".to_string(),
+            false,
+            false,
+        );
         assert!(should_watch_post_exit_cleanup(&exe_plan, 450));
         assert!(!should_watch_post_exit_cleanup(&exe_plan, 8_000));
 
@@ -742,5 +1024,90 @@ mod tests {
             ..exe_plan
         };
         assert!(!should_watch_post_exit_cleanup(&steam_plan, 450));
+    }
+
+    #[test]
+    fn plan_token_binds_the_item_and_the_exact_command() {
+        let msi = "MsiExec.exe /X{12345678-1234-1234-1234-1234567890AB}";
+        let plan = build_uninstall_plan(&sample_item(msi, None), false).unwrap();
+        assert_eq!(plan.token.len(), 16);
+        assert!(check_plan_token(&plan, &plan.token).is_ok());
+
+        // Même commande sur un autre élément : jeton différent.
+        let mut other = sample_item(msi, None);
+        other.id = "test:other".to_string();
+        let other_plan = build_uninstall_plan(&other, false).unwrap();
+        assert_ne!(plan.token, other_plan.token);
+        assert!(check_plan_token(&other_plan, &plan.token).is_err());
+
+        // Commande modifiée entre l'inspection et l'exécution : jeton périmé refusé.
+        let changed = build_uninstall_plan(
+            &sample_item(
+                "MsiExec.exe /X{12345678-1234-1234-1234-1234567890AB} /norestart",
+                None,
+            ),
+            false,
+        )
+        .unwrap();
+        assert!(check_plan_token(&changed, &plan.token).is_err());
+
+        // Les séparateurs empêchent deux découpages différents d'avoir la même empreinte.
+        assert_ne!(
+            plan_token("a", "b", &["c d".to_string()], "e"),
+            plan_token("a", "b", &["c".to_string(), "d".to_string()], "e")
+        );
+    }
+
+    #[test]
+    fn quotes_arguments_like_command_line_to_argv() {
+        assert_eq!(quote_windows_arg("/S"), "/S");
+        assert_eq!(quote_windows_arg(""), "\"\"");
+        assert_eq!(
+            quote_windows_arg("C:\\Program Files\\App"),
+            "\"C:\\Program Files\\App\""
+        );
+        assert_eq!(
+            quote_windows_arg("C:\\dir with space\\"),
+            "\"C:\\dir with space\\\\\""
+        );
+        assert_eq!(quote_windows_arg("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(quote_windows_arg("a\\\\\"b"), "\"a\\\\\\\\\\\"b\"");
+        assert_eq!(quote_windows_arg("C:\\no\\space"), "C:\\no\\space");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn quoted_arguments_round_trip_through_command_line_to_argv() {
+        for arg in [
+            "/S",
+            "",
+            "C:\\Program Files\\App",
+            "dir\\",
+            "say \"hi\"",
+            "a\\\\\"b",
+            "tab\there",
+        ] {
+            let line = format!("prog.exe {}", quote_windows_arg(arg));
+            let parsed = parse_windows_command_line(&line).unwrap();
+            assert_eq!(
+                parsed,
+                vec!["prog.exe".to_string(), arg.to_string()],
+                "{arg:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compares_windows_dirs_without_case_and_on_whole_segments() {
+        assert!(is_under_dir(
+            "c:\\windows\\system32\\reg.exe",
+            "C:\\Windows"
+        ));
+        assert!(is_under_dir("D:\\WinNT\\System32\\x.exe", "D:\\WinNT\\"));
+        assert!(!is_under_dir("C:\\WindowsApps\\tool.exe", "C:\\Windows"));
+        assert!(!is_under_dir(
+            "C:\\Program Files\\App\\u.exe",
+            "C:\\Windows"
+        ));
     }
 }

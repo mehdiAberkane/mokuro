@@ -78,7 +78,10 @@ export function ItemDetailDrawer({
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [uninstallPlan, setUninstallPlan] = useState<UninstallPlan | null>(null);
+  // Le plan est rangé avec l'élément inspecté : une réponse arrivée après un changement
+  // d'élément n'est jamais affichée ni exécutée sur un autre élément (MOK-27).
+  const [inspected, setInspected] = useState<{ itemId: string; plan: UninstallPlan } | null>(null);
+  const uninstallPlan = inspected && inspected.itemId === item?.id ? inspected.plan : null;
   const [actionBusy, setActionBusy] = useState(false);
   const [footprint, setFootprint] = useState<ItemFootprint | null>(null);
   const [footprintLoading, setFootprintLoading] = useState(false);
@@ -120,9 +123,9 @@ export function ItemDetailDrawer({
     setActionSuccess(null);
     try {
       const plan = await inspectItemUninstall(targetItemId);
-      setUninstallPlan(plan);
+      setInspected({ itemId: targetItemId, plan });
     } catch (err) {
-      setUninstallPlan(null);
+      setInspected(null);
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setActionBusy(false);
@@ -132,7 +135,7 @@ export function ItemDetailDrawer({
   useEffect(() => {
     setActionError(null);
     setActionSuccess(null);
-    setUninstallPlan(null);
+    setInspected(null);
     setActionBusy(false);
 
     if (itemId && autoInspectUninstall && hasUninstallString) {
@@ -224,11 +227,12 @@ export function ItemDetailDrawer({
   };
 
   const handleConfirmUninstall = async () => {
+    if (!uninstallPlan) return;
     setActionBusy(true);
     setActionError(null);
     try {
-      await executeItemUninstall(item.id);
-      setUninstallPlan(null);
+      await executeItemUninstall(item.id, uninstallPlan.token);
+      setInspected(null);
       onUninstallStarted?.(item);
       setActionSuccess(
         "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
@@ -418,6 +422,32 @@ export function ItemDetailDrawer({
                 </div>
 
                 <div>
+                  <p className="text-amber-200/75">Éditeur du désinstalleur</p>
+                  <p className="mt-0.5 text-zinc-200">
+                    {uninstallPlan.signatureStatus === null
+                      ? "Windows Installer (programme de Windows)"
+                      : uninstallPlan.signatureStatus === "valid"
+                        ? `Signé par ${uninstallPlan.signer ?? "un éditeur sans nom"}`
+                        : uninstallPlan.signatureStatus === "unavailable"
+                          ? "Signature non vérifiable"
+                          : uninstallPlan.signatureStatus === "unsigned"
+                            ? "Non signé"
+                            : "Signature invalide"}
+                  </p>
+                </div>
+
+                {uninstallPlan.warnings.length > 0 ? (
+                  <ul className="space-y-1 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-rose-200">
+                    {uninstallPlan.warnings.map((warning) => (
+                      <li key={warning} className="flex gap-1.5">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        <span>{warning}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                <div>
                   <p className="text-amber-200/75">Répertoire de travail verrouillé</p>
                   <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-300">
                     {displayText(uninstallPlan.workingDir)}
@@ -439,7 +469,7 @@ export function ItemDetailDrawer({
                   variant="secondary"
                   size="sm"
                   disabled={actionBusy}
-                  onClick={() => setUninstallPlan(null)}
+                  onClick={() => setInspected(null)}
                 >
                   Annuler
                 </Button>

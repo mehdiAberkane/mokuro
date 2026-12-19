@@ -55,8 +55,9 @@ export async function inspectItemUninstall(itemId: string): Promise<UninstallPla
   return invoke<UninstallPlan>("inspect_item_uninstall", { itemId });
 }
 
-export async function executeItemUninstall(itemId: string): Promise<void> {
-  return invoke<void>("execute_item_uninstall", { itemId });
+/** Lance le plan confirmé : le jeton garantit que la commande est celle qui a été affichée. */
+export async function executeItemUninstall(itemId: string, planToken: string): Promise<void> {
+  return invoke<void>("execute_item_uninstall", { itemId, planToken });
 }
 
 export async function getItemFootprint(itemId: string): Promise<ItemFootprint> {
