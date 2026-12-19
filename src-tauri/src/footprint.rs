@@ -1444,9 +1444,16 @@ pub fn open_orphan_directory(target_path: &str, roots: &FootprintRoots) -> Resul
     Ok(())
 }
 
-#[cfg(not(windows))]
+/// Révèle un dossier résiduel validé dans le Finder (MOK-58).
+#[cfg(target_os = "macos")]
+pub fn open_orphan_directory(target_path: &str, roots: &FootprintRoots) -> Result<(), String> {
+    let canonical = validate_orphan_target_path(target_path, roots)?;
+    crate::actions::reveal_in_finder(&canonical)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_orphan_directory(_target_path: &str, _roots: &FootprintRoots) -> Result<(), String> {
-    Err("L'ouverture de dossier est uniquement prise en charge sous Windows.".to_string())
+    Err("L'ouverture de dossier n'est pas prise en charge sur ce système.".to_string())
 }
 
 /// Index autoritaire en mémoire des résidus détectés (`orphan_id` -> `OrphanLeftover`).

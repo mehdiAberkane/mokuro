@@ -1982,6 +1982,7 @@ name = "mokuro"
 version = "0.4.0"
 dependencies = [
  "image",
+ "plist",
  "serde",
  "serde_json",
  "tauri",

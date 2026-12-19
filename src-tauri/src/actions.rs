@@ -11,7 +11,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -747,9 +747,57 @@ pub fn open_item_directory(item: &InstalledItem) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+/// Révèle un chemin local validé dans le Finder (`/usr/bin/open -R`), sans shell (MOK-58).
+///
+/// Le chemin est canonicalisé (liens symboliques résolus, plus aucun `..`) puis revérifié
+/// contre les garde-fous : une racine système ne peut jamais être visée.
+#[cfg(target_os = "macos")]
+pub fn reveal_in_finder(path: &Path) -> Result<(), String> {
+    use crate::fs_guard::is_safe_scannable_dir;
+
+    let canonical = fs::canonicalize(path)
+        .map_err(|_| "Impossible de résoudre le chemin canonique du dossier.".to_string())?;
+    let canonical_str = canonical
+        .to_str()
+        .ok_or_else(|| "Chemin canonique non UTF-8.".to_string())?;
+    if !canonical_str.starts_with('/') || !is_safe_scannable_dir(canonical_str) {
+        return Err("Ouverture refusée : dossier système ou racine partagée.".to_string());
+    }
+    Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(&canonical)
+        .current_dir("/")
+        .spawn()
+        .map_err(|e| format!("Impossible d'ouvrir le Finder : {e}"))?;
+    Ok(())
+}
+
+/// Révèle le dossier d'installation (ou le bundle `.app`) d'un élément dans le Finder.
+#[cfg(target_os = "macos")]
+pub fn open_item_directory(item: &InstalledItem) -> Result<(), String> {
+    use crate::fs_guard::is_safe_scannable_dir;
+
+    let raw_loc = item
+        .install_location
+        .as_deref()
+        .ok_or_else(|| "Aucun dossier d'installation connu pour cet élément.".to_string())?;
+    let norm =
+        normalize_path(raw_loc).ok_or_else(|| "Chemin d'installation invalide.".to_string())?;
+    if !norm.starts_with('/') || !is_safe_scannable_dir(&norm) {
+        return Err("Ouverture refusée : dossier système ou racine partagée.".to_string());
+    }
+    let path = Path::new(&norm);
+    let meta = fs::symlink_metadata(path)
+        .map_err(|_| "Le dossier d'installation n'existe plus sur le disque.".to_string())?;
+    if !meta.is_dir() || should_skip_entry_metadata(&meta) {
+        return Err("Le chemin ne pointe pas vers un dossier local réel.".to_string());
+    }
+    reveal_in_finder(path)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_item_directory(_item: &InstalledItem) -> Result<(), String> {
-    Err("L'ouverture du dossier est uniquement prise en charge sous Windows.".to_string())
+    Err("L'ouverture du dossier n'est pas prise en charge sur ce système.".to_string())
 }
 
 /// Détermine si un désinstalleur qui a quitté rapidement (< 3 s) mérite une surveillance
@@ -887,6 +935,33 @@ pub fn execute_uninstall_plan(_plan: &UninstallPlan) -> Result<RunningUninstalle
 mod tests {
     use super::*;
     use crate::models::{ItemKind, ItemSource, SizeSource};
+
+    /// Seuls les refus sont testés : un chemin accepté ouvrirait réellement le Finder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_reveal_refuses_system_roots_and_missing_paths() {
+        for location in [
+            "/",
+            "/System",
+            "/Applications",
+            "/usr/bin",
+            "~",
+            "/Applications/../System",
+            "/Applications/Absent-Mokuro-Test.app",
+        ] {
+            let mut item = sample_item("", None);
+            item.install_location = Some(location.to_string());
+            assert!(
+                open_item_directory(&item).is_err(),
+                "aurait dû être refusé : {location}"
+            );
+        }
+        let mut item = sample_item("", None);
+        item.install_location = None;
+        assert!(open_item_directory(&item).is_err());
+        // `/tmp` est un lien vers `/private/tmp` : refusé, avant comme après canonicalisation.
+        assert!(reveal_in_finder(Path::new("/tmp")).is_err());
+    }
 
     fn sample_item(uninstall: &str, steam_app_id: Option<u32>) -> InstalledItem {
         InstalledItem {
