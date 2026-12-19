@@ -408,6 +408,93 @@ async fn get_game_saves(
     .map_err(|err| format!("Échec de la recherche des sauvegardes : {err}"))
 }
 
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Copie les sauvegardes d'un jeu dans une archive `.zip`. Le dossier de destination est choisi
+/// dans la boîte de dialogue système ouverte ici : aucun chemin ne vient du frontend.
+/// `None` si l'utilisateur annule.
+#[tauri::command]
+async fn archive_game_saves(
+    app: tauri::AppHandle,
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<Option<saves::SavesArchiveResult>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_title(format!(
+                "Dossier où archiver les sauvegardes de {}",
+                item.name
+            ))
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let destination = picked
+            .into_path()
+            .map_err(|_| "Dossier de destination invalide.".to_string())?;
+        saves::archive_game_saves(
+            &item,
+            &saves::SaveRoots::detect_system(),
+            &destination,
+            now_secs(),
+        )
+        .map(Some)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'archivage des sauvegardes : {err}"))?
+}
+
+/// Restaure une archive de sauvegardes Mokuro de ce jeu, choisie dans la boîte de dialogue
+/// système. `None` si l'utilisateur annule.
+#[tauri::command]
+async fn restore_game_saves(
+    app: tauri::AppHandle,
+    item_id: String,
+    store: State<'_, InventoryStore>,
+) -> Result<Option<saves::SavesRestoreResult>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_title(format!(
+                "Archive de sauvegardes de {} à restaurer",
+                item.name
+            ))
+            .add_filter("Archive de sauvegardes Mokuro", &["zip"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let archive = picked
+            .into_path()
+            .map_err(|_| "Fichier d'archive invalide.".to_string())?;
+        saves::restore_game_saves(
+            &item,
+            &saves::SaveRoots::detect_system(),
+            &archive,
+            now_secs(),
+        )
+        .map(Some)
+    })
+    .await
+    .map_err(|err| format!("Échec de la restauration des sauvegardes : {err}"))?
+}
+
 #[tauri::command]
 async fn scan_orphan_leftovers(
     store: State<'_, InventoryStore>,
@@ -1115,6 +1202,9 @@ pub fn run() {
         .manage(InventoryStore::default())
         .manage(OrphanStore::default())
         .manage(WingetUpdateStore::default())
+        // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
+        // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
@@ -1135,6 +1225,8 @@ pub fn run() {
             execute_item_uninstall,
             get_item_footprint,
             get_game_saves,
+            archive_game_saves,
+            restore_game_saves,
             scan_orphan_leftovers,
             cancel_orphan_scan,
             open_orphan_location,

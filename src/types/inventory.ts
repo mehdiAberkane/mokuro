@@ -75,6 +75,20 @@ export interface SaveFolder {
   containsSensitiveFiles: boolean;
 }
 
+export interface SavesArchiveResult {
+  archivePath: string;
+  foldersArchived: number;
+  filesArchived: number;
+  archiveBytes: number;
+}
+
+export interface SavesRestoreResult {
+  foldersRestored: number;
+  filesRestored: number;
+  /** Dossiers déjà présents, renommés à côté plutôt qu'écrasés. */
+  setAside: string[];
+}
+
 export interface GameSaves {
   itemId: string;
   folders: SaveFolder[];

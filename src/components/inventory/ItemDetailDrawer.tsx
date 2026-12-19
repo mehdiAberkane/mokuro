@@ -28,7 +28,7 @@ import type {
   UninstallPlan,
 } from "../../types/inventory";
 import { ItemNotesSection } from "./ItemNotesSection";
-import { GameSavesSection } from "./GameSavesSection";
+import { ArchiveSavesButton, GameSavesSection } from "./GameSavesSection";
 import {
   executeItemUninstall,
   getItemFootprint,
@@ -374,6 +374,20 @@ export function ItemDetailDrawer({
                 <AlertTriangle className="h-4 w-4 text-amber-400" />
                 <span>Confirmation de désinstallation (vérifiée)</span>
               </div>
+
+              {item.kind === "game" ? (
+                <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/8 p-3 text-xs text-emerald-100">
+                  <p>
+                    Les sauvegardes d&apos;un jeu restent souvent après sa désinstallation, mais pas
+                    toujours. Faites-en une copie avant de continuer.
+                  </p>
+                  <ArchiveSavesButton
+                    itemId={item.id}
+                    displayText={displayText}
+                    label="Archiver les sauvegardes d'abord"
+                  />
+                </div>
+              ) : null}
 
               <div className="space-y-2 text-xs">
                 <div>
