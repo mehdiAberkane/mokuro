@@ -1,0 +1,33 @@
+import {
+  ArrowLeftRight,
+  ArrowUpCircle,
+  FolderSearch,
+  Gamepad2,
+  HardDrive,
+  History,
+  LayoutDashboard,
+  Package,
+  Settings,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { PageId } from "../../types/navigation";
+
+export interface NavEntry {
+  id: PageId;
+  label: string;
+  icon: LucideIcon;
+  countKey?: "programs" | "games";
+}
+
+export const PRIMARY_NAV: NavEntry[] = [
+  { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
+  { id: "programs", label: "Logiciels", icon: Package, countKey: "programs" },
+  { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
+  { id: "storage", label: "Stockage", icon: HardDrive },
+  { id: "evolution", label: "Évolution", icon: History },
+  { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
+  { id: "reinstall", label: "Pack & Diff PC", icon: ArrowLeftRight },
+  { id: "leftovers", label: "Résidus", icon: FolderSearch },
+];
+
+export const SETTINGS_NAV: NavEntry = { id: "settings", label: "Paramètres", icon: Settings };

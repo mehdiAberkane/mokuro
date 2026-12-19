@@ -150,4 +150,24 @@ describe("App", () => {
     expect(await screen.findByText("Nouveau")).toBeTruthy();
     expect(mockGetScanHistorySnapshot).toHaveBeenCalledWith(0);
   });
+
+  it("opens the command palette with Ctrl+K and rescans with F5 instead of reloading", async () => {
+    await act(async () => scans[0].resolve(snapshot("Outil")));
+    const user = userEvent.setup();
+
+    await user.keyboard("{Control>}k{/Control}");
+    await user.keyboard("stock{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Palette de commandes" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Analyse du stockage" })).toBeTruthy();
+
+    await user.keyboard("{Control>}f{/Control}");
+    expect(document.activeElement).toBe(screen.getByLabelText("Recherche globale"));
+
+    const event = new KeyboardEvent("keydown", { key: "F5", cancelable: true });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(scans).toHaveLength(2);
+  });
 });

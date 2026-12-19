@@ -1,36 +1,8 @@
-import {
-  ArrowLeftRight,
-  ArrowUpCircle,
-  FolderSearch,
-  Gamepad2,
-  HardDrive,
-  History,
-  LayoutDashboard,
-  Package,
-  Settings,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import type { PageId } from "../../types/navigation";
+import { Settings } from "lucide-react";
 import type { ScanState, SizeScanProgress } from "../../types/inventory";
+import type { PageId } from "../../types/navigation";
 import { Badge } from "../ui/Badge";
-
-interface NavEntry {
-  id: PageId;
-  label: string;
-  icon: LucideIcon;
-  countKey?: "programs" | "games";
-}
-
-const PRIMARY_NAV: NavEntry[] = [
-  { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
-  { id: "programs", label: "Logiciels", icon: Package, countKey: "programs" },
-  { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
-  { id: "storage", label: "Stockage", icon: HardDrive },
-  { id: "evolution", label: "Évolution", icon: History },
-  { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
-  { id: "reinstall", label: "Pack & Diff PC", icon: ArrowLeftRight },
-  { id: "leftovers", label: "Résidus", icon: FolderSearch },
-];
+import { PRIMARY_NAV } from "./navEntries";
 
 interface SidebarProps {
   activePage: PageId;

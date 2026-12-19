@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { PAGE_META, type PageId } from "../../types/navigation";
 import type { ScanState, SizeScanProgress } from "../../types/inventory";
 import { Sidebar } from "./Sidebar";
@@ -19,6 +19,8 @@ interface AppShellProps {
     games: number;
   };
   version: string;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  onOpenPalette: () => void;
   children: ReactNode;
 }
 
@@ -34,6 +36,8 @@ export function AppShell({
   onTogglePrivacyMode,
   counts,
   version,
+  searchInputRef,
+  onOpenPalette,
   children,
 }: AppShellProps) {
   return (
@@ -55,6 +59,8 @@ export function AppShell({
           isRefreshing={scanState === "scanning"}
           privacyMode={privacyMode}
           onTogglePrivacyMode={onTogglePrivacyMode}
+          searchInputRef={searchInputRef}
+          onOpenPalette={onOpenPalette}
         />
         <main data-scroll-container className="flex-1 overflow-y-auto p-6">{children}</main>
       </div>
