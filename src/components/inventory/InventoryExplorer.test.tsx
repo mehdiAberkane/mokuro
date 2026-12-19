@@ -3,10 +3,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { InstalledItem } from "../../types/inventory";
 import { InventoryExplorer } from "./InventoryExplorer";
+import { resetSavedViewsCache } from "../../utils/savedViews";
 import { ItemDetailDrawer } from "./ItemDetailDrawer";
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  resetSavedViewsCache();
 });
 
 const ITEMS: InstalledItem[] = [
@@ -93,6 +96,55 @@ describe("InventoryExplorer & ItemDetailDrawer", () => {
     card.focus();
     await user.keyboard(" ");
     expect(onSelect).toHaveBeenLastCalledWith(ITEMS[0]);
+  });
+
+  it("saves the filters, sort and search as a view and brings them back", async () => {
+    const user = userEvent.setup();
+    const onSearchChange = vi.fn();
+    const { rerender } = render(
+      <InventoryExplorer
+        items={ITEMS}
+        searchQuery="star"
+        onSearchChange={onSearchChange}
+        selectedItemId={null}
+        onSelectItem={() => {}}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Jeux" }));
+    await user.click(screen.getByRole("button", { name: /Enregistrer la vue/ }));
+    await user.type(screen.getByLabelText("Nom de la vue"), "Jeux star{Enter}");
+    const select = () => screen.getByLabelText<HTMLSelectElement>("Vue enregistrée");
+    expect(select().selectedOptions[0].textContent).toBe("Jeux star");
+
+    await user.click(screen.getByRole("button", { name: "Tous" }));
+    rerender(
+      <InventoryExplorer
+        items={ITEMS}
+        searchQuery=""
+        onSearchChange={onSearchChange}
+        selectedItemId={null}
+        onSelectItem={() => {}}
+      />,
+    );
+    expect(select().value).toBe("");
+    expect(screen.getByText("Mock Studio")).toBeTruthy();
+
+    await user.selectOptions(select(), "Jeux star");
+    expect(onSearchChange).toHaveBeenLastCalledWith("star");
+    expect(screen.queryByText("Mock Studio")).toBeNull();
+
+    rerender(
+      <InventoryExplorer
+        items={ITEMS}
+        searchQuery="star"
+        onSearchChange={onSearchChange}
+        selectedItemId={null}
+        onSelectItem={() => {}}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Supprimer la vue Jeux star" }));
+    expect(select().disabled).toBe(true);
   });
 
   it("renders item details in drawer and closes on Escape", async () => {

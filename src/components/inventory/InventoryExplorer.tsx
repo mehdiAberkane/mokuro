@@ -34,10 +34,14 @@ import { Card } from "../ui/Card";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { InventoryGridCard, InventoryTableRow, type InventoryItemActions } from "./InventoryEntry";
+import { SavedViewsControl } from "./SavedViewsControl";
+import type { ViewState } from "../../utils/savedViews";
 
 interface InventoryExplorerProps {
   items: InstalledItem[];
   searchQuery: string;
+  /** Permet à une vue enregistrée de remettre sa recherche. Sans lui, pas de vues. */
+  onSearchChange?: (value: string) => void;
   lockedKind?: ItemKind;
   initialDriveFilter?: string;
   selectedItemId: string | null;
@@ -93,6 +97,7 @@ function SpacerRow({ height }: { height: number }) {
 export function InventoryExplorer({
   items,
   searchQuery,
+  onSearchChange,
   lockedKind,
   initialDriveFilter = "all",
   selectedItemId,
@@ -215,6 +220,32 @@ export function InventoryExplorer({
     setSizeBucket("all");
     setActivityFilter("all");
     setStartupFilter("all");
+  };
+
+  const viewState: ViewState = {
+    kind: lockedKind ?? kindFilter,
+    source: sourceFilter,
+    drive: driveFilter,
+    publisher: publisherFilter,
+    sizeBucket,
+    activity: activityFilter,
+    startup: startupFilter,
+    sortField,
+    sortDirection,
+    searchQuery,
+  };
+
+  const applyView = (view: ViewState) => {
+    if (!lockedKind) setKindFilter(view.kind);
+    setSourceFilter(view.source as "all" | ItemSource);
+    setDriveFilter(view.drive);
+    setPublisherFilter(view.publisher);
+    setSizeBucket(view.sizeBucket);
+    setActivityFilter(view.activity);
+    setStartupFilter(view.startup);
+    setSortField(view.sortField);
+    setSortDirection(view.sortDirection);
+    onSearchChange?.(view.searchQuery);
   };
 
   const toggleColumnSort = (field: SortField) => {
@@ -451,6 +482,9 @@ export function InventoryExplorer({
             <strong className="text-zinc-100 tabular-nums">{visibleItems.length}</strong>{" "}
             résultat(s) sur <span className="tabular-nums">{baseItems.length}</span>
           </span>
+          {onSearchChange ? (
+            <SavedViewsControl scope={lockedKind ?? "all"} current={viewState} onApply={applyView} />
+          ) : null}
           <span>
             Volume filtré :{" "}
             <strong className="text-zinc-200 tabular-nums">{formatBytes(filteredBytes)}</strong>
