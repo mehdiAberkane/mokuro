@@ -1,12 +1,16 @@
-# Compile et signe les installeurs Windows (.exe NSIS et .msi) lors de la poussée d'un tag vX.Y.Z,
-# génère latest.json (manifeste updater Tauri signé) + SHA256SUMS.txt et publie la GitHub Release.
+# Compile et signe les installeurs lors de la poussée d'un tag vX.Y.Z :
+# - Windows : .exe NSIS et .msi ;
+# - macOS (Apple Silicon) : .dmg et archive .app.tar.gz de l'updater, signature ad hoc, sans notarisation (MOK-56).
+# Le job de publication génère un seul latest.json (manifeste updater Tauri signé, Windows + macOS)
+# et SHA256SUMS.txt, puis publie la GitHub Release.
 #
 # Sécurité de la clé de signature :
 # - Actions épinglées par SHA de commit ; aucun cache partagé restauré.
 # - La clé privée vit uniquement dans l'environnement GitHub "release" (restreint aux tags v*.*.*).
 # - Tout le code tiers (npm, Vite, Cargo, build.rs, proc-macros) s'exécute SANS la clé ;
 #   seules les étapes de validation et de packaging/signature reçoivent les secrets.
-name: Release Windows
+# - Le job de publication ne reçoit aucun secret de signature.
+name: Release
 
 on:
   push:
@@ -27,23 +31,11 @@ jobs:
     environment: release
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      - name: Générer les notes de version depuis le tag précédent
-        shell: bash
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG_NAME^" 2>/dev/null || true)
-          git log --no-merges --format='- %s' "${previous:+$previous..}$TAG_NAME" \
-            | grep -v '^- Release v' > "$RUNNER_TEMP/notes.md" || true
-          [ -s "$RUNNER_TEMP/notes.md" ] || echo "- Première version Windows de Mokuro." > "$RUNNER_TEMP/notes.md"
-          cat "$RUNNER_TEMP/notes.md"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -91,28 +83,159 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --bundles nsis,msi --config src-tauri/tauri.sign.conf.json
 
-      - name: Préparer les artefacts, latest.json et SHA256SUMS.txt
+      - name: Rassembler les artefacts Windows
         shell: bash
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          OUT_DIR="$RUNNER_TEMP/release-assets"
+          OUT_DIR="$RUNNER_TEMP/windows-assets"
           mkdir -p "$OUT_DIR"
           cp src-tauri/target/release/bundle/nsis/*.exe "$OUT_DIR/"
           cp src-tauri/target/release/bundle/nsis/*.exe.sig "$OUT_DIR/"
           cp src-tauri/target/release/bundle/msi/*.msi "$OUT_DIR/"
           cp src-tauri/target/release/bundle/msi/*.msi.sig "$OUT_DIR/"
+          ls -l "$OUT_DIR"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-assets
+          path: ${{ runner.temp }}/windows-assets
+          if-no-files-found: error
+          retention-days: 1
+
+  build-macos:
+    needs: checks
+    environment: release
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier l'architecture du runner (Apple Silicon)
+        run: test "$(uname -m)" = arm64
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # Commit de `master` épinglé, version choisie par `toolchain` (voir ci.yml, MOK-60).
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Installer les dépendances npm (sans scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Vérifier que le tag correspond à la version du dépôt
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: node scripts/release-version.mjs --check "$TAG_NAME"
+
+      - name: Vérifier la clé et le mot de passe de signature Minisign
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY absent ou vide"; exit 1; }
+          [ -n "$PASSWORD" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD absent ou vide"; exit 1; }
+          echo probe > "$RUNNER_TEMP/probe.txt"
+          npx tauri signer sign -k "$KEY" -p "$PASSWORD" "$RUNNER_TEMP/probe.txt" >/dev/null
+          rm -f "$RUNNER_TEMP/probe.txt" "$RUNNER_TEMP/probe.txt.sig"
+          echo "Clé de signature Minisign validée."
+
+      - name: Compiler l'interface et le binaire Rust sans clé de signature
+        run: |
+          npm run build
+          npx tauri build --no-bundle --config src-tauri/tauri.sign.conf.json
+
+      # Signature de code ad hoc (signingIdentity "-") : pas de compte Apple, pas de notarisation.
+      - name: Empaqueter l'app macOS (.app, .dmg) et signer l'archive de l'updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles app,dmg --config src-tauri/tauri.sign.conf.json
+
+      - name: Rassembler les artefacts macOS
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          BUNDLE=src-tauri/target/release/bundle
+          OUT_DIR="$RUNNER_TEMP/macos-assets"
+          mkdir -p "$OUT_DIR"
+          codesign --verify --deep --strict "$BUNDLE/macos/Mokuro.app"
+          cp "$BUNDLE"/dmg/*.dmg "$OUT_DIR/"
+          # Nom versionné : l'archive porte sinon le même nom à chaque release.
+          cp "$BUNDLE/macos/Mokuro.app.tar.gz" "$OUT_DIR/Mokuro_${VERSION}_aarch64.app.tar.gz"
+          cp "$BUNDLE/macos/Mokuro.app.tar.gz.sig" "$OUT_DIR/Mokuro_${VERSION}_aarch64.app.tar.gz.sig"
+          ls -l "$OUT_DIR"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-assets
+          path: ${{ runner.temp }}/macos-assets
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*-assets"
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+
+      - name: Générer les notes de version depuis le tag précédent
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG_NAME^" 2>/dev/null || true)
+          git log --no-merges --format='- %s' "${previous:+$previous..}$TAG_NAME" \
+            | grep -v '^- Release v' > "$RUNNER_TEMP/notes.md" || true
+          [ -s "$RUNNER_TEMP/notes.md" ] || echo "- Première version de Mokuro." > "$RUNNER_TEMP/notes.md"
+          cat >> "$RUNNER_TEMP/notes.md" <<'NOTES'
+
+          **macOS** : le .dmg n'est pas encore notarisé par Apple. À la première ouverture, faire clic droit > Ouvrir
+          sur Mokuro.app (ou `xattr -dr com.apple.quarantine /Applications/Mokuro.app`). Les mises à jour suivantes
+          s'installent ensuite depuis l'application.
+          NOTES
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Préparer latest.json et SHA256SUMS.txt
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          REQUIRED_PLATFORMS: windows-x86_64,darwin-aarch64
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/release-assets"
           node scripts/build-updater-manifest.mjs "$TAG_NAME" "$REPO" "$OUT_DIR" "$RUNNER_TEMP/notes.md"
           (
             cd "$OUT_DIR"
-            sha256sum *.exe *.msi > SHA256SUMS.txt
+            sha256sum *.exe *.msi *.dmg *.app.tar.gz > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
 
       - name: Publier la GitHub Release
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
@@ -124,7 +247,11 @@ jobs:
             "$OUT_DIR"/*.exe.sig \
             "$OUT_DIR"/*.msi \
             "$OUT_DIR"/*.msi.sig \
+            "$OUT_DIR"/*.dmg \
+            "$OUT_DIR"/*.app.tar.gz \
+            "$OUT_DIR"/*.app.tar.gz.sig \
             "$OUT_DIR/latest.json" \
             "$OUT_DIR/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Mokuro $TAG_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md"
