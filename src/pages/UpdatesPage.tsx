@@ -221,6 +221,12 @@ export function UpdatesPage({
               </Button>
             }
           />
+        ) : !report.managerAvailable && !report.error ? (
+          <EmptyState
+            icon={ArrowUpCircle}
+            title="Aucun gestionnaire de paquets détecté"
+            description="Les mises à jour par gestionnaire de paquets apparaîtront ici dès qu'il sera installé sur cette machine."
+          />
         ) : report.updates.length === 0 ? (
           <EmptyState
             icon={ShieldCheck}

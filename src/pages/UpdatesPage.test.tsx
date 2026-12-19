@@ -136,4 +136,20 @@ describe("UpdatesPage", () => {
     expect(screen.getByText("Aucune mise à jour en attente n'a été remontée par Homebrew.")).toBeTruthy();
     expect(screen.queryByText(/winget/)).toBeNull();
   });
+
+  it("shows a neutral note, not an error, when no package manager is installed", async () => {
+    const user = userEvent.setup();
+    mockCheckWinget.mockResolvedValueOnce({
+      manager: "homebrew",
+      managerAvailable: false,
+      updates: [],
+      checkedAtMs: 1,
+      error: null,
+    });
+    render(<UpdatesPage items={[]} onSelectItem={vi.fn()} onRefreshInventory={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
+
+    expect(await screen.findByText("Aucun gestionnaire de paquets détecté")).toBeTruthy();
+    expect(screen.queryByText("Tous vos paquets sont à jour")).toBeNull();
+  });
 });

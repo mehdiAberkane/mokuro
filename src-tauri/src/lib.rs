@@ -4,6 +4,8 @@ pub mod disk_size;
 pub mod footprint;
 pub mod fs_guard;
 pub mod history;
+#[cfg(target_os = "macos")]
+pub mod homebrew;
 pub mod icon_cache;
 pub mod icons;
 pub mod models;

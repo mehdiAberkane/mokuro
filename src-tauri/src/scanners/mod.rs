@@ -77,6 +77,21 @@ impl InventoryProvider for MsStoreProvider {
     }
 }
 
+/// Casks et formules Homebrew (macOS, MOK-49).
+#[cfg(target_os = "macos")]
+pub struct HomebrewProvider;
+
+#[cfg(target_os = "macos")]
+impl InventoryProvider for HomebrewProvider {
+    fn provider_name(&self) -> &'static str {
+        "homebrew"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        crate::homebrew::scan_homebrew()
+    }
+}
+
 pub struct PortableDirsProvider {
     pub dirs: Vec<String>,
 }
@@ -165,6 +180,18 @@ pub fn append_extra_items(
     extra: Vec<InstalledItem>,
 ) -> Vec<InstalledItem> {
     let mut seen_ids: HashSet<String> = base.iter().map(|i| i.id.clone()).collect();
+    // Applications macOS indexées par emplacement : un cask Homebrew et le `.app` qu'il a
+    // installé ne font qu'un élément (MOK-49).
+    let mut mac_app_by_location: HashMap<String, usize> = base
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| is_mac_bundle_source(i.source))
+        .filter_map(|(idx, i)| {
+            i.install_location
+                .as_deref()
+                .map(|l| (l.to_lowercase(), idx))
+        })
+        .collect();
     let mut seen_locations: HashSet<String> = base
         .iter()
         .filter_map(|i| i.install_location.as_deref().map(str::to_ascii_lowercase))
@@ -173,6 +200,15 @@ pub fn append_extra_items(
     for item in extra {
         if !seen_ids.insert(item.id.clone()) {
             continue;
+        }
+        if is_mac_bundle_source(item.source)
+            && let Some(loc) = item.install_location.as_deref().map(str::to_lowercase)
+        {
+            if let Some(&idx) = mac_app_by_location.get(&loc) {
+                merge_cask_and_app(&mut base[idx], item);
+                continue;
+            }
+            mac_app_by_location.insert(loc, base.len());
         }
         // Pour les launchers additionnels et Microsoft Store, éviter les doublons sur le même dossier
         if matches!(
@@ -192,6 +228,35 @@ pub fn append_extra_items(
             .cmp(&b.name.to_ascii_lowercase())
     });
     base
+}
+
+fn is_mac_bundle_source(source: crate::models::ItemSource) -> bool {
+    use crate::models::ItemSource;
+    matches!(
+        source,
+        ItemSource::MacApp | ItemSource::MacAppStore | ItemSource::HomebrewCask
+    )
+}
+
+/// Fusionne un cask Homebrew et le `.app` qu'il a installé : l'élément du `.app` (identifiant
+/// `mac:<bundle id>`, icône, éditeur) est gardé et prend la source `homebrew_cask` ; les
+/// métadonnées manquantes viennent du cask.
+fn merge_cask_and_app(existing: &mut InstalledItem, incoming: InstalledItem) {
+    use crate::models::ItemSource;
+    let (mut app, cask) = match (existing.source, incoming.source) {
+        (ItemSource::HomebrewCask, ItemSource::HomebrewCask) => return,
+        (ItemSource::HomebrewCask, _) => (incoming, existing.clone()),
+        (_, ItemSource::HomebrewCask) => (existing.clone(), incoming),
+        _ => return,
+    };
+    app.source = ItemSource::HomebrewCask;
+    if app.version.is_none() {
+        app.version = cask.version;
+    }
+    if app.install_date.is_none() {
+        app.install_date = cask.install_date;
+    }
+    *existing = app;
 }
 
 /// Orchestre la collecte et la déduplication à partir de fournisseurs Registre + Steam injectés.
@@ -295,6 +360,8 @@ pub fn scan_all_installed_timed(
     if !custom_portable_dirs.is_empty() {
         providers.push(&portable_provider);
     }
+    #[cfg(target_os = "macos")]
+    providers.push(&HomebrewProvider);
 
     let outputs = run_providers_parallel(&providers);
     let timings = outputs.iter().map(|o| o.timing.clone()).collect();
@@ -311,6 +378,71 @@ pub fn scan_all_installed(custom_portable_dirs: &[String]) -> Vec<InstalledItem>
 mod tests {
     use super::*;
     use crate::models::{ItemKind, ItemSource, SizeSource};
+
+    fn mac_item(
+        id: &str,
+        source: ItemSource,
+        location: &str,
+        version: Option<&str>,
+    ) -> InstalledItem {
+        InstalledItem {
+            id: id.to_string(),
+            name: "Nebula Editor".to_string(),
+            kind: ItemKind::Program,
+            source,
+            publisher: None,
+            version: version.map(ToString::to_string),
+            install_location: Some(location.to_string()),
+            drive: Some("/".to_string()),
+            size_bytes: None,
+            size_source: SizeSource::Unknown,
+            install_date: None,
+            last_used_at: None,
+            uninstall_string: None,
+            display_icon: None,
+            icon_cache_path: None,
+            steam_app_id: None,
+            startup_impact: Default::default(),
+            startup_entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn merges_a_homebrew_cask_with_the_app_it_installed_in_either_order() {
+        let app = mac_item(
+            "mac:io.nebula.editor",
+            ItemSource::MacApp,
+            "/Applications/Nebula Editor.app",
+            None,
+        );
+        let cask = mac_item(
+            "brew:cask:nebula-editor",
+            ItemSource::HomebrewCask,
+            "/applications/nebula editor.app",
+            Some("4.2.0"),
+        );
+        let other = mac_item(
+            "brew:formula:wget",
+            ItemSource::HomebrewFormula,
+            "/opt/homebrew/Cellar/wget/1.25.0",
+            None,
+        );
+
+        for extras in [
+            vec![app.clone(), cask.clone(), other.clone()],
+            vec![cask.clone(), app.clone(), other.clone()],
+        ] {
+            let merged = append_extra_items(Vec::new(), extras);
+            assert_eq!(merged.len(), 2);
+            let editor = merged
+                .iter()
+                .find(|i| i.name == "Nebula Editor" && i.id.starts_with("mac:"))
+                .unwrap();
+            assert_eq!(editor.source, ItemSource::HomebrewCask);
+            assert_eq!(editor.version.as_deref(), Some("4.2.0"));
+            assert!(merged.iter().any(|i| i.id == "brew:formula:wget"));
+        }
+    }
 
     #[test]
     fn deduplicates_steam_game_present_in_registry_and_enriches_metadata() {
