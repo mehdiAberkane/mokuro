@@ -17,7 +17,14 @@ export type ItemSource =
   | "cargo"
   | "portable"
   | "ms_store"
+  | "mac_app"
+  | "mac_app_store"
+  | "homebrew_cask"
+  | "homebrew_formula"
   | "other";
+
+/** Façon dont un élément est désinstallé (`trash` et `brew` : portage macOS). */
+export type UninstallMethod = "msiexec" | "steam_uri" | "executable" | "trash" | "brew";
 
 export interface MokuroSettings {
   customPortableDirs: string[];
@@ -28,6 +35,8 @@ export interface UninstallPlan {
   executable: string;
   args: string[];
   workingDir: string;
+  method: UninstallMethod;
+  /** Conservés le temps de la transition vers `method`. */
   isMsiexec: boolean;
   isSteamUri: boolean;
   /** Empreinte de l'élément et de la commande, exigée à l'exécution. */

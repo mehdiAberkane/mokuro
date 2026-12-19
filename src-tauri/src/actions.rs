@@ -119,6 +119,18 @@ const FORBIDDEN_EXECUTABLES: &[&str] = &[
     "sc.exe",
 ];
 
+/// Façon dont un élément est désinstallé. `trash` (mise à la Corbeille d'une application
+/// macOS) et `brew` (Homebrew) sont réservés au portage macOS.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UninstallMethod {
+    Msiexec,
+    SteamUri,
+    Executable,
+    Trash,
+    Brew,
+}
+
 /// Plan de désinstallation validé, exposé au frontend pour confirmation explicite
 /// (binaire et arguments séparés).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -127,6 +139,8 @@ pub struct UninstallPlan {
     pub executable: String,
     pub args: Vec<String>,
     pub working_dir: String,
+    pub method: UninstallMethod,
+    /// Conservés le temps de la transition vers `method`.
     pub is_msiexec: bool,
     pub is_steam_uri: bool,
     /// Empreinte de l'élément et de la commande : exigée à l'exécution pour que la commande
@@ -178,10 +192,18 @@ impl UninstallPlan {
         is_steam_uri: bool,
     ) -> Self {
         let token = plan_token(&item.id, &executable, &args, &working_dir);
+        let method = if is_msiexec {
+            UninstallMethod::Msiexec
+        } else if is_steam_uri {
+            UninstallMethod::SteamUri
+        } else {
+            UninstallMethod::Executable
+        };
         Self {
             executable,
             args,
             working_dir,
+            method,
             is_msiexec,
             is_steam_uri,
             token,
@@ -932,6 +954,11 @@ mod tests {
         );
         assert_eq!(plan_x.working_dir, system_dir());
         assert!(plan_x.is_msiexec);
+        assert_eq!(plan_x.method, UninstallMethod::Msiexec);
+        assert_eq!(
+            serde_json::to_value(&plan_x).unwrap()["method"],
+            serde_json::json!("msiexec")
+        );
 
         let valid_split = sample_item(
             "msiexec /I {12345678-1234-1234-1234-1234567890AB} /norestart",

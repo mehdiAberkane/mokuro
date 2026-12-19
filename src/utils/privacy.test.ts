@@ -34,4 +34,12 @@ describe("privacy anonymization", () => {
     expect(second[0]).not.toBe(first[0]);
     expect(second[1]).toBe(first[1]);
   });
+
+  it("anonymizes macOS home paths but keeps shared and nested Users folders", () => {
+    expect(anonymizePathText("/Users/alice/Applications/Foo.app")).toBe("~/Applications/Foo.app");
+    expect(anonymizePathText('open "/Users/bob" now')).toBe('open "~" now');
+    expect(anonymizePathText("/Users/Shared/Data")).toBe("/Users/Shared/Data");
+    expect(anonymizePathText("/Volumes/Backup/Users/alice")).toBe("/Volumes/Backup/Users/alice");
+    expect(anonymizePathText("C:\\Users\\Alice\\x")).toBe("%USERPROFILE%\\x");
+  });
 });

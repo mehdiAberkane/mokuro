@@ -23,6 +23,12 @@ pub enum ItemSource {
     Cargo,
     Portable,
     MsStore,
+    /// Application d'un dossier `Applications` de macOS (`/Applications`, `~/Applications`).
+    MacApp,
+    /// Application installée par le Mac App Store (reçu `_MASReceipt`).
+    MacAppStore,
+    HomebrewCask,
+    HomebrewFormula,
     Other,
 }
 
@@ -157,12 +163,36 @@ pub fn clean_opt_string(raw: Option<&str>) -> Option<String> {
 
 /// Normalise un chemin Windows : supprime les guillemets, espaces superflus et séparateurs finaux
 /// (tout en conservant la racine de lecteur telle que `C:\`).
+/// Normalise un chemin : séparateurs Windows (`\\`) pour un chemin Windows, chemin POSIX
+/// laissé tel quel (hors `/` final) hors de Windows. Sous Windows, le comportement est inchangé.
 pub fn normalize_path(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_matches('"').trim();
     if trimmed.is_empty() {
         return None;
     }
+    #[cfg(not(windows))]
+    if is_posix_path(trimmed) {
+        return normalize_posix_path(trimmed);
+    }
+    normalize_windows_path(trimmed)
+}
 
+/// Chemin POSIX absolu (`/…`) ou relatif au dossier personnel (`~`, `~/…`).
+pub fn is_posix_path(path: &str) -> bool {
+    path.starts_with('/') || path == "~" || path.starts_with("~/")
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn normalize_posix_path(trimmed: &str) -> Option<String> {
+    let cleaned = trimmed.trim_end_matches('/');
+    if cleaned.is_empty() {
+        // `/` (ou `///`) : la racine reste la racine.
+        return Some("/".to_string());
+    }
+    Some(cleaned.to_string())
+}
+
+fn normalize_windows_path(trimmed: &str) -> Option<String> {
     let replaced = trimmed.replace('/', "\\");
     let bytes = replaced.as_bytes();
     if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
@@ -182,14 +212,29 @@ pub fn normalize_path(raw: &str) -> Option<String> {
     }
 }
 
-/// Extrait la lettre de lecteur en majuscule (ex. `"C:"`) depuis un chemin Windows.
+/// Volume d'un chemin : lettre de lecteur en majuscule (ex. `"C:"`) pour un chemin Windows ;
+/// hors de Windows, point de montage d'un chemin POSIX (`/Volumes/<nom>`, sinon `/`).
 pub fn extract_drive(path: &str) -> Option<String> {
     let trimmed = path.trim().trim_matches('"');
+    #[cfg(not(windows))]
+    if trimmed.starts_with('/') {
+        return Some(posix_volume_of(trimmed));
+    }
     let bytes = trimmed.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         Some(format!("{}:", (bytes[0] as char).to_ascii_uppercase()))
     } else {
         None
+    }
+}
+
+/// Point de montage d'un chemin POSIX absolu : `/Volumes/<nom>` pour un volume monté, sinon
+/// le volume de démarrage `/`.
+pub fn posix_volume_of(path: &str) -> String {
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    match (parts.next(), parts.next()) {
+        (Some("Volumes"), Some(name)) => format!("/Volumes/{name}"),
+        _ => "/".to_string(),
     }
 }
 
@@ -320,6 +365,64 @@ mod tests {
         assert_eq!(normalize_path("D:\\"), Some("D:\\".to_string()));
         assert_eq!(extract_drive("d:\\Games\\Steam"), Some("D:".to_string()));
         assert_eq!(extract_drive("relative\\path"), None);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn keeps_macos_paths_and_finds_their_volume() {
+        assert_eq!(
+            normalize_path("/Applications/Foo Bar.app"),
+            Some("/Applications/Foo Bar.app".to_string())
+        );
+        assert_eq!(
+            normalize_path("  \"/Users/alice/Applications/\" "),
+            Some("/Users/alice/Applications".to_string())
+        );
+        assert_eq!(normalize_path("/"), Some("/".to_string()));
+        assert_eq!(normalize_path("~/Library"), Some("~/Library".to_string()));
+        // Un chemin Windows (pack importé, données de test) reste normalisé à la Windows.
+        assert_eq!(
+            normalize_path("C:/Games/Steam/"),
+            Some("C:\\Games\\Steam".to_string())
+        );
+        assert_eq!(
+            extract_drive("/Applications/Foo.app"),
+            Some("/".to_string())
+        );
+        assert_eq!(
+            extract_drive("/Volumes/Data/Games/Foo.app"),
+            Some("/Volumes/Data".to_string())
+        );
+        assert_eq!(extract_drive("C:\\Games"), Some("C:".to_string()));
+    }
+
+    #[test]
+    fn posix_volumes_are_mount_points() {
+        assert_eq!(posix_volume_of("/"), "/");
+        assert_eq!(posix_volume_of("/Volumes"), "/");
+        assert_eq!(posix_volume_of("/Volumes/Backup 2/x"), "/Volumes/Backup 2");
+        assert!(is_posix_path("/Applications") && is_posix_path("~") && !is_posix_path("C:\\x"));
+    }
+
+    #[test]
+    fn item_sources_serialize_in_snake_case_and_read_old_caches() {
+        for (source, text) in [
+            (ItemSource::MacApp, "mac_app"),
+            (ItemSource::MacAppStore, "mac_app_store"),
+            (ItemSource::HomebrewCask, "homebrew_cask"),
+            (ItemSource::HomebrewFormula, "homebrew_formula"),
+            (ItemSource::RegistryHklm64, "registry_hklm_64"),
+            (ItemSource::MsStore, "ms_store"),
+        ] {
+            let json = serde_json::to_string(&source).unwrap();
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(serde_json::from_str::<ItemSource>(&json).unwrap(), source);
+        }
+        // Anciennes valeurs encore lues (cache d'inventaire écrit par une version précédente).
+        assert_eq!(
+            serde_json::from_str::<ItemSource>("\"registry_hklm64\"").unwrap(),
+            ItemSource::RegistryHklm64
+        );
     }
 
     #[test]

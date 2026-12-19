@@ -46,6 +46,14 @@ export function formatSourceLabel(source: ItemSource): string {
       return "Portable";
     case "ms_store":
       return "Microsoft Store";
+    case "mac_app":
+      return "Applications (Mac)";
+    case "mac_app_store":
+      return "Mac App Store";
+    case "homebrew_cask":
+      return "Homebrew (cask)";
+    case "homebrew_formula":
+      return "Homebrew (formule)";
     case "other":
       return "Autre";
   }

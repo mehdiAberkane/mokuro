@@ -15,6 +15,10 @@ describe("format utilities", () => {
   it("maps sources and size sources to readable labels", () => {
     expect(formatSourceLabel("registry_hklm_64")).toBe("Registre 64-bit");
     expect(formatSourceLabel("steam")).toBe("Steam");
+    expect(formatSourceLabel("mac_app")).toBe("Applications (Mac)");
+    expect(formatSourceLabel("mac_app_store")).toBe("Mac App Store");
+    expect(formatSourceLabel("homebrew_cask")).toBe("Homebrew (cask)");
+    expect(formatSourceLabel("homebrew_formula")).toBe("Homebrew (formule)");
     expect(formatSourceLabel("scoop")).toBe("Scoop");
     expect(formatSourceLabel("chocolatey")).toBe("Chocolatey");
     expect(formatSourceLabel("cargo")).toBe("Cargo");
