@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import type { InstalledItem } from "../../types/inventory";
 import { InventoryExplorer } from "./InventoryExplorer";
 import { resetSavedViewsCache } from "../../utils/savedViews";
+import { resetItemAnnotationsCache } from "../../utils/itemAnnotations";
 import { ItemDetailDrawer } from "./ItemDetailDrawer";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   resetSavedViewsCache();
+  resetItemAnnotationsCache();
 });
 
 const ITEMS: InstalledItem[] = [
@@ -145,6 +147,27 @@ describe("InventoryExplorer & ItemDetailDrawer", () => {
     );
     await user.click(screen.getByRole("button", { name: "Supprimer la vue Jeux star" }));
     expect(select().disabled).toBe(true);
+  });
+
+  it("edits tags and the note in the drawer and shows them in the list", async () => {
+    const user = userEvent.setup();
+    const drawer = render(<ItemDetailDrawer item={ITEMS[1]} onClose={() => {}} />);
+
+    await user.click(screen.getByRole("button", { name: "À garder" }));
+    expect(screen.getByRole("button", { name: "À garder" }).getAttribute("aria-pressed")).toBe("true");
+    await user.type(screen.getByLabelText("Nouvelle étiquette"), "Coop{Enter}");
+    await user.type(screen.getByLabelText("Note personnelle"), "Sauvegardes sur le NAS");
+    drawer.unmount();
+
+    render(
+      <InventoryExplorer items={ITEMS} searchQuery="" selectedItemId={null} onSelectItem={() => {}} />,
+    );
+    const row = screen.getByText("Star Forge").closest("tr")!;
+    expect(row.textContent).toContain("À garder");
+    expect(row.textContent).toContain("Coop");
+    expect(screen.getByRole("img", { name: "Note personnelle" }).textContent).toBe(
+      "Sauvegardes sur le NAS",
+    );
   });
 
   it("renders item details in drawer and closes on Escape", async () => {

@@ -7,6 +7,7 @@ import type {
   SortField,
   StartupFilter,
 } from "./inventoryFilter";
+import { createLocalStore } from "./localStore";
 
 /** Combinaison filtres + tri + recherche d'une liste d'inventaire. */
 export interface ViewState {
@@ -77,49 +78,19 @@ export function parseSavedView(raw: unknown): SavedView | null {
   return { id: v.id, name, scope, state: state as ViewState };
 }
 
-function readStorage(): SavedView[] {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(SAVED_VIEWS_STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map(parseSavedView)
-      .filter((view): view is SavedView => view !== null)
-      .slice(0, MAX_SAVED_VIEWS);
-  } catch {
-    return [];
-  }
-}
-
-let cache: SavedView[] | null = null;
-const listeners = new Set<() => void>();
-
-function allViews(): SavedView[] {
-  cache ??= readStorage();
-  return cache;
-}
-
-function writeViews(next: SavedView[]): void {
-  cache = next;
-  try {
-    localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Stockage plein ou refusé : la vue reste disponible jusqu'à la fermeture.
-  }
-  listeners.forEach((notify) => notify());
-}
+const store = createLocalStore<SavedView[]>(SAVED_VIEWS_STORAGE_KEY, (parsed) =>
+  Array.isArray(parsed)
+    ? parsed
+        .map(parseSavedView)
+        .filter((view): view is SavedView => view !== null)
+        .slice(0, MAX_SAVED_VIEWS)
+    : [],
+);
+const allViews = store.get;
+const writeViews = store.set;
 
 /** Oublie le cache en mémoire (tests). */
-export function resetSavedViewsCache(): void {
-  cache = null;
-  listeners.forEach((notify) => notify());
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const resetSavedViewsCache = store.reset;
 
 export function sameViewState(a: ViewState, b: ViewState): boolean {
   return (Object.keys(a) as Array<keyof ViewState>).every((key) =>
@@ -132,7 +103,7 @@ export function sameViewState(a: ViewState, b: ViewState): boolean {
  * un nom déjà pris remplace la vue de ce nom.
  */
 export function useSavedViews(scope: SavedView["scope"]) {
-  const views = useSyncExternalStore(subscribe, allViews);
+  const views = useSyncExternalStore(store.subscribe, allViews);
   const scoped = views.filter((view) => view.scope === scope);
 
   const save = useCallback(

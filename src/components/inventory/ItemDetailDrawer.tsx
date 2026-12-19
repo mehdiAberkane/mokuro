@@ -27,6 +27,7 @@ import type {
   ItemSizeUpdate,
   UninstallPlan,
 } from "../../types/inventory";
+import { ItemNotesSection } from "./ItemNotesSection";
 import {
   executeItemUninstall,
   getItemFootprint,
@@ -430,6 +431,8 @@ export function ItemDetailDrawer({
               </div>
             </section>
           ) : null}
+
+          <ItemNotesSection itemId={item.id} />
 
           {/* Storage & Size */}
           <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">

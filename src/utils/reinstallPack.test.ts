@@ -84,6 +84,31 @@ describe("reinstallPack", () => {
     expect(pack.items.find((i) => i.wingetId === "7zip.7zip")?.version).toBe("24.08");
   });
 
+  it("reprend notes et étiquettes, chemins de profil masqués, et les relit à l'import", () => {
+    const pack = buildMokuroPackManifest(LOCAL_ITEMS, {}, "PC", new Date("2026-12-05T12:00:00.000Z"), {
+      "steam:1091500": { note: " Sauvegardes dans C:\\Users\\Alice\\Saved ", tags: ["À garder"] },
+      "reg:hkcu:VSCode": { note: "", tags: ["À réinstaller", "Perso"] },
+    });
+    const game = pack.items.find((i) => i.steamAppId === 1091500)!;
+    expect(game.note).toBe("Sauvegardes dans %USERPROFILE%\\Saved");
+    expect(game.tags).toEqual(["À garder"]);
+    const code = pack.items.find((i) => i.name === "Microsoft Visual Studio Code")!;
+    expect(code).not.toHaveProperty("note");
+    expect(pack.items.find((i) => i.name.startsWith("7-Zip"))).not.toHaveProperty("tags");
+
+    const imported = parseImportedManifest(
+      JSON.stringify({
+        ...pack,
+        items: [...pack.items, { name: "Bad", tags: ["  ", 42, "x".repeat(80)], note: 7 }],
+      }),
+    );
+    expect(imported.items.find((i) => i.steamAppId === 1091500)?.tags).toEqual(["À garder"]);
+    expect(imported.items.find((i) => i.name === "Bad")).toEqual(
+      expect.objectContaining({ tags: ["x".repeat(30)] }),
+    );
+    expect(imported.items.find((i) => i.name === "Bad")).not.toHaveProperty("note");
+  });
+
   it("génère un manifeste officiel winget import dédupliqué et groupé par source", () => {
     const manifest = buildWingetImportManifest(
       [

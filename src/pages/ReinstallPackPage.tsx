@@ -18,6 +18,7 @@ import { useSessionState } from "../hooks/useSessionState";
 import { useWindowedList } from "../hooks/useWindowedList";
 import { compareText } from "../utils/collator";
 import { downloadTextFile } from "../utils/exportFiles";
+import { useItemAnnotations } from "../utils/itemAnnotations";
 import {
   assertImportSize,
   buildMokuroPackManifest,
@@ -49,6 +50,7 @@ function downloadJsonFile(filename: string, payload: unknown) {
 
 export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProps) {
   const [activeTab, setActiveTab] = useSessionState<ActiveTab>("reinstall.activeTab", "pack");
+  const annotations = useItemAnnotations();
 
   // Découverte winget (commune aux deux onglets)
   const [discovery, setDiscovery] = useSessionState<WingetDiscoveryReport | null>("reinstall.discovery", null);
@@ -242,7 +244,13 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     copyManifest("winget", buildWingetImportManifest(selectedWingetPackages));
 
   const handleDownloadMokuroPack = () => {
-    const manifest = buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel);
+    const manifest = buildMokuroPackManifest(
+      selectedItems,
+      wingetByItemId,
+      packLabel,
+      new Date(),
+      annotations,
+    );
     downloadJsonFile("mokuro-reinstall-pack.json", manifest);
     setFeedback(
       `Pack Mokuro anonymisé exporté (${manifest.itemCount} logiciel(s), aucun chemin personnel inclus).`,
@@ -250,7 +258,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   };
 
   const handleCopyMokuroPack = () =>
-    copyManifest("mokuro", buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel));
+    copyManifest("mokuro", buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel, new Date(), annotations));
 
   const handleImportJsonText = (raw: string) => {
     setImportError(null);
@@ -843,8 +851,18 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                                   {item.publisher ?? "Éditeur inconnu"}
                                   {item.version ? ` · v${item.version}` : ""}
                                 </p>
+                                {item.note ? (
+                                  <p className="mt-0.5 truncate text-xs italic text-violet-200/80" title={item.note}>
+                                    {item.note}
+                                  </p>
+                                ) : null}
                               </div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {item.tags?.map((tag) => (
+                                  <Badge key={tag} tone="violet">
+                                    {tag}
+                                  </Badge>
+                                ))}
                                 {item.wingetId ? (
                                   <Badge tone="indigo" className="font-mono text-[11px]">
                                     {item.wingetId}

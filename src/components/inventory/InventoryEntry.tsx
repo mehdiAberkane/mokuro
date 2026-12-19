@@ -8,6 +8,7 @@ import { Card } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { ItemIcon } from "./ItemIcon";
 import { handleNavEntryKeyDown } from "../../utils/shortcuts";
+import { ItemTagBadges } from "./ItemTagBadges";
 
 /** Actions d'une ligne. L'objet doit être stable d'un rendu à l'autre (lignes en `memo`). */
 export interface InventoryItemActions {
@@ -117,10 +118,11 @@ export const InventoryTableRow = memo(function InventoryTableRow({
                 {item.name}
               </span>
               {item.isNewSinceLastScan ? (
-              <Badge tone="sky" className="shrink-0">
-                Nouveau
-              </Badge>
-            ) : null}
+                <Badge tone="sky" className="shrink-0">
+                  Nouveau
+                </Badge>
+              ) : null}
+              <ItemTagBadges itemId={item.id} />
             </div>
             <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500">
               <span className="truncate">{item.publisher ?? item.installLocation ?? "—"}</span>
@@ -257,10 +259,13 @@ export const InventoryGridCard = memo(function InventoryGridCard({
             <p className="truncate text-xs text-zinc-500">
               {item.publisher ?? "Éditeur inconnu"}
             </p>
+            <div className="mt-1 flex min-w-0 gap-1 empty:hidden">
+              <ItemTagBadges itemId={item.id} />
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-{item.isNewSinceLastScan ? (
+          {item.isNewSinceLastScan ? (
             <Badge tone="sky" className="shrink-0">
               Nouveau
             </Badge>
