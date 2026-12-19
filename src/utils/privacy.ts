@@ -3,7 +3,17 @@ import type { InstalledItem } from "../types/inventory";
 const WINDOWS_USER_PATH_RE =
   /[A-Za-z]:\\Users\\(?!(?:Public|Default)(?:\\|\/|"|\s|,|$))[^\\/"\s,]+(?:\\AppData\\(?:Local|Roaming)(?=\\|\/|"|\s|,|$))?/gi;
 
+/** `/Users/<nom>` (profil macOS) en début de chemin, hors dossier partagé `Shared`. */
+const MAC_USER_PATH_RE = /(^|[\s"'=,(])\/Users\/(?!Shared(?:[/"'\s,)]|$))[^/"'\s,)]+/g;
+
 export function anonymizePathText(input: string): string {
+  return anonymizeWindowsUserPaths(input).replace(
+    MAC_USER_PATH_RE,
+    (_match, before: string) => `${before}~`,
+  );
+}
+
+function anonymizeWindowsUserPaths(input: string): string {
   return input.replace(WINDOWS_USER_PATH_RE, (match) => {
     const lower = match.toLowerCase();
     if (lower.endsWith("\\appdata\\local")) {

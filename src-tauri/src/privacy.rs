@@ -110,6 +110,37 @@ fn anonymize_generic_windows_users(input: &str) -> String {
     current
 }
 
+/// Anonymise tout motif `/Users/<nom>` (profil macOS) en `~`, hors dossier partagé `Shared`.
+/// Le motif n'est reconnu qu'en début de chemin : précédé d'un début de texte, d'un espace,
+/// d'un guillemet, d'un `=` ou d'une virgule (jamais au milieu d'un autre chemin).
+fn anonymize_generic_posix_users(input: &str) -> String {
+    const NEEDLE: &str = "/Users/";
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while let Some(rel) = input[cursor..].find(NEEDLE) {
+        let start = cursor + rel;
+        let preceded_ok = input[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| matches!(c, ' ' | '"' | '\'' | '=' | ',' | '(' | '\t' | '\n'));
+        let name_start = start + NEEDLE.len();
+        let name_len = input[name_start..]
+            .find(['/', '"', '\'', ' ', ',', ')', '\t', '\n'])
+            .unwrap_or(input.len() - name_start);
+        let name = &input[name_start..name_start + name_len];
+        if !preceded_ok || name.is_empty() || name.eq_ignore_ascii_case("shared") {
+            out.push_str(&input[cursor..name_start]);
+            cursor = name_start;
+            continue;
+        }
+        out.push_str(&input[cursor..start]);
+        out.push('~');
+        cursor = name_start + name_len;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
 /// Anonymise une chaîne de chemin ou de commande avec des racines injectées (testable).
 pub fn anonymize_text_with_roots(
     input: &str,
@@ -129,7 +160,7 @@ pub fn anonymize_text_with_roots(
         out = replace_ascii_case_insensitive(&out, profile, "%USERPROFILE%");
     }
 
-    anonymize_generic_windows_users(&out)
+    anonymize_generic_posix_users(&anonymize_generic_windows_users(&out))
 }
 
 /// Anonymise une chaîne en s'appuyant sur les variables d'environnement de la session courante.
@@ -137,8 +168,16 @@ pub fn anonymize_text(input: &str) -> String {
     let local = env::var("LOCALAPPDATA").ok();
     let roaming = env::var("APPDATA").ok();
     let profile = env::var("USERPROFILE").ok();
+    // Hors Windows, le dossier personnel (`HOME`, même hors de /Users) devient `~`.
+    let home = env::var("HOME")
+        .ok()
+        .filter(|home| cfg!(not(windows)) && home.trim_end_matches('/').len() > 1);
+    let input = match home {
+        Some(home) => replace_ascii_case_insensitive(input, home.trim_end_matches('/'), "~"),
+        None => input.to_string(),
+    };
     anonymize_text_with_roots(
-        input,
+        &input,
         local.as_deref(),
         roaming.as_deref(),
         profile.as_deref(),
@@ -224,6 +263,32 @@ mod tests {
         assert_eq!(
             anonymize_text_with_roots("C:\\Program Files\\7-Zip", None, None, None),
             "C:\\Program Files\\7-Zip"
+        );
+    }
+
+    #[test]
+    fn anonymizes_macos_home_paths() {
+        assert_eq!(
+            anonymize_text_with_roots("/Users/alice/Applications/Foo.app", None, None, None),
+            "~/Applications/Foo.app"
+        );
+        assert_eq!(
+            anonymize_text_with_roots("open \"/Users/bob\" now", None, None, None),
+            "open \"~\" now"
+        );
+        // Dossier partagé et chemins qui ne commencent pas par /Users : inchangés.
+        assert_eq!(
+            anonymize_text_with_roots("/Users/Shared/Data", None, None, None),
+            "/Users/Shared/Data"
+        );
+        assert_eq!(
+            anonymize_text_with_roots("/Volumes/Backup/Users/alice", None, None, None),
+            "/Volumes/Backup/Users/alice"
+        );
+        // Profil courant hors de /Users (HOME) : remplacé par `~` dans anonymize_text.
+        assert_eq!(
+            replace_ascii_case_insensitive("/private/home/carol/x", "/private/home/carol", "~"),
+            "~/x"
         );
     }
 }
