@@ -2,7 +2,7 @@
 //!
 //! Les commandes IPC (`check_package_updates`, `upgrade_package`, `discover_installed_packages`)
 //! passent par ce trait ; chaque rapport indique le gestionnaire qui l'a produit (`manager`).
-//! Implémentation actuelle : `Winget` (Windows). Homebrew suivra (MOK-49).
+//! Implémentations : `Winget` (Windows) et `Homebrew` (macOS, `homebrew.rs`).
 
 use serde::Serialize;
 
@@ -63,6 +63,13 @@ impl PackageManager for Winget {
 }
 
 /// Gestionnaire de paquets de la plateforme courante.
+#[cfg(target_os = "macos")]
+pub fn system_package_manager() -> &'static dyn PackageManager {
+    &crate::homebrew::Homebrew
+}
+
+/// Gestionnaire de paquets de la plateforme courante.
+#[cfg(not(target_os = "macos"))]
 pub fn system_package_manager() -> &'static dyn PackageManager {
     &Winget
 }
@@ -81,11 +88,17 @@ mod tests {
             serde_json::to_string(&PackageManagerKind::Homebrew).unwrap(),
             "\"homebrew\""
         );
-        let manager = system_package_manager();
+        let manager = &Winget;
         assert_eq!(manager.kind(), PackageManagerKind::Winget);
         assert!(manager.is_valid_package_id("7zip.7zip"));
         assert!(!manager.is_valid_package_id("--force"));
         assert!(manager.upgrade("bad id; rm").is_err());
+        let expected = if cfg!(target_os = "macos") {
+            PackageManagerKind::Homebrew
+        } else {
+            PackageManagerKind::Winget
+        };
+        assert_eq!(system_package_manager().kind(), expected);
     }
 
     #[cfg(not(windows))]

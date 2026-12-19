@@ -1,0 +1,622 @@
+//! Homebrew (macOS, MOK-49) : inventaire des casks et formules, mises à jour.
+//!
+//! - `brew` est cherché à ses emplacements connus (`/opt/homebrew`, `/usr/local`), jamais via
+//!   le `PATH` (minimal pour une app lancée depuis le Finder).
+//! - Lectures avec `HOMEBREW_NO_AUTO_UPDATE=1` (pas de `brew update` caché) et délai maximal.
+//! - Mise à jour : nom validé par liste blanche, passé en argument (aucun shell), délai maximal,
+//!   sortie journalisée.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+
+use crate::models::{
+    InstalledItem, ItemKind, ItemSource, SizeSource, extract_drive, normalize_path,
+};
+use crate::package_manager::{PackageManager, PackageManagerKind};
+use crate::reinstall_pack::{DiscoveredPackage, PackageDiscoveryReport};
+use crate::scanners::steam::unix_secs_to_iso_date;
+use crate::security_updates::{PackageUpdate, PackageUpdatesReport, PackageUpgradeResult};
+
+/// Préfixes d'installation connus (Apple Silicon, puis Intel).
+const BREW_PREFIXES: [&str; 2] = ["/opt/homebrew", "/usr/local"];
+const READ_TIMEOUT: Duration = Duration::from_secs(120);
+const UPGRADE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Préfixe Homebrew installé (celui qui contient `bin/brew`), s'il y en a un.
+pub fn find_brew_prefix() -> Option<PathBuf> {
+    BREW_PREFIXES
+        .iter()
+        .map(PathBuf::from)
+        .find(|prefix| prefix.join("bin/brew").is_file())
+}
+
+/// Nom de formule ou de cask acceptable : `wget`, `python@3.13`, `visual-studio-code`,
+/// `user/tap/outil`. Jamais d'option (`-…`), d'espace ni de métacaractère.
+pub fn is_valid_brew_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed == name
+        && (1..=128).contains(&name.len())
+        && !name.starts_with(['-', '/', '.'])
+        && !name.contains("..")
+        && !name.ends_with('/')
+        && name.split('/').count() <= 3
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+' | b'@' | b'/')
+        })
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Lance `brew` sans shell, avec un environnement maîtrisé et un délai maximal.
+fn run_brew(prefix: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
+    let mut child = Command::new(prefix.join("bin/brew"))
+        .args(args)
+        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+        .env("HOMEBREW_NO_ENV_HINTS", "1")
+        .env("HOMEBREW_NO_INSTALL_CLEANUP", "1")
+        .env(
+            "PATH",
+            format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", prefix.display()),
+        )
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Impossible de lancer Homebrew : {e}"))?;
+
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(s) = stdout.as_mut() {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(s) = stderr.as_mut() {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "Homebrew n'a pas répondu en {} s : opération interrompue.",
+                    timeout.as_secs()
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("Attente de Homebrew impossible : {e}")),
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct BrewInfo {
+    #[serde(default)]
+    formulae: Vec<BrewFormula>,
+    #[serde(default)]
+    casks: Vec<BrewCask>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BrewFormula {
+    name: String,
+    #[serde(default)]
+    installed: Vec<BrewFormulaInstall>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BrewFormulaInstall {
+    version: String,
+    #[serde(default)]
+    time: Option<u64>,
+    #[serde(default)]
+    installed_on_request: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct BrewCask {
+    token: String,
+    #[serde(default)]
+    name: Vec<String>,
+    #[serde(default)]
+    installed: Option<String>,
+    #[serde(default)]
+    installed_time: Option<u64>,
+    #[serde(default)]
+    artifacts: Vec<serde_json::Value>,
+}
+
+/// Emplacement du `.app` d'un cask, d'après ses artefacts (`target`, sinon `/Applications/<app>`).
+fn cask_app_location(artifacts: &[serde_json::Value]) -> Option<String> {
+    artifacts.iter().find_map(|artifact| {
+        let app = artifact.get("app")?.as_array()?.first()?.as_str()?;
+        let target = artifact
+            .get("target")
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("/Applications/{app}"));
+        (target.starts_with('/') && target.to_ascii_lowercase().ends_with(".app")).then_some(target)
+    })
+}
+
+fn base_item(
+    id: String,
+    name: String,
+    source: ItemSource,
+    location: Option<String>,
+) -> InstalledItem {
+    let location = location.and_then(|l| normalize_path(&l));
+    InstalledItem {
+        id,
+        name,
+        kind: ItemKind::Program,
+        source,
+        publisher: None,
+        version: None,
+        drive: location.as_deref().and_then(extract_drive),
+        install_location: location,
+        size_bytes: None,
+        size_source: SizeSource::Unknown,
+        install_date: None,
+        last_used_at: None,
+        uninstall_string: None,
+        display_icon: None,
+        icon_cache_path: None,
+        steam_app_id: None,
+        startup_impact: Default::default(),
+        startup_entries: Vec::new(),
+    }
+}
+
+/// Convertit `brew info --json=v2 --installed` en éléments d'inventaire. Seules les formules
+/// installées à la demande sont listées (pas les dépendances).
+pub fn parse_brew_info(raw_json: &str, prefix: &Path) -> Result<Vec<InstalledItem>, String> {
+    let info: BrewInfo = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Sortie de `brew info` illisible : {e}"))?;
+    let mut items = Vec::new();
+
+    for formula in info.formulae {
+        if !is_valid_brew_name(&formula.name) {
+            continue;
+        }
+        let Some(install) = formula.installed.iter().find(|i| i.installed_on_request) else {
+            continue;
+        };
+        let location = prefix
+            .join("Cellar")
+            .join(&formula.name)
+            .join(&install.version);
+        let mut item = base_item(
+            format!("brew:formula:{}", formula.name),
+            formula.name.clone(),
+            ItemSource::HomebrewFormula,
+            Some(location.to_string_lossy().into_owned()),
+        );
+        item.version = Some(install.version.clone());
+        item.install_date = install.time.and_then(unix_secs_to_iso_date);
+        items.push(item);
+    }
+
+    for cask in info.casks {
+        if !is_valid_brew_name(&cask.token) {
+            continue;
+        }
+        let location = cask_app_location(&cask.artifacts).unwrap_or_else(|| {
+            prefix
+                .join("Caskroom")
+                .join(&cask.token)
+                .to_string_lossy()
+                .into_owned()
+        });
+        let name = cask
+            .name
+            .first()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| cask.token.clone());
+        let mut item = base_item(
+            format!("brew:cask:{}", cask.token),
+            name,
+            ItemSource::HomebrewCask,
+            Some(location),
+        );
+        item.version = cask.installed.filter(|v| !v.trim().is_empty());
+        item.install_date = cask.installed_time.and_then(unix_secs_to_iso_date);
+        items.push(item);
+    }
+    Ok(items)
+}
+
+/// Inventaire Homebrew ; vide (sans erreur) quand Homebrew n'est pas installé.
+pub fn scan_homebrew() -> Vec<InstalledItem> {
+    let Some(prefix) = find_brew_prefix() else {
+        return Vec::new();
+    };
+    match run_brew(&prefix, &["info", "--json=v2", "--installed"], READ_TIMEOUT) {
+        Ok(out) if out.status.success() => {
+            parse_brew_info(&String::from_utf8_lossy(&out.stdout), &prefix).unwrap_or_else(|e| {
+                eprintln!("[mokuro] {e}");
+                Vec::new()
+            })
+        }
+        Ok(out) => {
+            eprintln!(
+                "[mokuro] brew info a échoué : {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            Vec::new()
+        }
+        Err(e) => {
+            eprintln!("[mokuro] {e}");
+            Vec::new()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BrewOutdated {
+    #[serde(default)]
+    formulae: Vec<BrewOutdatedEntry>,
+    #[serde(default)]
+    casks: Vec<BrewOutdatedEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BrewOutdatedEntry {
+    name: String,
+    #[serde(default)]
+    installed_versions: Vec<String>,
+    #[serde(default)]
+    current_version: String,
+    #[serde(default)]
+    pinned: bool,
+}
+
+/// Convertit `brew outdated --json=v2` en mises à jour, reliées à l'inventaire quand possible.
+pub fn parse_brew_outdated(
+    raw_json: &str,
+    installed: &[InstalledItem],
+) -> Result<Vec<PackageUpdate>, String> {
+    let outdated: BrewOutdated = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Sortie de `brew outdated` illisible : {e}"))?;
+    let known: HashMap<&str, &str> = installed
+        .iter()
+        .map(|item| (item.id.as_str(), item.id.as_str()))
+        .collect();
+
+    let entries = outdated
+        .formulae
+        .into_iter()
+        .map(|e| (e, "formula"))
+        .chain(outdated.casks.into_iter().map(|e| (e, "cask")));
+    let mut updates = Vec::new();
+    for (entry, kind) in entries {
+        if entry.pinned || !is_valid_brew_name(&entry.name) {
+            continue;
+        }
+        let matched = format!("brew:{kind}:{}", entry.name);
+        updates.push(PackageUpdate {
+            name: entry.name.clone(),
+            package_id: entry.name,
+            current_version: entry.installed_versions.last().cloned().unwrap_or_default(),
+            available_version: entry.current_version,
+            source: if kind == "cask" {
+                "homebrew/cask"
+            } else {
+                "homebrew/core"
+            }
+            .to_string(),
+            matched_item_id: known.get(matched.as_str()).map(|id| (*id).to_string()),
+        });
+    }
+    Ok(updates)
+}
+
+fn unavailable_updates_report() -> PackageUpdatesReport {
+    PackageUpdatesReport {
+        manager: PackageManagerKind::Homebrew,
+        manager_available: false,
+        updates: Vec::new(),
+        checked_at_ms: now_ms(),
+        error: None,
+    }
+}
+
+/// Homebrew (macOS).
+pub struct Homebrew;
+
+impl PackageManager for Homebrew {
+    fn kind(&self) -> PackageManagerKind {
+        PackageManagerKind::Homebrew
+    }
+
+    fn is_valid_package_id(&self, id: &str) -> bool {
+        is_valid_brew_name(id)
+    }
+
+    fn check_updates(&self, installed: &[InstalledItem]) -> PackageUpdatesReport {
+        let Some(prefix) = find_brew_prefix() else {
+            return unavailable_updates_report();
+        };
+        let checked_at_ms = now_ms();
+        let result = run_brew(&prefix, &["outdated", "--json=v2"], READ_TIMEOUT)
+            .and_then(|out| parse_brew_outdated(&String::from_utf8_lossy(&out.stdout), installed));
+        match result {
+            Ok(updates) => PackageUpdatesReport {
+                manager: PackageManagerKind::Homebrew,
+                manager_available: true,
+                updates,
+                checked_at_ms,
+                error: None,
+            },
+            Err(err) => PackageUpdatesReport {
+                manager: PackageManagerKind::Homebrew,
+                manager_available: true,
+                updates: Vec::new(),
+                checked_at_ms,
+                error: Some(err),
+            },
+        }
+    }
+
+    fn upgrade(&self, package_id: &str) -> Result<PackageUpgradeResult, String> {
+        if !self.is_valid_package_id(package_id) {
+            return Err(format!("Identifiant de paquet refusé : {package_id}"));
+        }
+        let prefix = find_brew_prefix().ok_or_else(|| "Homebrew est introuvable.".to_string())?;
+        let out = run_brew(&prefix, &["upgrade", "--", package_id], UPGRADE_TIMEOUT)?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        eprintln!(
+            "[mokuro] brew upgrade {package_id} (code {:?})\n{}\n{}",
+            out.status.code(),
+            stdout.trim(),
+            stderr.trim()
+        );
+        if out.status.success() {
+            Ok(PackageUpgradeResult {
+                package_id: package_id.to_string(),
+                success: true,
+                message: format!("{package_id} a été mis à jour avec succès."),
+            })
+        } else {
+            let detail = stderr
+                .lines()
+                .chain(stdout.lines())
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("Échec de la mise à jour Homebrew.")
+                .trim()
+                .to_string();
+            Ok(PackageUpgradeResult {
+                package_id: package_id.to_string(),
+                success: false,
+                message: detail,
+            })
+        }
+    }
+
+    fn discover_installed(&self, installed: &[InstalledItem]) -> PackageDiscoveryReport {
+        let checked_at_ms = now_ms();
+        let empty = |available: bool, error: Option<String>| PackageDiscoveryReport {
+            manager: PackageManagerKind::Homebrew,
+            manager_available: available,
+            packages: Vec::new(),
+            matched_by_item_id: HashMap::new(),
+            checked_at_ms,
+            error,
+        };
+        let Some(prefix) = find_brew_prefix() else {
+            return empty(false, None);
+        };
+        let items = match run_brew(&prefix, &["info", "--json=v2", "--installed"], READ_TIMEOUT)
+            .and_then(|out| parse_brew_info(&String::from_utf8_lossy(&out.stdout), &prefix))
+        {
+            Ok(items) => items,
+            Err(err) => return empty(true, Some(err)),
+        };
+        let known: std::collections::HashSet<&str> =
+            installed.iter().map(|i| i.id.as_str()).collect();
+        let mut matched_by_item_id = HashMap::new();
+        let packages = items
+            .iter()
+            .map(|item| {
+                let package = item.id.rsplit(':').next().unwrap_or_default().to_string();
+                let matched = known.contains(item.id.as_str()).then(|| item.id.clone());
+                if let Some(id) = &matched {
+                    matched_by_item_id.insert(id.clone(), package.clone());
+                }
+                DiscoveredPackage {
+                    package_identifier: package,
+                    source: if item.source == ItemSource::HomebrewCask {
+                        "homebrew/cask"
+                    } else {
+                        "homebrew/core"
+                    }
+                    .to_string(),
+                    matched_item_id: matched,
+                }
+            })
+            .collect();
+        PackageDiscoveryReport {
+            manager: PackageManagerKind::Homebrew,
+            manager_available: true,
+            packages,
+            matched_by_item_id,
+            checked_at_ms,
+            error: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sortie `brew info --json=v2 --installed` abrégée (paquets fictifs).
+    const INFO_JSON: &str = r#"{
+      "formulae": [
+        {"name": "wget", "desc": "Internet file retriever",
+         "installed": [{"version": "1.25.0", "time": 1790000000, "installed_on_request": true}]},
+        {"name": "libidn2", "desc": "dépendance",
+         "installed": [{"version": "2.3.8", "time": 1790000000, "installed_on_request": false}]},
+        {"name": "python@3.13",
+         "installed": [{"version": "3.13.1", "installed_on_request": true}]},
+        {"name": "--evil", "installed": [{"version": "1", "installed_on_request": true}]}
+      ],
+      "casks": [
+        {"token": "nebula-editor", "name": ["Nebula Editor"], "installed": "4.2.0",
+         "installed_time": 1795000000,
+         "artifacts": [{"uninstall": [{"quit": "io.nebula.editor"}]},
+                       {"app": ["Nebula Editor.app"], "target": "/Applications/Nebula Editor.app"}]},
+        {"token": "font-tool", "name": [], "installed": "1.0",
+         "artifacts": [{"binary": ["/opt/homebrew/share/font-tool/bin/ft"], "target": "/opt/homebrew/bin/ft"}]}
+      ]
+    }"#;
+
+    /// Sortie `brew outdated --json=v2` abrégée (paquets fictifs).
+    const OUTDATED_JSON: &str = r#"{
+      "formulae": [
+        {"name": "wget", "installed_versions": ["1.24.5"], "current_version": "1.25.0", "pinned": false},
+        {"name": "node", "installed_versions": ["22.1.0"], "current_version": "23.0.0", "pinned": true}
+      ],
+      "casks": [
+        {"name": "nebula-editor", "installed_versions": ["4.1.0"], "current_version": "4.2.0"}
+      ]
+    }"#;
+
+    #[test]
+    fn parses_requested_formulae_and_casks_with_their_locations() {
+        let items = parse_brew_info(INFO_JSON, Path::new("/opt/homebrew")).unwrap();
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "brew:formula:wget",
+                "brew:formula:python@3.13",
+                "brew:cask:nebula-editor",
+                "brew:cask:font-tool"
+            ]
+        );
+        let wget = &items[0];
+        assert_eq!(wget.source, ItemSource::HomebrewFormula);
+        assert_eq!(wget.kind, ItemKind::Program);
+        assert_eq!(wget.version.as_deref(), Some("1.25.0"));
+        assert_eq!(
+            wget.install_location.as_deref(),
+            Some("/opt/homebrew/Cellar/wget/1.25.0")
+        );
+        assert!(wget.install_date.is_some());
+
+        let editor = &items[2];
+        assert_eq!(editor.name, "Nebula Editor");
+        assert_eq!(editor.source, ItemSource::HomebrewCask);
+        assert_eq!(
+            editor.install_location.as_deref(),
+            Some("/Applications/Nebula Editor.app")
+        );
+        assert_eq!(editor.drive.as_deref(), Some("/"));
+
+        let tool = &items[3];
+        assert_eq!(tool.name, "font-tool");
+        assert_eq!(
+            tool.install_location.as_deref(),
+            Some("/opt/homebrew/Caskroom/font-tool")
+        );
+        assert!(parse_brew_info("pas du json", Path::new("/opt/homebrew")).is_err());
+    }
+
+    #[test]
+    fn parses_outdated_packages_skipping_pinned_ones() {
+        let installed = parse_brew_info(INFO_JSON, Path::new("/opt/homebrew")).unwrap();
+        let updates = parse_brew_outdated(OUTDATED_JSON, &installed).unwrap();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0].package_id, "wget");
+        assert_eq!(updates[0].current_version, "1.24.5");
+        assert_eq!(updates[0].available_version, "1.25.0");
+        assert_eq!(
+            updates[0].matched_item_id.as_deref(),
+            Some("brew:formula:wget")
+        );
+        assert_eq!(updates[1].package_id, "nebula-editor");
+        assert_eq!(updates[1].source, "homebrew/cask");
+        assert_eq!(
+            updates[1].matched_item_id.as_deref(),
+            Some("brew:cask:nebula-editor")
+        );
+    }
+
+    #[test]
+    fn validates_package_names_with_a_whitelist() {
+        for ok in [
+            "wget",
+            "python@3.13",
+            "visual-studio-code",
+            "user/tap/tool",
+            "c++filt",
+            "a",
+        ] {
+            assert!(is_valid_brew_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "-v",
+            "--force",
+            "wget; rm -rf /",
+            "a b",
+            "../x",
+            "/abs",
+            "a/b/c/d",
+            " wget",
+            "x$(id)",
+            "tap/",
+        ] {
+            assert!(!is_valid_brew_name(bad), "{bad}");
+        }
+        assert!(Homebrew.upgrade("--greedy").is_err());
+    }
+
+    /// Lecture seule sur la vraie installation : `cargo test -- --ignored live_homebrew`.
+    #[test]
+    #[ignore = "dépend de l'installation Homebrew de la machine"]
+    fn live_homebrew_read_only_smoke() {
+        if find_brew_prefix().is_none() {
+            return;
+        }
+        let items = scan_homebrew();
+        let report = Homebrew.check_updates(&items);
+        assert!(report.manager_available);
+        assert!(report.error.is_none(), "{:?}", report.error);
+        println!(
+            "{} éléments, {} mises à jour",
+            items.len(),
+            report.updates.len()
+        );
+    }
+}
