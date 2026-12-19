@@ -42,6 +42,12 @@ pub fn is_safe_scannable_dir(raw_path: &str) -> bool {
         return false;
     }
 
+    #[cfg(not(windows))]
+    if trimmed.starts_with('/') || trimmed.starts_with('~') {
+        let home = std::env::var("HOME").unwrap_or_default();
+        return is_safe_posix_dir(trimmed, &home) || is_strictly_inside_temp_dir(trimmed);
+    }
+
     let normalized = trimmed.replace('/', "\\");
 
     // Rejeter toute traversée de chemin explicite
@@ -131,6 +137,128 @@ pub fn is_safe_scannable_dir(raw_path: &str) -> bool {
     )
 }
 
+/// Garde-fou POSIX (macOS, MOK-58) : refuse la racine, les dossiers système et les racines
+/// partagées (applications, bibliothèques, dossier personnel, volumes). Comparaison insensible
+/// à la casse (APFS l'est par défaut). `~` désigne le dossier personnel `home`.
+pub fn is_safe_posix_dir(raw_path: &str, home: &str) -> bool {
+    let trimmed = raw_path.trim();
+    let expanded = if trimmed == "~" {
+        home.to_string()
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        format!("{}/{rest}", home.trim_end_matches('/'))
+    } else {
+        trimmed.to_string()
+    };
+    if !expanded.starts_with('/') || expanded.contains('\0') {
+        return false;
+    }
+    let lower = expanded.to_lowercase();
+    let segments: Vec<&str> = lower
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if segments.is_empty() || segments.contains(&"..") {
+        return false;
+    }
+
+    // Le dossier personnel, quel que soit son emplacement, et ses racines usuelles.
+    let home_lower = home.trim_end_matches('/').to_lowercase();
+    let home_segments: Vec<&str> = home_lower.split('/').filter(|s| !s.is_empty()).collect();
+    if !home_segments.is_empty() && segments.starts_with(&home_segments) {
+        let rest = &segments[home_segments.len()..];
+        if is_forbidden_home_subpath(rest) {
+            return false;
+        }
+    }
+    if let ["users", _, rest @ ..] = segments.as_slice()
+        && is_forbidden_home_subpath(rest)
+    {
+        return false;
+    }
+
+    !matches!(
+        segments.as_slice(),
+        ["system", ..]
+            | ["bin", ..]
+            | ["sbin", ..]
+            | ["private", ..]
+            | ["etc", ..]
+            | ["var", ..]
+            | ["tmp", ..]
+            | ["dev", ..]
+            | ["cores", ..]
+            | ["usr"]
+            | ["usr", "local"]
+            | ["usr", "local", _]
+            | ["opt"]
+            | ["opt", "homebrew"]
+            | ["opt", "homebrew", _]
+            | ["library"]
+            | ["library", "application support"]
+            | ["library", "caches"]
+            | ["library", "preferences"]
+            | ["library", "launchagents"]
+            | ["library", "launchdaemons"]
+            | ["library", "frameworks"]
+            | ["applications"]
+            | ["applications", "utilities"]
+            | ["users"]
+            | ["users", "shared"]
+            | ["volumes"]
+            | ["volumes", _]
+            | [".vol", ..]
+    ) && !matches!(segments.as_slice(), ["usr", second, ..] if *second != "local")
+}
+
+/// Sous-dossier strict du dossier temporaire du processus (`/var/folders/…/T/<x>` sous
+/// macOS, aussi vu comme `/private/var/…`) : sans risque, et nécessaire aux dossiers de travail.
+#[cfg(not(windows))]
+fn is_strictly_inside_temp_dir(path: &str) -> bool {
+    if path.split('/').any(|seg| seg == "..") {
+        return false;
+    }
+    let temp = std::env::temp_dir();
+    let Some(temp) = temp.to_str().map(|t| t.trim_end_matches('/').to_string()) else {
+        return false;
+    };
+    if temp.len() < 5 {
+        return false;
+    }
+    let mut candidates = vec![temp.clone()];
+    if let Some(rest) = temp.strip_prefix("/private") {
+        candidates.push(rest.to_string());
+    } else {
+        candidates.push(format!("/private{temp}"));
+    }
+    let path = path.trim_end_matches('/');
+    candidates.iter().any(|base| {
+        path.strip_prefix(base.as_str())
+            .is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+    })
+}
+
+/// Racines du dossier personnel à ne jamais parcourir en entier (`rest` est le chemin
+/// relatif au dossier personnel, déjà en minuscules).
+fn is_forbidden_home_subpath(rest: &[&str]) -> bool {
+    matches!(
+        rest,
+        [] | ["library"]
+            | ["library", "application support"]
+            | ["library", "caches"]
+            | ["library", "containers"]
+            | ["library", "group containers"]
+            | ["library", "preferences"]
+            | ["library", "mobile documents"]
+            | ["library", "cloudstorage"]
+            | ["applications"]
+            | ["desktop"]
+            | ["documents"]
+            | ["downloads"]
+            | [".trash"]
+            | [".trash", ..]
+    )
+}
+
 /// Vérifie via `Metadata` (sans jamais ouvrir le fichier) si une entrée doit être ignorée
 /// (Reparse Point / symlink ou placeholder Cloud OneDrive/iCloud).
 #[cfg(windows)]
@@ -195,6 +323,94 @@ pub fn allocated_file_size_bytes(_path: &Path, meta: &fs::Metadata) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_macos_system_roots_and_shared_folders() {
+        let home = "/Users/alice";
+        let forbidden = [
+            "/",
+            "//",
+            "/System",
+            "/System/Volumes/Data/Applications/Foo.app",
+            "/usr",
+            "/usr/bin",
+            "/usr/lib/foo",
+            "/usr/local",
+            "/usr/local/lib",
+            "/bin",
+            "/sbin/foo",
+            "/private",
+            "/private/var/folders/xy",
+            "/tmp",
+            "/var/log",
+            "/etc",
+            "/Library",
+            "/library/application support",
+            "/Library/Caches",
+            "/Applications",
+            "/Applications/",
+            "/Applications/Utilities",
+            "/Users",
+            "/Users/Shared",
+            "/Users/bob",
+            "/Users/bob/Library",
+            "/Users/bob/Library/Application Support",
+            "/Users/bob/Downloads",
+            "~",
+            "~/",
+            "~/Library",
+            "~/Library/Caches",
+            "~/Documents",
+            "~/.Trash/Old.app",
+            "/Volumes",
+            "/Volumes/Data",
+            "/opt/homebrew",
+            "/opt/homebrew/Cellar",
+            "/Applications/../System",
+            "/Applications/Foo.app/../..",
+            "relative/path",
+            "",
+        ];
+        for path in forbidden {
+            assert!(
+                !is_safe_posix_dir(path, home),
+                "aurait dû être refusé : {path}"
+            );
+        }
+
+        let allowed = [
+            "/Applications/Foo.app",
+            "/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app",
+            "/Applications/Utilities/Tool.app",
+            "~/Applications/Bar.app",
+            "/Users/alice/Library/Application Support/Foo",
+            "/Users/bob/Library/Caches/com.example.app",
+            "/Library/Application Support/Vendor",
+            "/usr/local/Cellar/wget",
+            "/opt/homebrew/Cellar/wget",
+            "/Volumes/Data/Games/Nebula",
+        ];
+        for path in allowed {
+            assert!(
+                is_safe_posix_dir(path, home),
+                "aurait dû être accepté : {path}"
+            );
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn scannable_dir_uses_posix_rules_outside_windows() {
+        assert!(!is_safe_scannable_dir("/"));
+        assert!(!is_safe_scannable_dir("/System/Library"));
+        assert!(!is_safe_scannable_dir("~"));
+        assert!(is_safe_scannable_dir("/Applications/Foo.app"));
+        let temp = std::env::temp_dir();
+        let temp = temp.to_str().unwrap().trim_end_matches('/');
+        assert!(!is_safe_scannable_dir(temp));
+        assert!(is_safe_scannable_dir(&format!("{temp}/mokuro-test")));
+        assert!(!is_safe_scannable_dir(&format!("{temp}/x/../..")));
+    }
 
     #[test]
     fn rejects_roots_system_dirs_unc_traversals_and_shared_libraries() {
