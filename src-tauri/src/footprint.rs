@@ -36,7 +36,7 @@ const ORPHAN_MAX_DEPTH: usize = 32;
 const ORPHAN_MAX_ENTRIES: usize = 250_000;
 const ORPHAN_MAX_DURATION: Duration = Duration::from_secs(15);
 /// Plafond de sécurité pour l'archivage `.zip` (2 Go) afin d'éviter de saturer le disque.
-const MAX_ARCHIVE_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_ARCHIVE_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1293,6 +1293,54 @@ pub fn default_orphan_backups_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join("Documents").join("Mokuro-Backups"))
 }
 
+/// Ajoute à une archive tous les fichiers d'un dossier, sous `prefix` (vide ou finissant par
+/// `/`). Liens symboliques, points d'analyse et placeholders cloud sont ignorés.
+pub(crate) fn write_dir_into_zip<W: std::io::Write + std::io::Seek>(
+    zip_writer: &mut zip::ZipWriter<W>,
+    root: &Path,
+    prefix: &str,
+    options: zip::write::SimpleFileOptions,
+) -> Result<usize, String> {
+    let mut queue = VecDeque::new();
+    queue.push_back((root.to_path_buf(), 0usize));
+    let mut files_archived = 0usize;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if should_skip_entry_metadata(&meta) {
+                continue;
+            }
+            if meta.is_dir() && depth < ORPHAN_MAX_DEPTH {
+                queue.push_back((path, depth + 1));
+            } else if meta.is_file() {
+                let Ok(rel) = path.strip_prefix(root) else {
+                    continue;
+                };
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if rel_str.is_empty() || rel_str.split('/').any(|seg| seg == "..") {
+                    continue;
+                }
+                zip_writer
+                    .start_file(format!("{prefix}{rel_str}"), options)
+                    .map_err(|e| format!("Erreur d'écriture dans l'archive .zip : {e}"))?;
+                let mut src = fs::File::open(&path)
+                    .map_err(|e| format!("Impossible de lire le fichier à archiver : {e}"))?;
+                std::io::copy(&mut src, zip_writer)
+                    .map_err(|e| format!("Erreur de copie dans l'archive .zip : {e}"))?;
+                files_archived += 1;
+            }
+        }
+    }
+    Ok(files_archived)
+}
+
 /// Archive un dossier orphelin validé dans une archive `.zip` sûre (hors liens symboliques et
 /// plafonnée à 2 Go) avant un éventuel envoi vers la Corbeille.
 pub fn archive_orphan_to_zip(
@@ -1348,43 +1396,7 @@ pub fn archive_orphan_to_zip(
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
 
-        let mut queue = VecDeque::new();
-        queue.push_back((canonical.clone(), 0usize));
-        let mut files_archived = 0usize;
-
-        while let Some((dir, depth)) = queue.pop_front() {
-            let Ok(read_dir) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in read_dir.flatten() {
-                let path = entry.path();
-                let Ok(meta) = fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if should_skip_entry_metadata(&meta) {
-                    continue;
-                }
-                if meta.is_dir() && depth < ORPHAN_MAX_DEPTH {
-                    queue.push_back((path, depth + 1));
-                } else if meta.is_file() {
-                    let Ok(rel) = path.strip_prefix(&canonical) else {
-                        continue;
-                    };
-                    let rel_str = rel.to_string_lossy().replace('\\', "/");
-                    if rel_str.is_empty() || rel_str.contains("..") {
-                        continue;
-                    }
-                    zip_writer
-                        .start_file(rel_str, options)
-                        .map_err(|e| format!("Erreur d'écriture dans l'archive .zip : {e}"))?;
-                    let mut src = fs::File::open(&path)
-                        .map_err(|e| format!("Impossible de lire le fichier à archiver : {e}"))?;
-                    std::io::copy(&mut src, &mut zip_writer)
-                        .map_err(|e| format!("Erreur de copie dans l'archive .zip : {e}"))?;
-                    files_archived += 1;
-                }
-            }
-        }
+        let files_archived = write_dir_into_zip(&mut zip_writer, &canonical, "", options)?;
 
         let mut finished = zip_writer
             .finish()

@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import type { GameSaves } from "../../types/inventory";
+import userEvent from "@testing-library/user-event";
+import type { GameSaves, SavesArchiveResult, SavesRestoreResult } from "../../types/inventory";
 import { GameSavesSection } from "./GameSavesSection";
 
 const mockGetGameSaves = vi.fn<(id: string) => Promise<GameSaves>>();
+const mockArchive = vi.fn<(id: string) => Promise<SavesArchiveResult | null>>();
+const mockRestore = vi.fn<(id: string) => Promise<SavesRestoreResult | null>>();
 vi.mock("../../services/inventoryService", () => ({
   getGameSaves: (id: string) => mockGetGameSaves(id),
+  archiveGameSaves: (id: string) => mockArchive(id),
+  restoreGameSaves: (id: string) => mockRestore(id),
 }));
 
 afterEach(() => {
@@ -67,5 +72,52 @@ describe("GameSavesSection", () => {
     mockGetGameSaves.mockRejectedValueOnce(new Error("hors Tauri"));
     const { container } = render(<GameSavesSection itemId="b" scanId={null} displayText={(v) => v} />);
     await vi.waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("archives, ignores a cancelled dialog, and restores then reloads the folders", async () => {
+    const folder = {
+      location: "my_games" as const,
+      label: "Documents\\My Games",
+      path: "C:\\Users\\Alice\\Documents\\My Games\\Nebula",
+      sizeBytes: 1024,
+      lastModifiedDate: null,
+      confidence: "high" as const,
+      reason: "",
+      containsSensitiveFiles: false,
+    };
+    mockGetGameSaves.mockResolvedValue({ itemId: "g", folders: [folder], totalBytes: 1024, steamCloud: null });
+    const user = userEvent.setup();
+    render(<GameSavesSection itemId="g" scanId={null} displayText={anonymize} />);
+
+    mockArchive.mockResolvedValueOnce(null);
+    await user.click(await screen.findByRole("button", { name: "Archiver les sauvegardes" }));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    mockArchive.mockResolvedValueOnce({
+      archivePath: "C:\\Users\\Alice\\Backups\\Nebula-sauvegardes-1.zip",
+      foldersArchived: 1,
+      filesArchived: 3,
+      archiveBytes: 2048,
+    });
+    await user.click(screen.getByRole("button", { name: "Archiver les sauvegardes" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(
+      /3 fichier\(s\) de 1 dossier\(s\) copiés dans %USERPROFILE%\\Backups/,
+    );
+    expect(mockArchive).toHaveBeenCalledWith("g");
+
+    mockRestore.mockRejectedValueOnce(new Error("Cette archive contient les sauvegardes de « Autre »"));
+    await user.click(screen.getByRole("button", { name: "Restaurer une archive…" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("« Autre »");
+
+    mockRestore.mockResolvedValueOnce({
+      foldersRestored: 1,
+      filesRestored: 3,
+      setAside: ["C:\\Users\\Alice\\Documents\\My Games\\Nebula avant restauration 2026-12-19"],
+    });
+    const callsBefore = mockGetGameSaves.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Restaurer une archive…" }));
+    expect(await screen.findByText(/3 fichier\(s\) restauré\(s\)/)).toBeTruthy();
+    expect(screen.getByText(/Nebula avant restauration 2026-12-19/).textContent).not.toContain("Alice");
+    expect(mockGetGameSaves.mock.calls.length).toBe(callsBefore + 1);
   });
 });

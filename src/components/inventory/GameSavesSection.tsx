@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Cloud, Save, ShieldAlert } from "lucide-react";
+import { Archive, ArchiveRestore, Cloud, Save, ShieldAlert } from "lucide-react";
 import type { GameSaves, OrphanConfidence } from "../../types/inventory";
-import { getGameSaves } from "../../services/inventoryService";
+import { archiveGameSaves, getGameSaves, restoreGameSaves } from "../../services/inventoryService";
 import { loadItemDetail } from "../../utils/itemDetailCache";
 import { formatBytes } from "../../utils/format";
 import { Badge } from "../ui/Badge";
@@ -18,10 +18,96 @@ const CONFIDENCE_META: Record<OrphanConfidence, { label: string; tone: "emerald"
   low: { label: "À vérifier", tone: "neutral" },
 };
 
-/** Dossiers de sauvegardes probables d'un jeu, en lecture seule. */
+type Feedback = { tone: "success" | "error"; text: string } | null;
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Copie les sauvegardes du jeu dans un `.zip`, dans un dossier choisi par la boîte de dialogue
+ * système. Les originaux restent en place.
+ */
+export function ArchiveSavesButton({
+  itemId,
+  displayText,
+  label = "Archiver les sauvegardes",
+}: {
+  itemId: string;
+  displayText: (value: string) => string;
+  label?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  return (
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setFeedback(null);
+          try {
+            const result = await archiveGameSaves(itemId);
+            if (result) {
+              setFeedback({
+                tone: "success",
+                text: `${result.filesArchived} fichier(s) de ${result.foldersArchived} dossier(s) copiés dans ${displayText(result.archivePath)} (${formatBytes(result.archiveBytes)}).`,
+              });
+            }
+          } catch (err) {
+            setFeedback({ tone: "error", text: errorText(err) });
+          } finally {
+            setBusy(false);
+          }
+        }}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60 cursor-pointer disabled:cursor-default"
+      >
+        <Archive className="h-3.5 w-3.5" />
+        {busy ? "Archivage…" : label}
+      </button>
+      {feedback ? <FeedbackLine feedback={feedback} /> : null}
+    </div>
+  );
+}
+
+function FeedbackLine({ feedback }: { feedback: NonNullable<Feedback> }) {
+  return (
+    <p
+      role={feedback.tone === "error" ? "alert" : "status"}
+      className={`text-[11px] break-words ${feedback.tone === "error" ? "text-rose-300" : "text-emerald-300"}`}
+    >
+      {feedback.text}
+    </p>
+  );
+}
+
+/** Dossiers de sauvegardes probables d'un jeu, avec archivage et restauration. */
 export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSectionProps) {
   const [saves, setSaves] = useState<GameSaves | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [restoring, setRestoring] = useState(false);
+  const [restoreFeedback, setRestoreFeedback] = useState<Feedback>(null);
+
+  const restore = async () => {
+    setRestoring(true);
+    setRestoreFeedback(null);
+    try {
+      const result = await restoreGameSaves(itemId);
+      if (!result) return;
+      const aside = result.setAside.length
+        ? ` Dossier(s) existant(s) gardé(s) à côté : ${result.setAside.map(displayText).join(", ")}.`
+        : "";
+      setRestoreFeedback({
+        tone: "success",
+        text: `${result.filesRestored} fichier(s) restauré(s) dans ${result.foldersRestored} dossier(s).${aside}`,
+      });
+      // Les dossiers ont changé : relire sans passer par le cache du scan.
+      setSaves(await getGameSaves(itemId));
+    } catch (err) {
+      setRestoreFeedback({ tone: "error", text: errorText(err) });
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -109,6 +195,30 @@ export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSecti
           </ul>
         </>
       )}
+
+      {state === "ready" ? (
+        <div className="space-y-2 border-t border-zinc-800/70 pt-3">
+          <div className="flex flex-wrap items-start gap-2">
+            {saves && saves.folders.length > 0 ? (
+              <ArchiveSavesButton itemId={itemId} displayText={displayText} />
+            ) : null}
+            <button
+              type="button"
+              disabled={restoring}
+              onClick={() => void restore()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white disabled:opacity-60 cursor-pointer disabled:cursor-default"
+            >
+              <ArchiveRestore className="h-3.5 w-3.5" />
+              {restoring ? "Restauration…" : "Restaurer une archive…"}
+            </button>
+          </div>
+          {restoreFeedback ? <FeedbackLine feedback={restoreFeedback} /> : null}
+          <p className="text-[11px] text-zinc-500">
+            L&apos;archive est une copie : les dossiers restent en place. À la restauration, un dossier
+            déjà présent est renommé à côté, jamais écrasé.
+          </p>
+        </div>
+      ) : null}
     </section>
   );
 }

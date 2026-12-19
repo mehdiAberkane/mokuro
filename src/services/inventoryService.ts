@@ -8,6 +8,8 @@ import type {
   IconUpdateBatch,
   InventorySnapshot,
   GameSaves,
+  SavesArchiveResult,
+  SavesRestoreResult,
   ItemFootprint,
   ItemSizeUpdate,
   MokuroSettings,
@@ -63,6 +65,16 @@ export async function getItemFootprint(itemId: string): Promise<ItemFootprint> {
 
 export async function getGameSaves(itemId: string): Promise<GameSaves> {
   return invoke<GameSaves>("get_game_saves", { itemId });
+}
+
+/** Ouvre le choix du dossier côté système ; `null` si l'utilisateur annule. */
+export async function archiveGameSaves(itemId: string): Promise<SavesArchiveResult | null> {
+  return invoke<SavesArchiveResult | null>("archive_game_saves", { itemId });
+}
+
+/** Ouvre le choix de l'archive côté système ; `null` si l'utilisateur annule. */
+export async function restoreGameSaves(itemId: string): Promise<SavesRestoreResult | null> {
+  return invoke<SavesRestoreResult | null>("restore_game_saves", { itemId });
 }
 
 export async function scanOrphanLeftovers(): Promise<OrphanScanReport> {

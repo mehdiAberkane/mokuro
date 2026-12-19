@@ -21,6 +21,8 @@
     "allow-execute-item-uninstall",
     "allow-get-item-footprint",
     "allow-get-game-saves",
+    "allow-archive-game-saves",
+    "allow-restore-game-saves",
     "allow-scan-orphan-leftovers",
     "allow-cancel-orphan-scan",
     "allow-open-orphan-location",

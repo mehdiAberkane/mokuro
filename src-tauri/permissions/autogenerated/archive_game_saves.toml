@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-archive-game-saves"
+description = "Enables the archive_game_saves command without any pre-configured scope."
+commands.allow = ["archive_game_saves"]
+
+[[permission]]
+identifier = "deny-archive-game-saves"
+description = "Denies the archive_game_saves command without any pre-configured scope."
+commands.deny = ["archive_game_saves"]
