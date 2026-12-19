@@ -138,6 +138,10 @@ export interface AuthenticodeInfo {
   binaryPath: string | null;
   status: SignatureStatus;
   signer: string | null;
+  /** Faux quand Windows n'a pas pu vérifier la révocation (liste hors ligne absente du cache). */
+  revocationChecked: boolean;
+  /** Signature trouvée dans un catalogue de Windows plutôt que dans le fichier. */
+  viaCatalog: boolean;
   detail: string;
 }
 

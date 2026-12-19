@@ -43,6 +43,10 @@ pub struct AuthenticodeInfo {
     pub status: SignatureStatus,
     pub signer: Option<String>,
     pub detail: String,
+    /// Faux quand la révocation n'a pas pu être vérifiée (liste hors ligne absente du cache).
+    pub revocation_checked: bool,
+    /// Signature trouvée dans un catalogue de Windows plutôt que dans le fichier.
+    pub via_catalog: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -129,11 +133,11 @@ pub fn classify_winverifytrust_code(code: i32) -> (SignatureStatus, &'static str
     match code {
         ERROR_SUCCESS => (
             SignatureStatus::Valid,
-            "Signature Authenticode valide et approuvée par Windows.",
+            "Signature Authenticode de ce fichier valide et approuvée par Windows.",
         ),
         TRUST_E_NOSIGNATURE | TRUST_E_SUBJECT_FORM_UNKNOWN | TRUST_E_PROVIDER_UNKNOWN => (
             SignatureStatus::Unsigned,
-            "Aucune signature numérique Authenticode trouvée sur cet exécutable.",
+            "Aucune signature Authenticode trouvée pour ce fichier, ni dans un catalogue de Windows.",
         ),
         CERT_E_EXPIRED => (
             SignatureStatus::Invalid,
@@ -238,164 +242,287 @@ fn resolve_primary_binary_path(item: &InstalledItem) -> Option<PathBuf> {
     None
 }
 
-/// Extrait le nom d'affichage du signataire Authenticode embarqué (si présent) via CryptoAPI.
+/// Résultat de la vérification Authenticode d'un fichier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSignature {
+    pub status: SignatureStatus,
+    pub signer: Option<String>,
+    pub detail: &'static str,
+    /// Vrai seulement si Windows a pu confirmer qu'aucun certificat de la chaîne n'est révoqué.
+    pub revocation_checked: bool,
+    /// Vrai si la signature vient d'un catalogue de Windows et non du fichier lui-même.
+    pub via_catalog: bool,
+}
+
+/// Codes `WinVerifyTrust` qui signifient « révocation non vérifiable » (liste hors ligne
+/// absente du cache, serveur injoignable), pas « certificat révoqué ».
+pub fn is_revocation_unknown(code: i32) -> bool {
+    const CRYPT_E_NO_REVOCATION_CHECK: i32 = 0x8009_2012u32 as i32;
+    const CRYPT_E_REVOCATION_OFFLINE: i32 = 0x8009_2013u32 as i32;
+    const CERT_E_REVOCATION_FAILURE: i32 = 0x800B_010Eu32 as i32;
+    matches!(
+        code,
+        CRYPT_E_NO_REVOCATION_CHECK | CRYPT_E_REVOCATION_OFFLINE | CERT_E_REVOCATION_FAILURE
+    )
+}
+
+/// Vérifie d'abord avec contrôle de révocation de toute la chaîne. Si Windows ne peut pas
+/// conclure sur la révocation, refait la vérification sans ce contrôle et le signale :
+/// on n'affiche jamais « valide » en laissant croire que la révocation a été vérifiée.
+/// `run(check_revocation)` renvoie le code `WinVerifyTrust` et le signataire.
+pub fn verify_with_revocation(
+    mut run: impl FnMut(bool) -> (i32, Option<String>),
+) -> (i32, Option<String>, bool) {
+    let (code, signer) = run(true);
+    if is_revocation_unknown(code) {
+        let (code, signer) = run(false);
+        return (code, signer, false);
+    }
+    (code, signer, code == 0)
+}
+
+/// Nom d'affichage d'un certificat.
 #[cfg(windows)]
-fn extract_authenticode_signer(wide_path: &[u16]) -> Option<String> {
-    use std::ptr::{null, null_mut};
+unsafe fn certificate_display_name(
+    cert: *const windows_sys::Win32::Security::Cryptography::CERT_CONTEXT,
+) -> Option<String> {
     use windows_sys::Win32::Security::Cryptography::{
-        CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
-        CERT_QUERY_FORMAT_FLAG_BINARY, CERT_QUERY_OBJECT_FILE, CertCloseStore,
-        CertEnumCertificatesInStore, CertFreeCertificateContext, CertGetNameStringW, CryptMsgClose,
-        CryptQueryObject, HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+        CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
     };
-
-    let mut encoding: u32 = 0;
-    let mut content_type: u32 = 0;
-    let mut format_type: u32 = 0;
-    let mut cert_store: HCERTSTORE = null_mut();
-    let mut crypt_msg: *mut std::ffi::c_void = null_mut();
-
-    // SAFETY: `wide_path` est terminé par NUL ; tous les pointeurs de sortie sont valides.
-    let ok = unsafe {
-        CryptQueryObject(
-            CERT_QUERY_OBJECT_FILE,
-            wide_path.as_ptr().cast(),
-            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
-            CERT_QUERY_FORMAT_FLAG_BINARY,
+    if cert.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 256];
+    // SAFETY: `cert` est un contexte de certificat valide fourni par WinTrust.
+    let len = unsafe {
+        CertGetNameStringW(
+            cert,
+            CERT_NAME_SIMPLE_DISPLAY_TYPE,
             0,
-            &mut encoding,
-            &mut content_type,
-            &mut format_type,
-            &mut cert_store,
-            &mut crypt_msg,
-            null_mut(),
+            std::ptr::null(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
         )
     };
+    if len <= 1 {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&buf[..(len as usize - 1)])
+        .trim()
+        .to_string();
+    (!name.is_empty()).then_some(name)
+}
 
-    if ok == 0 {
+/// Signataire réel lu dans l'état de `WinVerifyTrust` : le certificat feuille de la chaîne du
+/// premier signataire, et non le premier certificat du bloc PKCS#7 (souvent une autorité).
+#[cfg(windows)]
+unsafe fn signer_from_state(state: windows_sys::Win32::Foundation::HANDLE) -> Option<String> {
+    use windows_sys::Win32::Security::WinTrust::{
+        WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData,
+    };
+    if state.is_null() {
+        return None;
+    }
+    // SAFETY: `state` vient de `WinVerifyTrust` (WTD_STATEACTION_VERIFY) et n'est pas encore fermé.
+    unsafe {
+        let provider = WTHelperProvDataFromStateData(state);
+        if provider.is_null() {
+            return None;
+        }
+        let signer = WTHelperGetProvSignerFromChain(provider, 0, 0, 0);
+        if signer.is_null() || (*signer).csCertChain == 0 || (*signer).pasCertChain.is_null() {
+            return None;
+        }
+        certificate_display_name((*(*signer).pasCertChain).pCert)
+    }
+}
+
+/// Catalogue de Windows qui référence un fichier (signature « par catalogue »).
+#[cfg(windows)]
+struct CatalogMatch {
+    admin: isize,
+    info: isize,
+    catalog: windows_sys::Win32::Security::Cryptography::Catalog::CATALOG_INFO,
+    member_tag: Vec<u16>,
+    hash: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl Drop for CatalogMatch {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Security::Cryptography::Catalog::{
+            CryptCATAdminReleaseCatalogContext, CryptCATAdminReleaseContext,
+        };
+        // SAFETY: handles ouverts par `find_catalog_for_file`, libérés une seule fois.
+        unsafe {
+            CryptCATAdminReleaseCatalogContext(self.admin, self.info, 0);
+            CryptCATAdminReleaseContext(self.admin, 0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn find_catalog_for_file(path: &Path) -> Option<CatalogMatch> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Security::Cryptography::BCRYPT_SHA256_ALGORITHM;
+    use windows_sys::Win32::Security::Cryptography::Catalog::{
+        CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
+        CryptCATAdminEnumCatalogFromHash, CryptCATAdminReleaseCatalogContext,
+        CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
+    };
+
+    let file = fs::File::open(path).ok()?;
+    let handle = file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
+    let mut admin: isize = 0;
+    // SAFETY: pointeurs de sortie valides ; algorithme SHA-256 recommandé pour les catalogues récents.
+    let acquired = unsafe {
+        CryptCATAdminAcquireContext2(
+            &mut admin,
+            std::ptr::null(),
+            BCRYPT_SHA256_ALGORITHM,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if acquired == 0 {
+        return None;
+    }
+    let release_admin = |admin: isize| unsafe {
+        CryptCATAdminReleaseContext(admin, 0);
+    };
+
+    let mut len: u32 = 0;
+    // SAFETY: premier appel pour connaître la taille de l'empreinte.
+    unsafe {
+        CryptCATAdminCalcHashFromFileHandle2(admin, handle, &mut len, std::ptr::null_mut(), 0);
+    }
+    if len == 0 || len > 128 {
+        release_admin(admin);
+        return None;
+    }
+    let mut hash = vec![0u8; len as usize];
+    // SAFETY: `hash` a la taille annoncée par l'appel précédent.
+    if unsafe {
+        CryptCATAdminCalcHashFromFileHandle2(admin, handle, &mut len, hash.as_mut_ptr(), 0)
+    } == 0
+    {
+        release_admin(admin);
+        return None;
+    }
+    hash.truncate(len as usize);
+
+    // SAFETY: empreinte valide ; aucun catalogue précédent.
+    let info = unsafe {
+        CryptCATAdminEnumCatalogFromHash(admin, hash.as_ptr(), len, 0, std::ptr::null_mut())
+    };
+    if info == 0 {
+        release_admin(admin);
+        return None;
+    }
+    // SAFETY: structure C initialisée à zéro, taille renseignée.
+    let mut catalog: CATALOG_INFO = unsafe { std::mem::zeroed() };
+    catalog.cbStruct = std::mem::size_of::<CATALOG_INFO>() as u32;
+    if unsafe { CryptCATCatalogInfoFromContext(info, &mut catalog, 0) } == 0 {
+        unsafe {
+            CryptCATAdminReleaseCatalogContext(admin, info, 0);
+        }
+        release_admin(admin);
         return None;
     }
 
-    let mut signer_name: Option<String> = None;
-    if !cert_store.is_null() {
-        // SAFETY: `cert_store` est un handle valide ouvert par `CryptQueryObject`.
-        let cert_ctx = unsafe { CertEnumCertificatesInStore(cert_store, null()) };
-        if !cert_ctx.is_null() {
-            let mut buf = [0u16; 256];
-            // SAFETY: `cert_ctx` est un contexte de certificat valide.
-            let len = unsafe {
-                CertGetNameStringW(
-                    cert_ctx,
-                    CERT_NAME_SIMPLE_DISPLAY_TYPE,
-                    0,
-                    null_mut(),
-                    buf.as_mut_ptr(),
-                    buf.len() as u32,
-                )
-            };
-            if len > 1 {
-                let slice = &buf[..(len as usize - 1)];
-                let s = String::from_utf16_lossy(slice).trim().to_string();
-                if !s.is_empty() {
-                    signer_name = Some(s);
-                }
-            }
-            unsafe {
-                CertFreeCertificateContext(cert_ctx);
-            }
-        }
-        unsafe {
-            CertCloseStore(cert_store, 0);
-        }
-    }
-
-    if !crypt_msg.is_null() {
-        // SAFETY: `crypt_msg` est un handle valide ouvert par `CryptQueryObject`.
-        unsafe {
-            CryptMsgClose(crypt_msg);
-        }
-    }
-
-    let _ = (X509_ASN_ENCODING, PKCS_7_ASN_ENCODING);
-    signer_name
+    let member_tag: Vec<u16> = hash
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<String>()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    Some(CatalogMatch {
+        admin,
+        info,
+        catalog,
+        member_tag,
+        hash,
+    })
 }
 
-/// Vérifie la signature Authenticode Win32 (`WinVerifyTrust`) du binaire principal d'un `InstalledItem`.
+/// Un appel complet à `WinVerifyTrust` (vérification, lecture du signataire, fermeture).
 #[cfg(windows)]
-pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
-    let Some(bin_path) = resolve_primary_binary_path(item) else {
-        return AuthenticodeInfo {
-            item_id: item.id.clone(),
-            binary_path: None,
-            status: SignatureStatus::Unavailable,
-            signer: None,
-            detail: "Aucun exécutable principal (.exe) identifiable pour vérifier la signature."
-                .to_string(),
-        };
-    };
-
-    let bin_str = bin_path.to_string_lossy().to_string();
-    let (status, signer, detail) = verify_file_authenticode(&bin_path);
-    AuthenticodeInfo {
-        item_id: item.id.clone(),
-        binary_path: Some(bin_str),
-        status,
-        signer,
-        detail: detail.to_string(),
-    }
-}
-
-/// Vérifie la signature Authenticode d'un fichier : statut, signataire et explication.
-#[cfg(windows)]
-pub fn verify_file_authenticode(path: &Path) -> (SignatureStatus, Option<String>, &'static str) {
-    use std::ffi::OsStr;
+fn run_win_verify_trust(
+    wide_path: &[u16],
+    catalog: Option<&mut CatalogMatch>,
+    check_revocation: bool,
+    online: bool,
+) -> (i32, Option<String>) {
     use std::mem::{size_of, zeroed};
-    use std::os::windows::ffi::OsStrExt;
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Security::WinTrust::{
-        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
-        WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA, WINTRUST_DATA_0,
+        WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_CATALOG, WTD_CHOICE_FILE,
+        WTD_REVOKE_NONE, WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
         WTD_UI_NONE, WinVerifyTrust,
     };
 
-    let wide: Vec<u16> = OsStr::new(path)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
     let mut file_info = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-        pcwszFilePath: wide.as_ptr(),
+        pcwszFilePath: wide_path.as_ptr(),
         hFile: null_mut(),
         pgKnownSubject: null_mut(),
     };
-
+    // SAFETY: structure C initialisée à zéro puis remplie.
+    let mut catalog_info: WINTRUST_CATALOG_INFO = unsafe { zeroed() };
+    // SAFETY: idem.
     let mut trust_data: WINTRUST_DATA = unsafe { zeroed() };
     trust_data.cbStruct = size_of::<WINTRUST_DATA>() as u32;
-    trust_data.pPolicyCallbackData = null_mut();
-    trust_data.pSIPClientData = null_mut();
     trust_data.dwUIChoice = WTD_UI_NONE;
-    trust_data.fdwRevocationChecks = WTD_REVOKE_NONE;
-    trust_data.dwUnionChoice = WTD_CHOICE_FILE;
-    trust_data.Anonymous = WINTRUST_DATA_0 {
-        pFile: &mut file_info,
+    trust_data.fdwRevocationChecks = if check_revocation {
+        WTD_REVOKE_WHOLECHAIN
+    } else {
+        WTD_REVOKE_NONE
     };
+    // Par défaut, aucune requête réseau : seules les listes de révocation déjà en cache.
+    trust_data.dwProvFlags = if online {
+        0
+    } else {
+        WTD_CACHE_ONLY_URL_RETRIEVAL
+    };
+    match catalog {
+        Some(found) => {
+            catalog_info.cbStruct = size_of::<WINTRUST_CATALOG_INFO>() as u32;
+            catalog_info.pcwszCatalogFilePath = found.catalog.wszCatalogFile.as_ptr();
+            catalog_info.pcwszMemberTag = found.member_tag.as_ptr();
+            catalog_info.pcwszMemberFilePath = wide_path.as_ptr();
+            catalog_info.pbCalculatedFileHash = found.hash.as_mut_ptr();
+            catalog_info.cbCalculatedFileHash = found.hash.len() as u32;
+            catalog_info.hCatAdmin = found.admin;
+            trust_data.dwUnionChoice = WTD_CHOICE_CATALOG;
+            trust_data.Anonymous = WINTRUST_DATA_0 {
+                pCatalog: &mut catalog_info,
+            };
+        }
+        None => {
+            trust_data.dwUnionChoice = WTD_CHOICE_FILE;
+            trust_data.Anonymous = WINTRUST_DATA_0 {
+                pFile: &mut file_info,
+            };
+        }
+    }
     trust_data.dwStateAction = WTD_STATEACTION_VERIFY;
-    trust_data.hWVTStateData = null_mut();
-    trust_data.pwszURLReference = null_mut();
 
     let mut action_guid = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    // SAFETY: `trust_data`, `file_info` et `wide` sont valides pour la durée de l'appel.
-    let status_code = unsafe {
+    // SAFETY: toutes les structures pointées vivent jusqu'à la fermeture de l'état.
+    let code = unsafe {
         WinVerifyTrust(
             INVALID_HANDLE_VALUE,
             &mut action_guid,
             (&mut trust_data as *mut WINTRUST_DATA).cast(),
         )
     };
+    // SAFETY: l'état n'est pas encore fermé.
+    let signer = unsafe { signer_from_state(trust_data.hWVTStateData) };
 
-    // Libérer impérativement `hWVTStateData`
+    // Libérer impérativement `hWVTStateData`.
     trust_data.dwStateAction = WTD_STATEACTION_CLOSE;
     unsafe {
         let _ = WinVerifyTrust(
@@ -404,25 +531,85 @@ pub fn verify_file_authenticode(path: &Path) -> (SignatureStatus, Option<String>
             (&mut trust_data as *mut WINTRUST_DATA).cast(),
         );
     }
+    (code, signer)
+}
 
-    let (status, detail) = classify_winverifytrust_code(status_code);
-    let signer = if status != SignatureStatus::Unsigned {
-        extract_authenticode_signer(&wide)
-    } else {
-        None
+/// Vérifie la signature Authenticode d'un fichier : signature incorporée, sinon catalogue de
+/// Windows ; révocation de toute la chaîne contrôlée (cache seulement, sauf `online`).
+#[cfg(windows)]
+pub fn verify_file_authenticode(path: &Path, online: bool) -> FileSignature {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let wide: Vec<u16> = OsStr::new(path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let (mut code, mut signer, mut revocation_checked) =
+        verify_with_revocation(|revoke| run_win_verify_trust(&wide, None, revoke, online));
+    let mut via_catalog = false;
+    if classify_winverifytrust_code(code).0 == SignatureStatus::Unsigned
+        && let Some(mut found) = find_catalog_for_file(path)
+    {
+        (code, signer, revocation_checked) = verify_with_revocation(|revoke| {
+            run_win_verify_trust(&wide, Some(&mut found), revoke, online)
+        });
+        via_catalog = true;
+    }
+
+    let (status, detail) = classify_winverifytrust_code(code);
+    FileSignature {
+        status,
+        signer: if status == SignatureStatus::Unsigned {
+            None
+        } else {
+            signer
+        },
+        detail,
+        revocation_checked: status == SignatureStatus::Valid && revocation_checked,
+        via_catalog: via_catalog && status != SignatureStatus::Unsigned,
+    }
+}
+
+/// Vérifie la signature Authenticode Win32 (`WinVerifyTrust`) du binaire principal d'un `InstalledItem`.
+#[cfg(windows)]
+pub fn verify_item_authenticode(item: &InstalledItem, online: bool) -> AuthenticodeInfo {
+    let Some(bin_path) = resolve_primary_binary_path(item) else {
+        return AuthenticodeInfo {
+            item_id: item.id.clone(),
+            binary_path: None,
+            status: SignatureStatus::Unavailable,
+            signer: None,
+            detail: "Aucun exécutable principal (.exe) identifiable pour vérifier la signature."
+                .to_string(),
+            revocation_checked: false,
+            via_catalog: false,
+        };
     };
 
-    (status, signer, detail)
+    let signature = verify_file_authenticode(&bin_path, online);
+    AuthenticodeInfo {
+        item_id: item.id.clone(),
+        binary_path: Some(bin_path.to_string_lossy().to_string()),
+        status: signature.status,
+        signer: signature.signer,
+        detail: signature.detail.to_string(),
+        revocation_checked: signature.revocation_checked,
+        via_catalog: signature.via_catalog,
+    }
 }
 
 #[cfg(not(windows))]
-pub fn verify_item_authenticode(item: &InstalledItem) -> AuthenticodeInfo {
+pub fn verify_item_authenticode(item: &InstalledItem, _online: bool) -> AuthenticodeInfo {
     AuthenticodeInfo {
         item_id: item.id.clone(),
         binary_path: None,
         status: SignatureStatus::Unavailable,
         signer: None,
         detail: "Vérification Authenticode disponible uniquement sous Windows.".to_string(),
+        revocation_checked: false,
+        via_catalog: false,
     }
 }
 
@@ -826,5 +1013,76 @@ Git                      Git.Git                    < 2.45.0  2.47.1      winget
         assert_eq!(updates_en[0].package_id, "Git.Git");
         assert_eq!(updates_en[0].current_version, "< 2.45.0");
         assert_eq!(updates_en[0].available_version, "2.47.1");
+    }
+
+    #[test]
+    fn valid_only_claims_revocation_checked_when_windows_could_check_it() {
+        const OFFLINE: i32 = 0x8009_2013u32 as i32;
+        const REVOKED: i32 = 0x800B_010Cu32 as i32;
+        const NO_SIGNATURE: i32 = 0x800B_0100u32 as i32;
+
+        // Chaîne vérifiée, révocation comprise.
+        let mut calls = Vec::new();
+        let result = verify_with_revocation(|revoke| {
+            calls.push(revoke);
+            (0, Some("Éditeur".to_string()))
+        });
+        assert_eq!(result, (0, Some("Éditeur".to_string()), true));
+        assert_eq!(calls, vec![true]);
+
+        // Liste de révocation absente du cache : seconde vérification sans révocation, signalée.
+        let mut calls = Vec::new();
+        let result = verify_with_revocation(|revoke| {
+            calls.push(revoke);
+            if revoke {
+                (OFFLINE, None)
+            } else {
+                (0, Some("Éditeur".to_string()))
+            }
+        });
+        assert_eq!(result, (0, Some("Éditeur".to_string()), false));
+        assert_eq!(calls, vec![true, false]);
+
+        // Certificat révoqué : jamais « valide », pas de seconde tentative.
+        let result = verify_with_revocation(|_| (REVOKED, None));
+        assert_eq!(
+            classify_winverifytrust_code(result.0).0,
+            SignatureStatus::Invalid
+        );
+        assert!(!result.2);
+
+        let result = verify_with_revocation(|_| (NO_SIGNATURE, None));
+        assert_eq!(
+            classify_winverifytrust_code(result.0).0,
+            SignatureStatus::Unsigned
+        );
+        assert!(is_revocation_unknown(0x800B_010Eu32 as i32));
+        assert!(!is_revocation_unknown(REVOKED));
+    }
+
+    /// Fixtures réelles de Windows : `kernel32.dll` (signé par Microsoft, par catalogue sur les
+    /// versions récentes) et un fichier non signé créé pour le test.
+    #[test]
+    #[cfg(windows)]
+    fn verifies_catalog_signed_system_files_and_unsigned_files() {
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let kernel = Path::new(&system).join("System32").join("kernel32.dll");
+        let signed = verify_file_authenticode(&kernel, false);
+        assert_eq!(signed.status, SignatureStatus::Valid, "{signed:?}");
+        assert!(
+            signed
+                .signer
+                .as_deref()
+                .is_some_and(|s| s.contains("Microsoft")),
+            "{signed:?}"
+        );
+
+        let unsigned_path =
+            std::env::temp_dir().join(format!("mokuro_unsigned_{}.exe", std::process::id()));
+        fs::write(&unsigned_path, b"MZ not a real executable").unwrap();
+        let unsigned = verify_file_authenticode(&unsigned_path, false);
+        let _ = fs::remove_file(&unsigned_path);
+        assert_ne!(unsigned.status, SignatureStatus::Valid, "{unsigned:?}");
+        assert!(unsigned.signer.is_none() && !unsigned.revocation_checked);
     }
 }

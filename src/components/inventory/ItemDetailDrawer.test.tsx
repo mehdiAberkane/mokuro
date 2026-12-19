@@ -27,6 +27,8 @@ const mockVerifyItemSignature = vi.fn().mockResolvedValue({
   status: "valid",
   signer: "MockCorp Inc.",
   detail: "Signature Authenticode valide et approuvée par Windows.",
+  revocationChecked: true,
+  viaCatalog: false,
 });
 
 const mockMeasureItemSizeFull = vi.fn();
@@ -195,6 +197,31 @@ describe("ItemDetailDrawer secure quick actions", () => {
   it("does not offer a full measurement when the size is exact", () => {
     render(<ItemDetailDrawer item={ITEM} onClose={() => undefined} />);
     expect(screen.queryByRole("button", { name: "Mesurer en entier" })).toBeNull();
+  });
+
+  it("says when revocation was not checked and verifies online only on request", async () => {
+    const user = userEvent.setup();
+    const base = {
+      itemId: ITEM.id,
+      binaryPath: "C:\\Windows\\System32\\studio.exe",
+      status: "valid",
+      signer: "Microsoft Windows",
+      detail: "Signature Authenticode de ce fichier valide et approuvée par Windows.",
+      viaCatalog: true,
+    };
+    mockVerifyItemSignature.mockResolvedValueOnce({ ...base, revocationChecked: false });
+    render(<ItemDetailDrawer item={ITEM} scanId={77} onClose={vi.fn()} />);
+
+    expect(await screen.findByText("Signé, révocation non vérifiée")).toBeTruthy();
+    expect(screen.getByText("Signé par un catalogue de Windows.")).toBeTruthy();
+    expect(screen.getByText(/porte sur ce fichier seulement/)).toBeTruthy();
+    expect(mockVerifyItemSignature).toHaveBeenCalledWith(ITEM.id);
+
+    mockVerifyItemSignature.mockResolvedValueOnce({ ...base, revocationChecked: true });
+    await user.click(screen.getByRole("button", { name: "Vérifier en ligne" }));
+    expect(mockVerifyItemSignature).toHaveBeenLastCalledWith(ITEM.id, true);
+    expect(await screen.findByText("Signé & vérifié")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Vérifier en ligne" })).toBeNull();
   });
 
   it("reuses footprint and signature for the same scan and reloads them after a new one", () => {

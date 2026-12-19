@@ -38,7 +38,7 @@ import {
   verifyItemSignature,
 } from "../../services/inventoryService";
 import { isItemObsolete } from "../../utils/inventoryFilter";
-import { loadItemDetail } from "../../utils/itemDetailCache";
+import { loadItemDetail, storeItemDetail } from "../../utils/itemDetailCache";
 import { anonymizePathText } from "../../utils/privacy";
 import { formatItemSummary } from "../../utils/itemClipboard";
 import { Badge } from "../ui/Badge";
@@ -87,6 +87,21 @@ export function ItemDetailDrawer({
   const [footprintLoading, setFootprintLoading] = useState(false);
   const [signature, setSignature] = useState<AuthenticodeInfo | null>(null);
   const [signatureLoading, setSignatureLoading] = useState(false);
+  const [onlineCheckBusy, setOnlineCheckBusy] = useState(false);
+
+  // Vérification en ligne demandée explicitement : Windows peut télécharger les listes de révocation.
+  const checkSignatureOnline = async (targetItemId: string) => {
+    setOnlineCheckBusy(true);
+    try {
+      const fresh = await verifyItemSignature(targetItemId, true);
+      setSignature((current) => (current?.itemId === targetItemId ? fresh : current));
+      storeItemDetail("signature", scanId, targetItemId, fresh);
+    } catch {
+      // Hors contexte Tauri ou indisponible
+    } finally {
+      setOnlineCheckBusy(false);
+    }
+  };
   // Mesure complète en cours / dernière erreur, rattachées à l'élément concerné : changer
   // d'élément pendant la mesure ne mélange pas les résultats (la mise à jour se fait par id).
   const [fullMeasureItemId, setFullMeasureItemId] = useState<string | null>(null);
@@ -610,12 +625,14 @@ export function ItemDetailDrawer({
                 ) : (
                   <ShieldQuestion className="h-3.5 w-3.5 text-amber-400" />
                 )}
-                Signature Authenticode
+                Signature du fichier
               </span>
               {signatureLoading ? (
                 <Badge tone="neutral">Vérification…</Badge>
-              ) : signature?.status === "valid" ? (
+              ) : signature?.status === "valid" && signature.revocationChecked ? (
                 <Badge tone="emerald">Signé &amp; vérifié</Badge>
+              ) : signature?.status === "valid" ? (
+                <Badge tone="amber">Signé, révocation non vérifiée</Badge>
               ) : signature?.status === "unsigned" ? (
                 <Badge tone="amber">Non signé</Badge>
               ) : signature?.status === "invalid" ? (
@@ -633,10 +650,35 @@ export function ItemDetailDrawer({
                   </p>
                 ) : null}
                 <p className="text-zinc-400">{signature.detail}</p>
+                {signature.viaCatalog ? (
+                  <p className="text-zinc-400">Signé par un catalogue de Windows.</p>
+                ) : null}
                 {signature.binaryPath ? (
-                  <p className="truncate font-mono text-[11px] text-zinc-500">
-                    {displayText(signature.binaryPath)}
+                  <p className="text-zinc-500">
+                    Fichier vérifié :{" "}
+                    <span className="break-all font-mono text-[11px]">
+                      {displayText(signature.binaryPath)}
+                    </span>
+                    <span className="block text-[11px]">
+                      Le résultat porte sur ce fichier seulement, pas sur tout le programme.
+                    </span>
                   </p>
+                ) : null}
+                {signature.status === "valid" && !signature.revocationChecked ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-amber-200/90">
+                      La liste de révocation n&apos;était pas en cache : un certificat révoqué ne
+                      serait pas détecté.
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={onlineCheckBusy}
+                      onClick={() => void checkSignatureOnline(signature.itemId)}
+                    >
+                      {onlineCheckBusy ? "Vérification…" : "Vérifier en ligne"}
+                    </Button>
+                  </div>
                 ) : null}
               </div>
             ) : null}
