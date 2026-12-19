@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  FileSpreadsheet,
   FilterX,
   Gamepad2,
   LayoutGrid,
@@ -27,6 +28,8 @@ import { useGridColumns } from "../../hooks/useGridColumns";
 import { useStableOrder } from "../../hooks/useStableOrder";
 import { WINDOWING_THRESHOLD, useWindowedList } from "../../hooks/useWindowedList";
 import { formatBytes, formatSourceLabel } from "../../utils/format";
+import { downloadTextFile, fileDateStamp, inventoryToCsv } from "../../utils/exportFiles";
+import { anonymizeInstalledItems } from "../../utils/privacy";
 import { Card } from "../ui/Card";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
@@ -365,6 +368,24 @@ export function InventoryExplorer({
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={visibleItems.length === 0}
+              onClick={() =>
+                downloadTextFile(
+                  `mokuro-inventaire-${fileDateStamp()}.csv`,
+                  inventoryToCsv(anonymizeInstalledItems(visibleItems)),
+                  "text/csv",
+                )
+              }
+              title="Exporter les éléments affichés, dans l'ordre affiché (sans chemins)"
+              className="h-8"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              CSV
+            </Button>
+
             <select
               aria-label="Trier par"
               value={sortField}

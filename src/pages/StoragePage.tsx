@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   BarChart3,
   Clock,
+  FileText,
   FilterX,
   Flame,
   HardDrive,
@@ -15,6 +16,7 @@ import {
   type DormantThresholdDays,
 } from "../utils/storageAnalytics";
 import { formatBytes, formatItemSize, formatSourceLabel } from "../utils/format";
+import { buildStorageReport, downloadTextFile, fileDateStamp } from "../utils/exportFiles";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -66,6 +68,15 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
   }
 
   const hasActiveFilters = driveFilter !== "all" || kindFilter !== "all";
+
+  const handleDownloadReport = () => {
+    const report = buildStorageReport(analytics, {
+      kindLabel: { all: "logiciels et jeux", program: "logiciels", game: "jeux" }[kindFilter],
+      driveLabel: driveFilter === "all" ? "tous les lecteurs" : `lecteur ${driveFilter}`,
+      dormantThresholdDays,
+    });
+    downloadTextFile(`mokuro-rapport-stockage-${fileDateStamp()}.md`, report, "text/markdown");
+  };
   const maxTopItemBytes = Math.max(1, analytics.topHeaviest[0]?.sizeBytes ?? 1);
   const maxDormantBytes = Math.max(1, analytics.dormantHeaviest[0]?.item.sizeBytes ?? 1);
   const driveAnalyticsByLetter = new Map(
@@ -136,9 +147,21 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
             ) : null}
           </div>
 
-          <span className="text-xs text-zinc-500">
-            Astuce : cliquez sur un disque ou une catégorie pour filtrer toute la vue
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-zinc-500">
+              Astuce : cliquez sur un disque ou une catégorie pour filtrer toute la vue
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleDownloadReport}
+              title="Rapport Markdown du périmètre affiché (sans chemins)"
+              className="h-8"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Rapport
+            </Button>
+          </div>
         </div>
       </Card>
 

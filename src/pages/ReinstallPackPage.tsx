@@ -17,6 +17,7 @@ import { discoverWingetPackages } from "../services/inventoryService";
 import { useSessionState } from "../hooks/useSessionState";
 import { useWindowedList } from "../hooks/useWindowedList";
 import { compareText } from "../utils/collator";
+import { downloadTextFile } from "../utils/exportFiles";
 import {
   assertImportSize,
   buildMokuroPackManifest,
@@ -43,16 +44,7 @@ type PackFilter = "all" | "winget" | "program" | "game";
 type DiffFilter = "missing" | "version" | "only_local" | "matching";
 
 function downloadJsonFile(filename: string, payload: unknown) {
-  const json = `${JSON.stringify(payload, null, 2)}\n`;
-  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  downloadTextFile(filename, `${JSON.stringify(payload, null, 2)}\n`, "application/json");
 }
 
 export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProps) {
