@@ -1,5 +1,7 @@
 pub mod cli_managers;
 pub mod launchers;
+#[cfg(target_os = "macos")]
+pub mod mac_apps;
 pub mod ms_store;
 pub mod portable;
 pub mod registry;
@@ -74,6 +76,21 @@ impl InventoryProvider for MsStoreProvider {
 
     fn scan(&self) -> Vec<InstalledItem> {
         ms_store::scan_ms_store_apps()
+    }
+}
+
+/// Applications des dossiers `Applications` de macOS (MOK-47).
+#[cfg(target_os = "macos")]
+pub struct MacApplicationsProvider;
+
+#[cfg(target_os = "macos")]
+impl InventoryProvider for MacApplicationsProvider {
+    fn provider_name(&self) -> &'static str {
+        "mac_applications"
+    }
+
+    fn scan(&self) -> Vec<InstalledItem> {
+        mac_apps::scan_mac_applications()
     }
 }
 
@@ -295,6 +312,8 @@ pub fn scan_all_installed_timed(
     if !custom_portable_dirs.is_empty() {
         providers.push(&portable_provider);
     }
+    #[cfg(target_os = "macos")]
+    providers.push(&MacApplicationsProvider);
 
     let outputs = run_providers_parallel(&providers);
     let timings = outputs.iter().map(|o| o.timing.clone()).collect();
