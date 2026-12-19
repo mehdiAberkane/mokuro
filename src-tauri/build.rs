@@ -22,9 +22,9 @@ fn main() {
         "trash_orphan_leftover",
         "verify_item_signature",
         "measure_item_size_full",
-        "check_winget_updates",
-        "upgrade_winget_package",
-        "discover_winget_packages",
+        "check_package_updates",
+        "upgrade_package",
+        "discover_installed_packages",
         "list_scan_history",
         "get_scan_history_snapshot",
     ]);

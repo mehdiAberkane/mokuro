@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-upgrade-package"
+description = "Enables the upgrade_package command without any pre-configured scope."
+commands.allow = ["upgrade_package"]
+
+[[permission]]
+identifier = "deny-upgrade-package"
+description = "Denies the upgrade_package command without any pre-configured scope."
+commands.deny = ["upgrade_package"]

@@ -322,7 +322,7 @@ export function InventoryExplorer({
             </select>
 
             <select
-              aria-label="Filtrer par lecteur"
+              aria-label="Filtrer par volume"
               value={driveFilter}
               onChange={(e) => setDriveFilter(e.target.value)}
               className={selectClass}
@@ -362,7 +362,7 @@ export function InventoryExplorer({
             </select>
 
             <select
-              aria-label="Filtrer par démarrage Windows"
+              aria-label="Filtrer par démarrage"
               value={startupFilter}
               onChange={(e) => setStartupFilter(e.target.value as StartupFilter)}
               className={selectClass}

@@ -154,7 +154,10 @@ export interface AuthenticodeInfo {
   detail: string;
 }
 
-export interface WingetPackageUpdate {
+/** Gestionnaire de paquets qui a produit un rapport (MOK-45). */
+export type PackageManagerKind = "winget" | "homebrew";
+
+export interface PackageUpdate {
   name: string;
   packageId: string;
   currentVersion: string;
@@ -163,14 +166,15 @@ export interface WingetPackageUpdate {
   matchedItemId: string | null;
 }
 
-export interface WingetUpdatesReport {
-  wingetAvailable: boolean;
-  updates: WingetPackageUpdate[];
+export interface PackageUpdatesReport {
+  manager: PackageManagerKind;
+  managerAvailable: boolean;
+  updates: PackageUpdate[];
   checkedAtMs: number;
   error: string | null;
 }
 
-export interface WingetUpgradeResult {
+export interface PackageUpgradeResult {
   packageId: string;
   success: boolean;
   message: string;
@@ -297,15 +301,16 @@ export interface SizeScanProgress {
 
 export type ScanState = "idle" | "scanning" | "ready" | "error";
 
-export interface DiscoveredWingetPackage {
+export interface DiscoveredPackage {
   packageIdentifier: string;
   source: string;
   matchedItemId: string | null;
 }
 
-export interface WingetDiscoveryReport {
-  wingetAvailable: boolean;
-  packages: DiscoveredWingetPackage[];
+export interface PackageDiscoveryReport {
+  manager: PackageManagerKind;
+  managerAvailable: boolean;
+  packages: DiscoveredPackage[];
   matchedByItemId: Record<string, string>;
   checkedAtMs: number;
   error: string | null;

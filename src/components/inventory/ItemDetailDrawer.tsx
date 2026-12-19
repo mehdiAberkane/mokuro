@@ -699,7 +699,7 @@ export function ItemDetailDrawer({
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   <Zap className="h-3.5 w-3.5 text-amber-400" />
-                  Démarrage Windows
+                  Démarrage
                 </span>
                 <Badge tone={item.startupImpact === "active" ? "amber" : "neutral"}>
                   {item.startupImpact === "active" ? "Actif" : "Désactivé"}

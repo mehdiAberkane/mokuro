@@ -1,5 +1,6 @@
 import type { InstalledItem } from "../types/inventory";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
+import { platformLabels } from "../utils/platform";
 
 interface GamesPageProps {
   items: InstalledItem[];
@@ -32,7 +33,7 @@ export function GamesPage({
         onSelectItem={onSelectItem}
         onRequestUninstall={onRequestUninstall}
         emptyTitle="Aucun jeu vidéo détecté"
-        emptyDescription="Les jeux installés dans vos bibliothèques Steam et le Registre Windows apparaissent ici sans doublons."
+        emptyDescription={`Les jeux installés dans ${platformLabels().gameSources} apparaissent ici sans doublons.`}
       />
     </div>
   );

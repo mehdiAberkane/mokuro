@@ -30,9 +30,9 @@
     "allow-trash-orphan-leftover",
     "allow-verify-item-signature",
     "allow-measure-item-size-full",
-    "allow-check-winget-updates",
-    "allow-upgrade-winget-package",
-    "allow-discover-winget-packages",
+    "allow-check-package-updates",
+    "allow-upgrade-package",
+    "allow-discover-installed-packages",
     "allow-list-scan-history",
     "allow-get-scan-history-snapshot"
   ]

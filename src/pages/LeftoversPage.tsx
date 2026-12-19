@@ -136,7 +136,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
         };
       });
       setNotice(
-        `« ${item.name} » (${formatBytes(item.sizeBytes)}) a été déplacé vers la Corbeille Windows (réversible).`,
+        `« ${item.name} » (${formatBytes(item.sizeBytes)}) a été déplacé vers la Corbeille (réversible).`,
       );
     } catch (err) {
       setError(`${item.name} : ${err instanceof Error ? err.message : String(err)}`);
@@ -174,7 +174,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               <code className="font-mono text-zinc-300">%PROGRAMDATA%</code> et{" "}
               <code className="font-mono text-zinc-300">Documents\My Games</code> en excluant les
               dossiers système et les applications installées. Tout nettoyage envoie uniquement vers
-              la <strong>Corbeille Windows</strong>.
+              la <strong>Corbeille</strong>.
             </p>
           </div>
 
@@ -240,7 +240,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               <p className="mt-2 text-2xl font-semibold text-amber-300 tabular-nums">
                 {formatBytes(report.totalBytes)}
               </p>
-              <p className="mt-1 text-xs text-zinc-500">Envoi vers la Corbeille Windows</p>
+              <p className="mt-1 text-xs text-zinc-500">Envoi vers la Corbeille</p>
             </Card>
             <Card className="p-5">
               <p className="text-xs font-medium text-zinc-400">Confiance élevée</p>
@@ -380,7 +380,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                           <p>
                             Envoyer <strong>{item.name}</strong> ({formatBytes(item.sizeBytes)})
-                            vers la <strong>Corbeille Windows</strong> ? Cette action est refusée
+                            vers la <strong>Corbeille</strong> ? Cette action est refusée
                             si la Corbeille est désactivée ou trop petite (jamais de suppression
                             définitive).
                             {item.probableSaves || item.category === "my_games"

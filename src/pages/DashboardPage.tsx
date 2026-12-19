@@ -12,6 +12,7 @@ import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
 import { ItemIcon } from "../components/inventory/ItemIcon";
+import { platformLabels } from "../utils/platform";
 
 interface DashboardPageProps {
   items: InstalledItem[];
@@ -55,7 +56,7 @@ export function DashboardPage({
         ? stats.startupActiveCount > 0
           ? `${formatBytes(stats.programsBytes)} · ${stats.startupActiveCount} au démarrage`
           : `${formatBytes(stats.programsBytes)} cumulés`
-        : "Registre Windows 32 & 64 bits",
+        : platformLabels().systemSources,
       icon: Package,
       accent: "text-indigo-400 bg-indigo-500/15",
     },
@@ -123,7 +124,7 @@ export function DashboardPage({
                 </h2>
               </div>
               <span className="text-xs text-zinc-500">
-                {drives.length > 0 ? drives.length : stats.driveBreakdown.length} lecteur(s)
+                {drives.length > 0 ? drives.length : stats.driveBreakdown.length} volume(s)
               </span>
             </div>
 
@@ -174,7 +175,7 @@ export function DashboardPage({
                       <p className="text-[11px] text-zinc-500 tabular-nums">
                         {tracked
                           ? `Dont ${formatBytes(tracked.totalBytes)} de logiciels & jeux Mokuro (${tracked.count} éléments)`
-                          : "Aucun logiciel ou jeu inventorié sur ce lecteur"}
+                          : "Aucun logiciel ou jeu inventorié sur ce volume"}
                       </p>
                     </div>
                   );

@@ -7,6 +7,7 @@ import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { UpdatesCard } from "../components/UpdatesCard";
+import { isMacPlatform } from "../utils/platform";
 
 interface SettingsPageProps {
   appInfo: AppInfo | null;
@@ -21,7 +22,12 @@ interface SettingsPageProps {
   onInstallUpdate: () => void;
 }
 
-const ACTIVE_SOURCES = [
+const MAC_ACTIVE_SOURCES = [
+  { name: "Applications", detail: "/Applications, /Applications/Utilities & ~/Applications" },
+  { name: "Mac App Store", detail: "Reçus _MASReceipt des applications" },
+];
+
+const WINDOWS_ACTIVE_SOURCES = [
   { name: "Registre Windows", detail: "HKLM 64-bit, HKLM 32-bit, HKCU" },
   { name: "Steam", detail: "libraryfolders.vdf & manifests .acf" },
   { name: "Gestionnaires CLI", detail: "Scoop, Chocolatey & Cargo" },
@@ -139,8 +145,16 @@ export function SettingsPage({
         {portableDirs.length === 0 ? (
           <p className="rounded-lg border border-dashed border-zinc-800 bg-surface-950/50 px-4 py-3 text-xs text-zinc-500">
             Aucun dossier personnalisé configuré pour le moment. Les dossiers système (
-            <code>C:\Windows</code>, <code>C:\Program Files</code>, etc.) sont automatiquement
-            protégés.
+            {isMacPlatform() ? (
+              <>
+                <code>/System</code>, <code>/Library</code>, <code>/Applications</code>
+              </>
+            ) : (
+              <>
+                <code>C:\Windows</code>, <code>C:\Program Files</code>
+              </>
+            )}
+            , etc.) sont automatiquement protégés.
           </p>
         ) : (
           <ul className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-surface-950/50">
@@ -178,7 +192,7 @@ export function SettingsPage({
         </div>
 
         <ul className="divide-y divide-zinc-800/60">
-          {ACTIVE_SOURCES.map((source) => (
+          {(isMacPlatform() ? MAC_ACTIVE_SOURCES : WINDOWS_ACTIVE_SOURCES).map((source) => (
             <li key={source.name} className="flex items-center justify-between gap-3 py-2.5">
               <div>
                 <p className="text-sm font-medium text-zinc-200">{source.name}</p>
@@ -232,8 +246,17 @@ export function SettingsPage({
                 Confidentialité &amp; mode Capture
               </h2>
               <p className="text-xs text-zinc-400">
-                Masque votre nom d&apos;utilisateur Windows par <code>%USERPROFILE%</code> /{" "}
-                <code>%LOCALAPPDATA%</code> / <code>%APPDATA%</code>.
+                {isMacPlatform() ? (
+                  <>
+                    Masque votre nom d&apos;utilisateur dans les chemins (<code>/Users/…</code>{" "}
+                    devient <code>~</code>).
+                  </>
+                ) : (
+                  <>
+                    Masque votre nom d&apos;utilisateur Windows par <code>%USERPROFILE%</code> /{" "}
+                    <code>%LOCALAPPDATA%</code> / <code>%APPDATA%</code>.
+                  </>
+                )}
               </p>
             </div>
           </div>

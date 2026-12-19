@@ -9,8 +9,8 @@ const mockCheckWinget = vi.fn();
 const mockUpgradeWinget = vi.fn();
 
 vi.mock("../services/inventoryService", () => ({
-  checkWingetUpdates: () => mockCheckWinget(),
-  upgradeWingetPackage: (...args: unknown[]) => mockUpgradeWinget(...args),
+  checkPackageUpdates: () => mockCheckWinget(),
+  upgradePackage: (...args: unknown[]) => mockUpgradeWinget(...args),
 }));
 
 const ITEMS: InstalledItem[] = [
@@ -46,7 +46,8 @@ describe("UpdatesPage", () => {
     const onRefresh = vi.fn();
 
     mockCheckWinget.mockResolvedValueOnce({
-      wingetAvailable: true,
+      manager: "winget",
+      managerAvailable: true,
       updates: [
         {
           name: "7-Zip 24.08",
@@ -96,7 +97,8 @@ describe("UpdatesPage", () => {
     await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
     unmount();
     resolveReport({
-      wingetAvailable: true,
+      manager: "winget",
+      managerAvailable: true,
       updates: [
         {
           name: "Paquet fictif",
@@ -115,5 +117,23 @@ describe("UpdatesPage", () => {
     expect(await screen.findByText("Demo.Paquet")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Revérifier (winget)" })).toBeTruthy();
     expect(mockCheckWinget).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the package manager sent by the backend instead of a hard-coded one", async () => {
+    const user = userEvent.setup();
+    mockCheckWinget.mockResolvedValueOnce({
+      manager: "homebrew",
+      managerAvailable: true,
+      updates: [],
+      checkedAtMs: 1,
+      error: null,
+    });
+    render(<UpdatesPage items={[]} onSelectItem={vi.fn()} onRefreshInventory={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
+
+    expect(await screen.findByRole("button", { name: "Revérifier (Homebrew)" })).toBeTruthy();
+    expect(screen.getByText("Mises à jour détectées par Homebrew")).toBeTruthy();
+    expect(screen.getByText("Aucune mise à jour en attente n'a été remontée par Homebrew.")).toBeTruthy();
+    expect(screen.queryByText(/winget/)).toBeNull();
   });
 });

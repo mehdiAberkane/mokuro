@@ -7,6 +7,7 @@ pub mod history;
 pub mod icon_cache;
 pub mod icons;
 pub mod models;
+pub mod package_manager;
 pub mod privacy;
 pub mod reinstall_pack;
 pub mod saves;
@@ -42,11 +43,12 @@ use models::{
     IconUpdateBatch, InstalledItem, InventorySnapshot, ItemIconUpdate, ItemSizeUpdate, SizeSource,
     SizeUpdateBatch, UninstallFinishedEvent,
 };
-use reinstall_pack::{WingetDiscoveryReport, run_winget_export_discovery};
+use package_manager::system_package_manager;
+use reinstall_pack::PackageDiscoveryReport;
 use scanners::PhaseTiming;
 use security_updates::{
-    AuthenticodeInfo, WingetUpdateStore, WingetUpdatesReport, WingetUpgradeResult,
-    run_winget_package_upgrade, run_winget_updates_check, verify_item_authenticode,
+    AuthenticodeInfo, PackageUpdateStore, PackageUpdatesReport, PackageUpgradeResult,
+    verify_item_authenticode,
 };
 use serde::Serialize;
 use settings::MokuroSettings;
@@ -657,50 +659,52 @@ async fn verify_item_signature(
 }
 
 #[tauri::command]
-async fn check_winget_updates(
+async fn check_package_updates(
     store: State<'_, InventoryStore>,
-    winget_store: State<'_, WingetUpdateStore>,
-) -> Result<WingetUpdatesReport, String> {
+    package_store: State<'_, PackageUpdateStore>,
+) -> Result<PackageUpdatesReport, String> {
     let installed = store.all();
-    let report = tauri::async_runtime::spawn_blocking(move || run_winget_updates_check(&installed))
-        .await
-        .map_err(|err| format!("Échec de la vérification des mises à jour winget : {err}"))?;
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        system_package_manager().check_updates(&installed)
+    })
+    .await
+    .map_err(|err| format!("Échec de la vérification des mises à jour : {err}"))?;
 
-    winget_store.replace_all(&report.updates);
+    package_store.replace_all(&report.updates);
     Ok(report)
 }
 
 #[tauri::command]
-async fn upgrade_winget_package(
+async fn upgrade_package(
     package_id: String,
-    winget_store: State<'_, WingetUpdateStore>,
-) -> Result<WingetUpgradeResult, String> {
-    if !winget_store.contains(&package_id) {
-        return Err(
-            "Paquet winget inconnu dans le dernier scan (relancez une vérification).".to_string(),
-        );
+    package_store: State<'_, PackageUpdateStore>,
+) -> Result<PackageUpgradeResult, String> {
+    if !package_store.contains(&package_id) {
+        return Err("Paquet inconnu dans le dernier scan (relancez une vérification).".to_string());
     }
 
     let pkg_clone = package_id.clone();
     let result =
-        tauri::async_runtime::spawn_blocking(move || run_winget_package_upgrade(&pkg_clone))
+        tauri::async_runtime::spawn_blocking(move || system_package_manager().upgrade(&pkg_clone))
             .await
-            .map_err(|err| format!("Échec de la mise à jour winget : {err}"))??;
+            .map_err(|err| format!("Échec de la mise à jour du paquet : {err}"))??;
 
     if result.success {
-        winget_store.remove(&package_id);
+        package_store.remove(&package_id);
     }
     Ok(result)
 }
 
 #[tauri::command]
-async fn discover_winget_packages(
+async fn discover_installed_packages(
     store: State<'_, InventoryStore>,
-) -> Result<WingetDiscoveryReport, String> {
+) -> Result<PackageDiscoveryReport, String> {
     let installed = store.all();
-    tauri::async_runtime::spawn_blocking(move || run_winget_export_discovery(&installed))
-        .await
-        .map_err(|err| format!("Échec de la découverte des paquets winget : {err}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        system_package_manager().discover_installed(&installed)
+    })
+    .await
+    .map_err(|err| format!("Échec de la découverte des paquets installés : {err}"))
 }
 
 #[tauri::command]
@@ -1207,7 +1211,7 @@ pub fn run() {
         .manage(FootprintScanCoordinator::default())
         .manage(InventoryStore::default())
         .manage(OrphanStore::default())
-        .manage(WingetUpdateStore::default())
+        .manage(PackageUpdateStore::default())
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
@@ -1240,9 +1244,9 @@ pub fn run() {
             trash_orphan_leftover,
             verify_item_signature,
             measure_item_size_full,
-            check_winget_updates,
-            upgrade_winget_package,
-            discover_winget_packages,
+            check_package_updates,
+            upgrade_package,
+            discover_installed_packages,
             get_cached_inventory,
             scan_installed_programs,
             list_scan_history,

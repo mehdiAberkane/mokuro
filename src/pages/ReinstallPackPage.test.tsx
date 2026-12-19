@@ -8,7 +8,7 @@ import { clearSessionState } from "../hooks/useSessionState";
 const mockDiscoverWinget = vi.fn();
 
 vi.mock("../services/inventoryService", () => ({
-  discoverWingetPackages: () => mockDiscoverWinget(),
+  discoverInstalledPackages: () => mockDiscoverWinget(),
 }));
 
 const ITEMS: InstalledItem[] = [
@@ -40,7 +40,8 @@ afterEach(() => {
 describe("ReinstallPackPage", () => {
   it("détecte les IDs winget et compare un manifeste distant dans PC Diff", async () => {
     mockDiscoverWinget.mockResolvedValue({
-      wingetAvailable: true,
+      manager: "winget",
+      managerAvailable: true,
       packages: [
         {
           packageIdentifier: "7zip.7zip",

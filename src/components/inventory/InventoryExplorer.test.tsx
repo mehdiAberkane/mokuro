@@ -223,7 +223,7 @@ describe("InventoryExplorer & ItemDetailDrawer", () => {
     expect(screen.getAllByText("Actif au démarrage").length).toBeGreaterThanOrEqual(1);
 
     await user.selectOptions(
-      screen.getByLabelText("Filtrer par démarrage Windows"),
+      screen.getByLabelText("Filtrer par démarrage"),
       "active",
     );
     expect(screen.getByText("Mock Studio")).toBeTruthy();

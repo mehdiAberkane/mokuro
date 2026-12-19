@@ -11,12 +11,12 @@ import {
 } from "lucide-react";
 import type {
   InstalledItem,
-  WingetPackageUpdate,
-  WingetUpdatesReport,
+  PackageUpdate,
+  PackageUpdatesReport,
 } from "../types/inventory";
 import {
-  checkWingetUpdates,
-  upgradeWingetPackage,
+  checkPackageUpdates,
+  upgradePackage,
 } from "../services/inventoryService";
 import { useSessionState } from "../hooks/useSessionState";
 import { isItemObsolete } from "../utils/inventoryFilter";
@@ -27,6 +27,7 @@ import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ItemIcon } from "../components/inventory/ItemIcon";
+import { formatPackageManager, platformLabels } from "../utils/platform";
 
 interface UpdatesPageProps {
   items: InstalledItem[];
@@ -41,11 +42,13 @@ export function UpdatesPage({
   onRefreshInventory,
   isScanning = false,
 }: UpdatesPageProps) {
-  const [report, setReport] = useSessionState<WingetUpdatesReport | null>("updates.report", null);
+  const [report, setReport] = useSessionState<PackageUpdatesReport | null>("updates.report", null);
   const [checking, setChecking] = useSessionState("updates.checking", false);
   const [upgradingId, setUpgradingId] = useSessionState<string | null>("updates.upgradingId", null);
   const [error, setError] = useSessionState<string | null>("updates.error", null);
   const [notice, setNotice] = useSessionState<string | null>("updates.notice", null);
+
+  const managerName = report ? formatPackageManager(report.manager) : null;
 
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
@@ -68,7 +71,7 @@ export function UpdatesPage({
     setError(null);
     setNotice(null);
     try {
-      const res = await checkWingetUpdates();
+      const res = await checkPackageUpdates();
       setReport(res);
       if (res.error) {
         setError(res.error);
@@ -80,12 +83,12 @@ export function UpdatesPage({
     }
   };
 
-  const handleUpgrade = async (pkg: WingetPackageUpdate) => {
+  const handleUpgrade = async (pkg: PackageUpdate) => {
     setUpgradingId(pkg.packageId);
     setError(null);
     setNotice(null);
     try {
-      const res = await upgradeWingetPackage(pkg.packageId);
+      const res = await upgradePackage(pkg.packageId);
       if (res.success) {
         setReport((prev) =>
           prev
@@ -120,12 +123,11 @@ export function UpdatesPage({
             <div className="flex items-center gap-2">
               <ArrowUpCircle className="h-4 w-4 text-indigo-400" />
               <h2 className="text-base font-semibold text-white">
-                Centre de mises à jour logicielles (winget)
+                Centre de mises à jour logicielles{managerName ? ` (${managerName})` : ""}
               </h2>
             </div>
             <p className="text-xs text-zinc-400">
-              Interroge <code className="font-mono text-zinc-300">winget</code> de manière
-              asynchrone sans shell pour repérer les logiciels obsolètes (
+              Interroge le gestionnaire de paquets du système de manière asynchrone sans shell pour repérer les logiciels obsolètes (
               <code className="font-mono text-zinc-300">vActuelle → vCible</code>) et lancer la mise
               à jour à la demande.
             </p>
@@ -140,9 +142,9 @@ export function UpdatesPage({
             <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
             <span>
               {checking
-                ? "Vérification winget…"
-                : report
-                  ? "Revérifier (winget)"
+                ? "Vérification…"
+                : managerName
+                  ? `Revérifier (${managerName})`
                   : "Rechercher les mises à jour"}
             </span>
           </Button>
@@ -172,14 +174,14 @@ export function UpdatesPage({
       {/* KPIs */}
       <section className="grid gap-4 sm:grid-cols-3" aria-label="Synthèse mises à jour">
         <Card className="p-5">
-          <p className="text-xs font-medium text-zinc-400">Mises à jour winget</p>
+          <p className="text-xs font-medium text-zinc-400">Mises à jour des paquets</p>
           <p className="mt-2 text-2xl font-semibold text-white tabular-nums">
             {report ? report.updates.length : "—"}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
             {report
               ? `${matchedCount} reliée(s) à votre inventaire`
-              : "Lancez une vérification winget"}
+              : "Lancez une vérification"}
           </p>
         </Card>
 
@@ -194,34 +196,36 @@ export function UpdatesPage({
         </Card>
 
         <Card className="p-5">
-          <p className="text-xs font-medium text-zinc-400">Vérification Authenticode</p>
-          <p className="mt-2 text-sm font-semibold text-emerald-300">WinVerifyTrust actif</p>
+          <p className="text-xs font-medium text-zinc-400">Vérification des signatures</p>
+          <p className="mt-2 text-sm font-semibold text-emerald-300">{platformLabels().signatureCheck}</p>
           <p className="mt-1 text-xs text-zinc-500">
             Ouvrez la fiche d&apos;un programme pour inspecter sa signature numérique
           </p>
         </Card>
       </section>
 
-      {/* Winget Updates List */}
+      {/* Liste des mises à jour du gestionnaire de paquets */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-white">Mises à jour détectées par winget</h3>
+        <h3 className="text-sm font-semibold text-white">
+          Mises à jour détectées{managerName ? ` par ${managerName}` : ""}
+        </h3>
         {!report ? (
           <EmptyState
             icon={ArrowUpCircle}
-            title="Vérifiez vos logiciels avec winget"
-            description="Cliquez sur « Rechercher les mises à jour » pour comparer les versions installées avec le catalogue officiel winget."
+            title="Vérifiez vos logiciels"
+            description="Cliquez sur « Rechercher les mises à jour » pour comparer les versions installées avec le catalogue du gestionnaire de paquets."
             action={
               <Button variant="primary" size="sm" disabled={checking} onClick={() => void runCheck()}>
                 <RefreshCw className="h-4 w-4" />
-                <span>Lancer la vérification winget</span>
+                <span>Lancer la vérification</span>
               </Button>
             }
           />
         ) : report.updates.length === 0 ? (
           <EmptyState
             icon={ShieldCheck}
-            title="Tous vos paquets winget sont à jour"
-            description="Aucune mise à jour en attente n'a été remontée par winget."
+            title="Tous vos paquets sont à jour"
+            description={`Aucune mise à jour en attente n'a été remontée par ${managerName ?? "le gestionnaire de paquets"}.`}
           />
         ) : (
           <div className="space-y-2.5">

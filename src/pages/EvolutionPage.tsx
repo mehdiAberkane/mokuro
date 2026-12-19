@@ -107,7 +107,7 @@ export function EvolutionPage({ scannedAtMs }: EvolutionPageProps) {
           <div className="inline-flex rounded-lg border border-zinc-800 bg-surface-950/90 p-0.5">
             {(
               [
-                ["drive", "Par lecteur"],
+                ["drive", "Par volume"],
                 ["category", "Par catégorie"],
               ] as const
             ).map(([mode, label]) => (

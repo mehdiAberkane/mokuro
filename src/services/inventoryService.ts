@@ -18,9 +18,9 @@ import type {
   SizeUpdateBatch,
   UninstallFinishedEvent,
   UninstallPlan,
-  WingetDiscoveryReport,
-  WingetUpdatesReport,
-  WingetUpgradeResult,
+  PackageDiscoveryReport,
+  PackageUpdatesReport,
+  PackageUpgradeResult,
 } from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -111,16 +111,16 @@ export async function verifyItemSignature(
   return invoke<AuthenticodeInfo>("verify_item_signature", { itemId, online });
 }
 
-export async function checkWingetUpdates(): Promise<WingetUpdatesReport> {
-  return invoke<WingetUpdatesReport>("check_winget_updates");
+export async function checkPackageUpdates(): Promise<PackageUpdatesReport> {
+  return invoke<PackageUpdatesReport>("check_package_updates");
 }
 
-export async function upgradeWingetPackage(packageId: string): Promise<WingetUpgradeResult> {
-  return invoke<WingetUpgradeResult>("upgrade_winget_package", { packageId });
+export async function upgradePackage(packageId: string): Promise<PackageUpgradeResult> {
+  return invoke<PackageUpgradeResult>("upgrade_package", { packageId });
 }
 
-export async function discoverWingetPackages(): Promise<WingetDiscoveryReport> {
-  return invoke<WingetDiscoveryReport>("discover_winget_packages");
+export async function discoverInstalledPackages(): Promise<PackageDiscoveryReport> {
+  return invoke<PackageDiscoveryReport>("discover_installed_packages");
 }
 
 export async function getCachedInventory(): Promise<InventorySnapshot | null> {

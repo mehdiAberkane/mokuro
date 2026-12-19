@@ -70,7 +70,7 @@ describe("exportFiles", () => {
     );
     const report = buildStorageReport(analytics, {
       kindLabel: "logiciels et jeux",
-      driveLabel: "tous les lecteurs",
+      driveLabel: "tous les volumes",
       dormantThresholdDays: 90,
       generatedAt: new Date(now),
     });
