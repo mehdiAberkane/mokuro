@@ -129,6 +129,10 @@ export async function cancelPackageUpgrade(): Promise<void> {
   return invoke<void>("cancel_package_upgrade");
 }
 
+export async function openPackageUpgradeLog(logPath: string): Promise<void> {
+  return invoke<void>("open_package_upgrade_log", { logPath });
+}
+
 export async function discoverInstalledPackages(): Promise<PackageDiscoveryReport> {
   return invoke<PackageDiscoveryReport>("discover_installed_packages");
 }

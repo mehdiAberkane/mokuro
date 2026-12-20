@@ -78,6 +78,8 @@ pub struct PackageUpgradeResult {
     pub package_id: String,
     pub success: bool,
     pub message: String,
+    /// Chemin du journal d'installation (uniquement dans `DiagOutputDir` de winget), si disponible.
+    pub log_path: Option<String>,
 }
 
 /// État autoritaire côté Rust des mises à jour `winget` découvertes.
@@ -1007,6 +1009,216 @@ pub fn run_winget_updates_check(_installed_items: &[InstalledItem]) -> PackageUp
     }
 }
 
+/// Extrait un éventuel chemin de fichier journal `.log` de la sortie `winget` (FR ou EN)
+/// si et seulement s'il pointe vers un chemin local absolu dans `DiagOutputDir` (MOK-69).
+pub fn extract_winget_log_path(output: &str) -> Option<String> {
+    for line in output.lines().rev() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !lower.contains("diagoutputdir") || !lower.contains(".log") {
+            continue;
+        }
+        let bytes = trimmed.as_bytes();
+        for i in 0..bytes.len().saturating_sub(3) {
+            if bytes[i].is_ascii_alphabetic()
+                && bytes[i + 1] == b':'
+                && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+            {
+                let candidate = trimmed[i..].trim_matches(|c| matches!(c, '"' | '\'' | '.' | ' '));
+                if let Some(end_idx) = candidate.to_ascii_lowercase().find(".log") {
+                    let exact = &candidate[..end_idx + 4];
+                    if !exact.contains("..") && exact.len() <= 320 {
+                        return Some(exact.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Retourne le dossier officiel `DiagOutputDir` de winget (`Microsoft.DesktopAppInstaller_*`).
+#[cfg(windows)]
+fn winget_diag_output_dir() -> Option<PathBuf> {
+    let local = env::var("LOCALAPPDATA").ok()?;
+    let dir = PathBuf::from(local)
+        .join("Packages")
+        .join("Microsoft.DesktopAppInstaller_8wekyb3d8bbwe")
+        .join("LocalState")
+        .join("DiagOutputDir");
+    dir.is_dir().then_some(dir)
+}
+
+/// Vérifie qu'un chemin est bien un fichier `.log` réel strictement contenu dans `DiagOutputDir`.
+pub fn is_allowed_winget_log_path_in(candidate: &Path, allowed_root: &Path) -> bool {
+    let is_log = candidate
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("log"));
+    if !is_log {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(candidate) else {
+        return false;
+    };
+    if !meta.is_file() || crate::fs_guard::should_skip_entry_metadata(&meta) {
+        return false;
+    }
+    let (Ok(canon_file), Ok(canon_root)) = (
+        std::fs::canonicalize(candidate),
+        std::fs::canonicalize(allowed_root),
+    ) else {
+        return false;
+    };
+    canon_file.starts_with(&canon_root)
+}
+
+/// Extrait jusqu'à 5 noms de processus `.exe` mentionnés dans un bloc d'erreur d'installeur
+/// (ex. Inno Setup `The following process(es) use ... : bash.exe (PID ...)`).
+fn extract_blocking_processes(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        for word in line.split_whitespace() {
+            let clean = word.trim_matches(|c: char| {
+                !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_'
+            });
+            if clean.len() >= 5
+                && clean.to_ascii_lowercase().ends_with(".exe")
+                && !found.iter().any(|p: &String| p.eq_ignore_ascii_case(clean))
+            {
+                found.push(clean.to_string());
+                if found.len() >= 5 {
+                    return found;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Produit un diagnostic lisible et actionnable pour un échec de mise à jour `winget` (MOK-69).
+pub fn diagnose_winget_failure(stdout: &str, stderr: &str, log_content: Option<&str>) -> String {
+    let combined = format!(
+        "{}\n{}\n{}",
+        stderr,
+        stdout,
+        log_content.unwrap_or_default()
+    );
+    let lower = combined.to_ascii_lowercase();
+
+    if lower.contains("the following process(es) use")
+        || lower.contains("please terminate those processes")
+        || lower.contains("defaulting to cancel for suppressed message box")
+        || lower.contains("being used by another process")
+        || lower.contains("application is currently running")
+        || lower.contains("close the application")
+    {
+        let procs = log_content
+            .map(extract_blocking_processes)
+            .unwrap_or_default();
+        return if procs.is_empty() {
+            "L'application ou un de ses processus est encore ouvert. Fermez les fenêtres/processus liés puis réessayez.".to_string()
+        } else {
+            format!(
+                "Mise à jour annulée car des processus utilisent encore l'application ({}). Fermez-les puis réessayez.",
+                procs.join(", ")
+            )
+        };
+    }
+
+    if lower.contains("accept-package-agreements")
+        || lower.contains("package agreements")
+        || lower.contains("accord de licence")
+        || lower.contains("conditions du contrat")
+    {
+        return "Les conditions de licence de l'éditeur doivent être acceptées : cochez la case d'acceptation au-dessus de la liste puis réessayez.".to_string();
+    }
+
+    if lower.contains("1223")
+        || lower.contains("access is denied")
+        || lower.contains("accès refusé")
+        || lower.contains("requires elevation")
+        || lower.contains("élévation")
+    {
+        return "Autorisation administrateur refusée ou insuffisante pour installer cette mise à jour.".to_string();
+    }
+
+    if lower.contains("not enough space")
+        || lower.contains("disk full")
+        || lower.contains("espace disque insuffisant")
+    {
+        return "Espace disque insuffisant pour télécharger ou installer cette mise à jour."
+            .to_string();
+    }
+
+    if lower.contains("hash")
+        || lower.contains("hachage")
+        || lower.contains("checksum")
+        || lower.contains("download failed")
+    {
+        return "Échec du téléchargement ou de la vérification d'intégrité du paquet (hash invalide)."
+            .to_string();
+    }
+
+    let fallback_source = if !stderr.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    };
+    let meaningful: Vec<&str> = fallback_source
+        .lines()
+        .map(|l| l.rsplit('\r').next().unwrap_or(l).trim())
+        .filter(|l| {
+            !l.is_empty()
+                && !l.to_ascii_lowercase().contains("diagoutputdir")
+                && !l.chars().all(|c| matches!(c, '-' | '\\' | '|' | '/' | ' '))
+        })
+        .collect();
+
+    if meaningful.is_empty() {
+        "Échec de la mise à jour winget (consultez le journal d'installation).".to_string()
+    } else {
+        let start = meaningful.len().saturating_sub(2);
+        meaningful[start..].join(" — ")
+    }
+}
+
+/// Révèle un journal `.log` de `winget` dans l'Explorateur Windows (strictement limité à `DiagOutputDir`).
+#[cfg(windows)]
+pub fn open_winget_log_file(raw_path: &str) -> Result<(), String> {
+    use std::process::Command;
+
+    let allowed_root = winget_diag_output_dir().ok_or_else(|| {
+        "Dossier des journaux winget (DiagOutputDir) introuvable sur cette machine.".to_string()
+    })?;
+    let candidate = Path::new(raw_path.trim());
+    if !is_allowed_winget_log_path_in(candidate, &allowed_root) {
+        return Err(
+            "Ouverture refusée : seul un fichier .log présent dans le dossier de diagnostic winget est autorisé."
+                .to_string(),
+        );
+    }
+
+    let canonical = std::fs::canonicalize(candidate)
+        .map_err(|_| "Impossible de résoudre le chemin du journal.".to_string())?;
+    let clean = canonical
+        .to_string_lossy()
+        .trim_start_matches("\\\\?\\")
+        .to_string();
+    let windows_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    Command::new(format!("{windows_dir}\\explorer.exe"))
+        .arg(format!("/select,{clean}"))
+        .current_dir(crate::actions::system_dir())
+        .spawn()
+        .map_err(|e| format!("Impossible d'ouvrir l'Explorateur Windows : {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_winget_log_file(_raw_path: &str) -> Result<(), String> {
+    Err("L'ouverture des journaux winget est uniquement prise en charge sous Windows.".to_string())
+}
+
 /// Met à jour un paquet `winget` validé à la demande avec délai maximal, annulation et
 /// consentement explicite pour les accords de licence (MOK-34).
 #[cfg(windows)]
@@ -1040,39 +1252,41 @@ pub fn run_winget_package_upgrade_with_options(
             package_id: package_id.to_string(),
             success: false,
             message: "Mise à jour annulée par l'utilisateur.".to_string(),
+            log_path: None,
         }),
         TimedCommandOutcome::TimedOut => Ok(PackageUpgradeResult {
             package_id: package_id.to_string(),
             success: false,
             message: "La mise à jour a dépassé le délai maximal (10 min) et a été interrompue."
                 .to_string(),
+            log_path: None,
         }),
         TimedCommandOutcome::Finished { success: true, .. } => Ok(PackageUpgradeResult {
             package_id: package_id.to_string(),
             success: true,
             message: format!("{package_id} a été mis à jour avec succès."),
+            log_path: None,
         }),
         TimedCommandOutcome::Finished {
             success: false,
             stdout,
             stderr,
         } => {
-            let stderr = stderr.trim().to_string();
-            let stdout = stdout.trim().to_string();
-            let detail = if !stderr.is_empty() {
-                stderr
-            } else {
-                stdout
-                    .lines()
-                    .rev()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("Échec de la mise à jour winget.")
-                    .to_string()
-            };
+            let combined_out = format!("{stderr}\n{stdout}");
+            let raw_log_path = extract_winget_log_path(&combined_out);
+            let verified_log_path = raw_log_path.filter(|p| {
+                winget_diag_output_dir()
+                    .is_some_and(|root| is_allowed_winget_log_path_in(Path::new(p), &root))
+            });
+            let log_content = verified_log_path
+                .as_deref()
+                .and_then(|p| crate::fs_guard::read_bounded_string(Path::new(p), 512 * 1024));
+            let message = diagnose_winget_failure(&stdout, &stderr, log_content.as_deref());
             Ok(PackageUpgradeResult {
                 package_id: package_id.to_string(),
                 success: false,
-                message: detail,
+                message,
+                log_path: verified_log_path,
             })
         }
     }
@@ -1132,6 +1346,20 @@ Very Long App     Microsoft.VeryLongIdTru…    1.0.0    2.0.0       winget\n";
         let (parsed, skipped) = parse_winget_upgrade_output_with_skipped(truncated_table, &[]);
         assert_eq!(parsed.len(), 1);
         assert_eq!(skipped, 1);
+
+        // Extraction du chemin de log et diagnostic d'échec Inno Setup (MOK-69)
+        let fr_out = "Échec du programme d'installation\nLe journal du programme d’installation est disponible à l’adresse suivante : C:\\Users\\Alice\\AppData\\Local\\Packages\\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\\LocalState\\DiagOutputDir\\Git.Git.2.56.log";
+        let extracted = extract_winget_log_path(fr_out).expect("log path extracted");
+        assert!(extracted.ends_with("Git.Git.2.56.log"));
+
+        let inno_log = "Defaulting to Cancel for suppressed message box (Retry/Cancel):\nThe following process(es) use Git for Windows:\nbash.exe (PID 1234)\nssh.exe (PID 5678)\nPlease terminate those processes and retry.";
+        let diag = diagnose_winget_failure(fr_out, "", Some(inno_log));
+        assert!(diag.contains("bash.exe") && diag.contains("ssh.exe"));
+        assert!(diag.contains("Fermez-les"));
+
+        let license_diag =
+            diagnose_winget_failure("Package agreements were not agreed to.", "", None);
+        assert!(license_diag.contains("conditions de licence"));
     }
 
     #[test]

@@ -179,6 +179,7 @@ export interface PackageUpgradeResult {
   packageId: string;
   success: boolean;
   message: string;
+  logPath?: string | null;
 }
 
 export type SizeSource =

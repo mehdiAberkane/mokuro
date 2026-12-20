@@ -18,6 +18,7 @@ import type {
 import {
   cancelPackageUpgrade,
   checkPackageUpdates,
+  openPackageUpgradeLog,
   upgradePackage,
 } from "../services/inventoryService";
 import { useSessionState } from "../hooks/useSessionState";
@@ -49,6 +50,7 @@ export function UpdatesPage({
   const [upgradingId, setUpgradingId] = useSessionState<string | null>("updates.upgradingId", null);
   const [acceptAgreements, setAcceptAgreements] = useState(false);
   const [error, setError] = useSessionState<string | null>("updates.error", null);
+  const [errorLogPath, setErrorLogPath] = useSessionState<string | null>("updates.errorLogPath", null);
   const [notice, setNotice] = useSessionState<string | null>("updates.notice", null);
 
   const managerName = report ? formatPackageManager(report.manager) : null;
@@ -72,6 +74,7 @@ export function UpdatesPage({
   const runCheck = async () => {
     setChecking(true);
     setError(null);
+    setErrorLogPath(null);
     setNotice(null);
     try {
       const res = await checkPackageUpdates();
@@ -89,6 +92,7 @@ export function UpdatesPage({
   const handleUpgrade = async (pkg: PackageUpdate) => {
     setUpgradingId(pkg.packageId);
     setError(null);
+    setErrorLogPath(null);
     setNotice(null);
     try {
       const res = await upgradePackage(pkg.packageId, acceptAgreements);
@@ -104,11 +108,21 @@ export function UpdatesPage({
         setNotice(res.message);
       } else {
         setError(`${pkg.name} : ${res.message}`);
+        setErrorLogPath(res.logPath ?? null);
       }
     } catch (err) {
       setError(`${pkg.name} : ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setUpgradingId(null);
+    }
+  };
+
+  const handleOpenErrorLog = async () => {
+    if (!errorLogPath) return;
+    try {
+      await openPackageUpgradeLog(errorLogPath);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -163,9 +177,17 @@ export function UpdatesPage({
       </Card>
 
       {error ? (
-        <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-          <p>{error}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <p className="break-words">{error}</p>
+          </div>
+          {errorLogPath ? (
+            <Button variant="secondary" size="sm" onClick={() => void handleOpenErrorLog()}>
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Ouvrir le journal</span>
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

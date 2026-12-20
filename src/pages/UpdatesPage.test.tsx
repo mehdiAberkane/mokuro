@@ -8,11 +8,13 @@ import { clearSessionState } from "../hooks/useSessionState";
 const mockCheckWinget = vi.fn();
 const mockUpgradeWinget = vi.fn();
 const mockCancelUpgrade = vi.fn();
+const mockOpenUpgradeLog = vi.fn();
 
 vi.mock("../services/inventoryService", () => ({
   checkPackageUpdates: () => mockCheckWinget(),
   upgradePackage: (...args: unknown[]) => mockUpgradeWinget(...args),
   cancelPackageUpgrade: () => mockCancelUpgrade(),
+  openPackageUpgradeLog: (...args: unknown[]) => mockOpenUpgradeLog(...args),
 }));
 
 const ITEMS: InstalledItem[] = [
@@ -193,8 +195,17 @@ describe("UpdatesPage", () => {
     resolveUpgrade({
       packageId: "7zip.7zip",
       success: false,
-      message: "Mise à jour annulée par l'utilisateur.",
+      message:
+        "Mise à jour annulée car des processus utilisent encore l'application (bash.exe, ssh.exe). Fermez-les puis réessayez.",
+      logPath:
+        "C:\\Users\\Alice\\AppData\\Local\\Packages\\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\\LocalState\\DiagOutputDir\\Git.log",
     });
-    expect(await screen.findByText(/Mise à jour annulée par l'utilisateur/)).toBeTruthy();
+    expect(await screen.findByText(/bash\.exe, ssh\.exe/)).toBeTruthy();
+
+    mockOpenUpgradeLog.mockResolvedValueOnce(undefined);
+    await user.click(screen.getByRole("button", { name: "Ouvrir le journal" }));
+    expect(mockOpenUpgradeLog).toHaveBeenCalledWith(
+      "C:\\Users\\Alice\\AppData\\Local\\Packages\\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\\LocalState\\DiagOutputDir\\Git.log",
+    );
   });
 });

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-package-upgrade-log"
+description = "Enables the open_package_upgrade_log command without any pre-configured scope."
+commands.allow = ["open_package_upgrade_log"]
+
+[[permission]]
+identifier = "deny-open-package-upgrade-log"
+description = "Denies the open_package_upgrade_log command without any pre-configured scope."
+commands.deny = ["open_package_upgrade_log"]
