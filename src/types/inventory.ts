@@ -182,6 +182,24 @@ export interface PackageUpgradeResult {
   logPath?: string | null;
 }
 
+export type SensorKind = "cpu" | "gpu" | "disk" | "battery" | "motherboard" | "other";
+
+export type ThermalLevel = "normal" | "warm" | "critical";
+
+export interface TemperatureSensor {
+  id: string;
+  label: string;
+  kind: SensorKind;
+  celsius: number;
+  level: ThermalLevel;
+}
+
+export interface TemperaturesReport {
+  sensors: TemperatureSensor[];
+  sampledAtMs: number;
+  note: string | null;
+}
+
 export type SizeSource =
   | "disk_exact"
   | "disk_partial"

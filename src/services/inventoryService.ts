@@ -16,6 +16,7 @@ import type {
   OrphanArchiveResult,
   OrphanScanReport,
   SizeUpdateBatch,
+  TemperaturesReport,
   UninstallFinishedEvent,
   UninstallPlan,
   PackageDiscoveryReport,
@@ -131,6 +132,10 @@ export async function cancelPackageUpgrade(): Promise<void> {
 
 export async function openPackageUpgradeLog(logPath: string): Promise<void> {
   return invoke<void>("open_package_upgrade_log", { logPath });
+}
+
+export async function readTemperatures(): Promise<TemperaturesReport> {
+  return invoke<TemperaturesReport>("read_temperatures");
 }
 
 export async function discoverInstalledPackages(): Promise<PackageDiscoveryReport> {

@@ -17,6 +17,7 @@ pub mod scanners;
 pub mod security_updates;
 pub mod settings;
 pub mod startup;
+pub mod temperatures;
 pub mod usage;
 pub mod widget_summary;
 
@@ -744,6 +745,18 @@ async fn open_package_upgrade_log(log_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn read_temperatures() -> Result<temperatures::TemperaturesReport, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        temperatures::build_temperatures_report(
+            &temperatures::SystemTemperatureProvider,
+            now_unix_ms(),
+        )
+    })
+    .await
+    .map_err(|err| format!("Échec de lecture des températures : {err}"))
+}
+
+#[tauri::command]
 async fn discover_installed_packages(
     store: State<'_, InventoryStore>,
 ) -> Result<PackageDiscoveryReport, String> {
@@ -1326,6 +1339,7 @@ pub fn run() {
             upgrade_package,
             cancel_package_upgrade,
             open_package_upgrade_log,
+            read_temperatures,
             discover_installed_packages,
             get_cached_inventory,
             scan_installed_programs,

@@ -12,6 +12,7 @@ import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
 import { ItemIcon } from "../components/inventory/ItemIcon";
+import { TemperaturesCard } from "../components/dashboard/TemperaturesCard";
 import { platformLabels } from "../utils/platform";
 
 interface DashboardPageProps {
@@ -242,6 +243,9 @@ export function DashboardPage({
           </Card>
         </section>
       ) : null}
+
+      {/* Hardware temperatures (Windows NVMe/NVML + macOS IOKit) */}
+      <TemperaturesCard />
 
       {/* Full unified explorer */}
       <section className="space-y-3">
