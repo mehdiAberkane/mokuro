@@ -35,7 +35,11 @@ import {
   scanInstalledPrograms,
   setPrivacyMode,
 } from "./services/inventoryService";
-import { anonymizeInstalledItem, anonymizeInstalledItems } from "./utils/privacy";
+import {
+  anonymizeInstalledItems,
+  anonymizeItemForExport,
+  anonymizePathText,
+} from "./utils/privacy";
 import { createUpdateBatcher } from "./utils/updateBatcher";
 import { newItemIds, previousScan } from "./utils/scanHistory";
 import { clearSessionState } from "./hooks/useSessionState";
@@ -129,7 +133,9 @@ export default function App() {
   const [previousSnapshot, setPreviousSnapshot] = useState<HistorySnapshot | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
-  const [privacyMode, setPrivacyModeState] = useState(false);
+  // Tant que le réglage n'est pas chargé (`null`), on masque les chemins pour éviter tout flash au démarrage (MOK-33).
+  const [privacyModeSetting, setPrivacyModeState] = useState<boolean | null>(null);
+  const privacyMode = privacyModeSetting ?? true;
   const [updateState, setUpdateState] = useState<UpdateState>(INITIAL_UPDATE_STATE);
   const [uninstallBanner, setUninstallBanner] = useState<{
     status: "running" | "done";
@@ -300,7 +306,10 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Hors contexte Tauri
+        // Hors contexte Tauri : désactiver le masquage par défaut une fois le chargement échoué
+        if (active) {
+          setPrivacyModeState((prev) => (prev === null ? false : prev));
+        }
       });
 
     // Pendant un scan, les lots arrivent en rafale : un rendu au plus toutes les 250 ms.
@@ -343,7 +352,10 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Hors contexte Tauri
+        // Hors contexte Tauri : désactiver le masquage par défaut une fois le chargement échoué
+        if (active) {
+          setPrivacyModeState((prev) => (prev === null ? false : prev));
+        }
       });
 
     listenIconUpdates((batch) => {
@@ -365,7 +377,10 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Hors contexte Tauri
+        // Hors contexte Tauri : désactiver le masquage par défaut une fois le chargement échoué
+        if (active) {
+          setPrivacyModeState((prev) => (prev === null ? false : prev));
+        }
       });
 
     listenUninstallFinished((event) => {
@@ -382,7 +397,10 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Hors contexte Tauri
+        // Hors contexte Tauri : désactiver le masquage par défaut une fois le chargement échoué
+        if (active) {
+          setPrivacyModeState((prev) => (prev === null ? false : prev));
+        }
       });
 
     // Secours pour les désinstalleurs détachés (Steam, UAC) : actualiser au retour sur la fenêtre
@@ -493,7 +511,7 @@ export default function App() {
     } catch {
       return JSON.stringify(
         {
-          items: items.map(anonymizeInstalledItem),
+          items: items.map(anonymizeItemForExport),
           scannedAtMs,
           scanDurationMs,
         },
@@ -843,7 +861,8 @@ export default function App() {
 
         {scanError ? (
           <div className="mx-auto mb-4 max-w-7xl rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-            Impossible de scanner le système : {scanError}
+            Impossible de scanner le système :{" "}
+            {privacyMode ? anonymizePathText(scanError) : scanError}
           </div>
         ) : null}
         <ErrorBoundary key={activePage} onReset={handleErrorReset}>

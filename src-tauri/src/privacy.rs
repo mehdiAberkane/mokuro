@@ -6,26 +6,49 @@ use std::env;
 
 use crate::models::{InstalledItem, InventorySnapshot};
 
-/// Remplace toutes les occurrences (insensible à la casse) d'un préfixe dans une chaîne.
+/// Normalise une chaîne pour la comparaison de chemins (minuscules ASCII et `/` -> `\`).
+fn fold_path_ascii(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| {
+            if c == '/' {
+                '\\'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect()
+}
+
+/// Remplace toutes les occurrences (insensible à la casse et au sens des barres `\`/`/`)
+/// d'un préfixe dans une chaîne.
 fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
     if needle.is_empty() {
         return input.to_string();
     }
 
-    let input_lower = input.to_ascii_lowercase();
-    let needle_lower = needle.to_ascii_lowercase();
+    let input_folded = fold_path_ascii(input);
+    let needle_folded = fold_path_ascii(needle);
 
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
 
-    while let Some(rel_pos) = input_lower[cursor..].find(&needle_lower) {
+    while let Some(rel_pos) = input_folded[cursor..].find(&needle_folded) {
         let abs_pos = cursor + rel_pos;
-        let end_pos = abs_pos + needle.len();
+        let end_pos = abs_pos + needle_folded.len();
 
         // Vérifier que la fin de la correspondance tombe sur un séparateur, guillemet, espace ou fin de chaîne
         let boundary_ok = matches!(
             input[end_pos..].chars().next(),
-            None | Some('\\') | Some('/') | Some('"') | Some(' ') | Some(',')
+            None | Some('\\')
+                | Some('/')
+                | Some('"')
+                | Some('\'')
+                | Some(' ')
+                | Some(',')
+                | Some(')')
+                | Some('\n')
+                | Some('\r')
         );
 
         if boundary_ok {
@@ -33,8 +56,9 @@ fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) 
             out.push_str(replacement);
             cursor = end_pos;
         } else {
-            out.push_str(&input[cursor..abs_pos + 1]);
-            cursor = abs_pos + 1;
+            let next_char_len = input[abs_pos..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&input[cursor..abs_pos + next_char_len]);
+            cursor = abs_pos + next_char_len;
         }
     }
 
@@ -42,15 +66,61 @@ fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) 
     out
 }
 
-/// Anonymise tout motif générique `<X>:\Users\<NomUtilisateur>` restant dans un texte
-/// (ex. profil tiers ou fixture Windows), sans recourir à une crate regex externe.
+/// Remplace un nom de compte isolé (insensible à la casse ASCII) sur des frontières de mot/chemin.
+fn replace_account_name_isolated(input: &str, account: &str, replacement: &str) -> String {
+    let trimmed = account.trim();
+    if trimmed.len() < 3
+        || trimmed.eq_ignore_ascii_case("public")
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("users")
+        || trimmed.eq_ignore_ascii_case("user")
+    {
+        return input.to_string();
+    }
+
+    let input_lower = input.to_ascii_lowercase();
+    let needle_lower = trimmed.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+
+    let is_word_char = |c: char| c.is_alphanumeric() || c == '_';
+
+    while let Some(rel_pos) = input_lower[cursor..].find(&needle_lower) {
+        let abs_pos = cursor + rel_pos;
+        let end_pos = abs_pos + needle_lower.len();
+        let before_ok = input[..abs_pos]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word_char(c));
+        let after_ok = input[end_pos..]
+            .chars()
+            .next()
+            .is_none_or(|c| !is_word_char(c));
+
+        if before_ok && after_ok {
+            out.push_str(&input[cursor..abs_pos]);
+            out.push_str(replacement);
+            cursor = end_pos;
+        } else {
+            let step = input[abs_pos..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&input[cursor..abs_pos + step]);
+            cursor = abs_pos + step;
+        }
+    }
+
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// Anonymise tout motif générique `<X>:\Users\<NomUtilisateur>` ou `<X>:/Users/<NomUtilisateur>`
+/// (y compris les noms de compte contenant des espaces, ex. `Jean Dupont`) restant dans un texte.
 fn anonymize_generic_windows_users(input: &str) -> String {
     let mut current = input.to_string();
     let mut search_from = 0;
 
     while search_from < current.len() {
-        let lower = current.to_ascii_lowercase();
-        let Some(rel) = lower[search_from..].find(":\\users\\") else {
+        let folded = fold_path_ascii(&current);
+        let Some(rel) = folded[search_from..].find(":\\users\\") else {
             break;
         };
         let colon_pos = search_from + rel;
@@ -66,33 +136,40 @@ fn anonymize_generic_windows_users(input: &str) -> String {
         }
 
         let user_start = colon_pos + ":\\users\\".len();
-        let user_len = current[user_start..]
-            .find(['\\', '/', '"', ' ', ','])
-            .unwrap_or(current.len() - user_start);
+        let tail = &current[user_start..];
+        // S'arrêter au prochain séparateur de chemin (`\` ou `/`) ou délimiteur fort (`"`, `'`, `,`, saut de ligne).
+        // Les espaces sont autorisés dans un nom d'utilisateur Windows (ex. `Jean Dupont`), sauf s'ils
+        // précèdent un argument de ligne de commande sans séparateur de chemin ensuite.
+        let user_len = tail
+            .find(['\\', '/', '"', '\'', ',', '\n', '\r'])
+            .unwrap_or(tail.len());
         if user_len == 0 {
             search_from = user_start;
             continue;
         }
 
         let user_end = user_start + user_len;
-        let user_name = &current[user_start..user_end];
+        let user_name = current[user_start..user_end].trim_end();
         // Ne pas masquer les dossiers systèmes partagés Windows (`Public`, `Default`)
-        if user_name.eq_ignore_ascii_case("public") || user_name.eq_ignore_ascii_case("default") {
+        if user_name.is_empty()
+            || user_name.eq_ignore_ascii_case("public")
+            || user_name.eq_ignore_ascii_case("default")
+        {
             search_from = user_end;
             continue;
         }
 
-        let rest_lower = current[user_end..].to_ascii_lowercase();
-        let (replace_end, token) = if rest_lower.starts_with("\\appdata\\local\\")
-            || rest_lower == "\\appdata\\local"
-            || rest_lower.starts_with("\\appdata\\local\"")
-            || rest_lower.starts_with("\\appdata\\local ")
+        let rest_folded = fold_path_ascii(&current[user_end..]);
+        let (replace_end, token) = if rest_folded.starts_with("\\appdata\\local\\")
+            || rest_folded == "\\appdata\\local"
+            || rest_folded.starts_with("\\appdata\\local\"")
+            || rest_folded.starts_with("\\appdata\\local ")
         {
             (user_end + "\\appdata\\local".len(), "%LOCALAPPDATA%")
-        } else if rest_lower.starts_with("\\appdata\\roaming\\")
-            || rest_lower == "\\appdata\\roaming"
-            || rest_lower.starts_with("\\appdata\\roaming\"")
-            || rest_lower.starts_with("\\appdata\\roaming ")
+        } else if rest_folded.starts_with("\\appdata\\roaming\\")
+            || rest_folded == "\\appdata\\roaming"
+            || rest_folded.starts_with("\\appdata\\roaming\"")
+            || rest_folded.starts_with("\\appdata\\roaming ")
         {
             (user_end + "\\appdata\\roaming".len(), "%APPDATA%")
         } else {
@@ -160,7 +237,17 @@ pub fn anonymize_text_with_roots(
         out = replace_ascii_case_insensitive(&out, profile, "%USERPROFILE%");
     }
 
-    anonymize_generic_posix_users(&anonymize_generic_windows_users(&out))
+    out = anonymize_generic_posix_users(&anonymize_generic_windows_users(&out));
+
+    // Remplacer le nom du compte lui-même s'il apparaît encore en clair dans le texte
+    if let Some(account) = user_profile
+        .map(|s| s.trim_end_matches(['\\', '/']))
+        .and_then(|p| p.rsplit(['\\', '/']).next())
+    {
+        out = replace_account_name_isolated(&out, account, "%USERNAME%");
+    }
+
+    out
 }
 
 /// Anonymise une chaîne en s'appuyant sur les variables d'environnement de la session courante.
@@ -187,11 +274,13 @@ pub fn anonymize_text(input: &str) -> String {
 /// Retourne une copie anonymisée d'un `InstalledItem` (aucun nom d'utilisateur local exposé).
 pub fn anonymize_item(item: &InstalledItem) -> InstalledItem {
     let mut cloned = item.clone();
+    cloned.id = anonymize_text(&cloned.id);
     cloned.install_location = cloned.install_location.as_deref().map(anonymize_text);
     cloned.uninstall_string = cloned.uninstall_string.as_deref().map(anonymize_text);
     cloned.display_icon = cloned.display_icon.as_deref().map(anonymize_text);
     cloned.icon_cache_path = None;
     for entry in &mut cloned.startup_entries {
+        entry.name = anonymize_text(&entry.name);
         entry.command = anonymize_text(&entry.command);
     }
     cloned
@@ -290,5 +379,51 @@ mod tests {
             replace_ascii_case_insensitive("/private/home/carol/x", "/private/home/carol", "~"),
             "~/x"
         );
+    }
+
+    #[test]
+    fn never_leaks_spaced_account_name_or_forward_slash_paths_in_export() {
+        let local = Some("C:\\Users\\Jean Dupont\\AppData\\Local");
+        let roaming = Some("C:\\Users\\Jean Dupont\\AppData\\Roaming");
+        let profile = Some("C:\\Users\\Jean Dupont");
+
+        assert_eq!(
+            anonymize_text_with_roots(
+                "C:\\Users\\Jean Dupont\\AppData\\Local\\Programs\\Tool",
+                local,
+                roaming,
+                profile
+            ),
+            "%LOCALAPPDATA%\\Programs\\Tool"
+        );
+        assert_eq!(
+            anonymize_text_with_roots(
+                "C:/Users/Jean Dupont/AppData/Roaming/MyApp/bin",
+                local,
+                roaming,
+                profile
+            ),
+            "%APPDATA%/MyApp/bin"
+        );
+        // Même sans racines injectées, le motif générique gère l'espace et les barres `/`
+        let generic = anonymize_text_with_roots(
+            "D:/Users/Jean Dupont/Portable/Tool/app.exe",
+            None,
+            None,
+            None,
+        );
+        assert_eq!(generic, "%USERPROFILE%/Portable/Tool/app.exe");
+        assert!(!generic.contains("Jean"));
+        assert!(!generic.contains("Dupont"));
+
+        // Même dans un message d'erreur mentionnant le nom du compte
+        let err_msg = anonymize_text_with_roots(
+            "Accès refusé pour Jean Dupont sur C:\\Users\\Jean Dupont\\Tools",
+            local,
+            roaming,
+            profile,
+        );
+        assert!(!err_msg.contains("Jean"));
+        assert!(!err_msg.contains("Dupont"));
     }
 }

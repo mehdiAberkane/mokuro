@@ -387,7 +387,7 @@ export function ItemDetailDrawer({
           {actionError ? (
             <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-              <p className="break-words">{actionError}</p>
+              <p className="break-words">{displayText(actionError)}</p>
             </div>
           ) : null}
 
@@ -570,7 +570,9 @@ export function ItemDetailDrawer({
                       {fullMeasureItemId === item.id ? "Mesure en cours…" : "Mesurer en entier"}
                     </Button>
                     {fullMeasureError?.itemId === item.id ? (
-                      <p className="text-[11px] text-rose-300">{fullMeasureError.message}</p>
+                      <p className="text-[11px] text-rose-300">
+                        {displayText(fullMeasureError.message)}
+                      </p>
                     ) : null}
                   </div>
                 ) : null}
@@ -684,7 +686,7 @@ export function ItemDetailDrawer({
                     Signataire : <strong className="font-medium text-white">{signature.signer}</strong>
                   </p>
                 ) : null}
-                <p className="text-zinc-400">{signature.detail}</p>
+                <p className="text-zinc-400">{displayText(signature.detail)}</p>
                 {signature.viaCatalog ? (
                   <p className="text-zinc-400">Signé par un catalogue de Windows.</p>
                 ) : null}
@@ -756,7 +758,7 @@ export function ItemDetailDrawer({
                       className="rounded-lg border border-zinc-800/70 bg-surface-900/70 p-2.5 space-y-1 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-zinc-200">{entry.name}</span>
+                        <span className="font-medium text-zinc-200">{displayText(entry.name)}</span>
                         <div className="flex items-center gap-1.5">
                           <Badge tone="neutral">{sourceLabel}</Badge>
                           <Badge tone={entry.enabled ? "amber" : "neutral"}>
