@@ -7,10 +7,12 @@ import { clearSessionState } from "../hooks/useSessionState";
 
 const mockCheckWinget = vi.fn();
 const mockUpgradeWinget = vi.fn();
+const mockCancelUpgrade = vi.fn();
 
 vi.mock("../services/inventoryService", () => ({
   checkPackageUpdates: () => mockCheckWinget(),
   upgradePackage: (...args: unknown[]) => mockUpgradeWinget(...args),
+  cancelPackageUpgrade: () => mockCancelUpgrade(),
 }));
 
 const ITEMS: InstalledItem[] = [
@@ -82,8 +84,9 @@ describe("UpdatesPage", () => {
     expect(await screen.findByText("7zip.7zip")).toBeTruthy();
     expect(screen.getByText("24.09")).toBeTruthy();
 
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Mettre à jour" }));
-    expect(mockUpgradeWinget).toHaveBeenCalledWith("7zip.7zip");
+    expect(mockUpgradeWinget).toHaveBeenCalledWith("7zip.7zip", true);
     expect(await screen.findByText("7zip.7zip a été mis à jour avec succès.")).toBeTruthy();
   });
 
@@ -151,5 +154,47 @@ describe("UpdatesPage", () => {
 
     expect(await screen.findByText("Aucun gestionnaire de paquets détecté")).toBeTruthy();
     expect(screen.queryByText("Tous vos paquets sont à jour")).toBeNull();
+  });
+
+  it("shows skipped truncated packages notice and lets the user cancel an ongoing upgrade", async () => {
+    const user = userEvent.setup();
+    let resolveUpgrade: (res: unknown) => void = () => undefined;
+    mockCheckWinget.mockResolvedValueOnce({
+      manager: "winget",
+      managerAvailable: true,
+      updates: [
+        {
+          name: "7-Zip 24.08",
+          packageId: "7zip.7zip",
+          currentVersion: "24.08",
+          availableVersion: "24.09",
+          source: "winget",
+          matchedItemId: null,
+        },
+      ],
+      skippedCount: 2,
+      checkedAtMs: 1,
+      error: null,
+    });
+    mockUpgradeWinget.mockReturnValueOnce(new Promise((resolve) => (resolveUpgrade = resolve)));
+    mockCancelUpgrade.mockResolvedValueOnce(undefined);
+
+    render(<UpdatesPage items={[]} onSelectItem={vi.fn()} onRefreshInventory={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
+
+    expect(await screen.findByText(/2 paquet\(s\) n'ont pas pu être listés/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Mettre à jour" }));
+    expect(mockUpgradeWinget).toHaveBeenCalledWith("7zip.7zip", false);
+
+    await user.click(await screen.findByRole("button", { name: "Annuler" }));
+    expect(mockCancelUpgrade).toHaveBeenCalledTimes(1);
+
+    resolveUpgrade({
+      packageId: "7zip.7zip",
+      success: false,
+      message: "Mise à jour annulée par l'utilisateur.",
+    });
+    expect(await screen.findByText(/Mise à jour annulée par l'utilisateur/)).toBeTruthy();
   });
 });

@@ -23,8 +23,6 @@ use crate::security_updates::resolve_winget_binary;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const SYSTEM32_DIR: &str = "C:\\Windows\\System32";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -179,50 +177,97 @@ pub fn parse_winget_export_json(
 }
 
 #[cfg(windows)]
-struct TempFileGuard(std::path::PathBuf);
+struct TempDirGuard(std::path::PathBuf);
 
 #[cfg(windows)]
-impl Drop for TempFileGuard {
+impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(windows)]
+fn create_exclusive_temp_dir(checked_at_ms: u64) -> Result<std::path::PathBuf, String> {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    for attempt in 0..32u32 {
+        let candidate = base.join(format!(
+            "mokuro-winget-export-{pid}-{checked_at_ms}-{attempt}"
+        ));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(format!(
+                    "Impossible de créer le dossier temporaire d'export winget : {err}"
+                ));
+            }
+        }
+    }
+    Err("Impossible de créer un dossier temporaire unique pour winget export.".to_string())
+}
+
 /// Exécute `winget export` en lecture seule (sans shell, sans fenêtre console) vers un fichier
-/// temporaire nettoyé immédiatement après lecture, et retourne les correspondances avec Mokuro.
+/// temporaire dans un dossier exclusif nettoyé immédiatement après lecture (MOK-34).
 #[cfg(windows)]
 pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> PackageDiscoveryReport {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use crate::security_updates::{TimedCommandOutcome, run_command_with_timeout};
 
     let checked_at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
 
-    let temp_path = std::env::temp_dir().join(format!(
-        "mokuro-winget-export-{}-{checked_at_ms}.json",
-        std::process::id()
-    ));
-    let _cleanup = TempFileGuard(temp_path.clone());
+    let Some(winget_bin) = resolve_winget_binary() else {
+        return PackageDiscoveryReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: false,
+            packages: Vec::new(),
+            matched_by_item_id: HashMap::new(),
+            checked_at_ms,
+            error: Some(
+                "winget introuvable dans %LOCALAPPDATA%\\Microsoft\\WindowsApps.".to_string(),
+            ),
+        };
+    };
 
-    let winget_bin = resolve_winget_binary();
-    let output = Command::new(&winget_bin)
-        .args([
-            "export",
-            "-o",
-            &temp_path.to_string_lossy(),
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ])
-        .current_dir(SYSTEM32_DIR)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    let temp_dir = match create_exclusive_temp_dir(checked_at_ms) {
+        Ok(dir) => dir,
+        Err(err) => {
+            return PackageDiscoveryReport {
+                manager: PackageManagerKind::Winget,
+                manager_available: true,
+                packages: Vec::new(),
+                matched_by_item_id: HashMap::new(),
+                checked_at_ms,
+                error: Some(err),
+            };
+        }
+    };
+    let _cleanup = TempDirGuard(temp_dir.clone());
+    let temp_path = temp_dir.join("export.json");
 
-    match output {
-        Ok(out) => {
+    let mut cmd = Command::new(&winget_bin);
+    cmd.args([
+        "export",
+        "-o",
+        &temp_path.to_string_lossy(),
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ])
+    .current_dir(crate::actions::system_dir())
+    .creation_flags(CREATE_NO_WINDOW);
+
+    let cancel = AtomicBool::new(false);
+    match run_command_with_timeout(&mut cmd, Duration::from_secs(90), &cancel) {
+        Ok(TimedCommandOutcome::Finished { stderr, .. }) => {
             if !temp_path.is_file() {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let stderr = stderr.trim().to_string();
                 let detail = if stderr.is_empty() {
                     "winget export n'a généré aucun manifeste exploitable.".to_string()
                 } else {
@@ -269,6 +314,24 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
                 },
             }
         }
+        Ok(TimedCommandOutcome::TimedOut) => PackageDiscoveryReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: true,
+            packages: Vec::new(),
+            matched_by_item_id: HashMap::new(),
+            checked_at_ms,
+            error: Some(
+                "winget export a dépassé le délai maximal (90 s) et a été interrompu.".to_string(),
+            ),
+        },
+        Ok(TimedCommandOutcome::Cancelled) => PackageDiscoveryReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: true,
+            packages: Vec::new(),
+            matched_by_item_id: HashMap::new(),
+            checked_at_ms,
+            error: Some("Export winget annulé.".to_string()),
+        },
         Err(err) => PackageDiscoveryReport {
             manager: PackageManagerKind::Winget,
             manager_available: false,

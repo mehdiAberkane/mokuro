@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import type {
   InstalledItem,
@@ -15,6 +16,7 @@ import type {
   PackageUpdatesReport,
 } from "../types/inventory";
 import {
+  cancelPackageUpgrade,
   checkPackageUpdates,
   upgradePackage,
 } from "../services/inventoryService";
@@ -45,6 +47,7 @@ export function UpdatesPage({
   const [report, setReport] = useSessionState<PackageUpdatesReport | null>("updates.report", null);
   const [checking, setChecking] = useSessionState("updates.checking", false);
   const [upgradingId, setUpgradingId] = useSessionState<string | null>("updates.upgradingId", null);
+  const [acceptAgreements, setAcceptAgreements] = useState(false);
   const [error, setError] = useSessionState<string | null>("updates.error", null);
   const [notice, setNotice] = useSessionState<string | null>("updates.notice", null);
 
@@ -88,7 +91,7 @@ export function UpdatesPage({
     setError(null);
     setNotice(null);
     try {
-      const res = await upgradePackage(pkg.packageId);
+      const res = await upgradePackage(pkg.packageId, acceptAgreements);
       if (res.success) {
         setReport((prev) =>
           prev
@@ -106,6 +109,14 @@ export function UpdatesPage({
       setError(`${pkg.name} : ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setUpgradingId(null);
+    }
+  };
+
+  const handleCancelUpgrade = async () => {
+    try {
+      await cancelPackageUpgrade();
+    } catch {
+      // Hors contexte Tauri
     }
   };
 
@@ -235,6 +246,34 @@ export function UpdatesPage({
           />
         ) : (
           <div className="space-y-2.5">
+            {(report.skippedCount ?? 0) > 0 ? (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <p>
+                  {report.skippedCount} paquet(s) n&apos;ont pas pu être listés car leur
+                  identifiant a été tronqué dans la sortie de {managerName ?? "winget"}.
+                </p>
+              </div>
+            ) : null}
+
+            {report.manager === "winget" ? (
+              <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800/80 bg-surface-900/70 px-4 py-3 text-xs text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={acceptAgreements}
+                  onChange={(e) => setAcceptAgreements(e.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-zinc-700 bg-surface-950 text-indigo-500 focus:ring-indigo-500"
+                />
+                <span>
+                  Accepter les conditions de licence des éditeurs (
+                  <code className="font-mono text-[11px] text-zinc-400">
+                    --accept-package-agreements
+                  </code>
+                  ) lors des mises à jour winget.
+                </span>
+              </label>
+            ) : null}
+
             {report.updates.map((pkg) => {
               const matchedItem = pkg.matchedItemId
                 ? (itemsById.get(pkg.matchedItemId) ?? null)
@@ -286,6 +325,16 @@ export function UpdatesPage({
                         <RefreshCw className={`h-3.5 w-3.5 ${isUpgrading ? "animate-spin" : ""}`} />
                         <span>{isUpgrading ? "Mise à jour…" : "Mettre à jour"}</span>
                       </Button>
+                      {isUpgrading ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => void handleCancelUpgrade()}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Annuler</span>
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 </Card>

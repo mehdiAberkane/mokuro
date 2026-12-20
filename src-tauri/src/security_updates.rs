@@ -24,8 +24,6 @@ use crate::package_manager::PackageManagerKind;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const SYSTEM32_DIR: &str = "C:\\Windows\\System32";
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -68,6 +66,8 @@ pub struct PackageUpdatesReport {
     pub manager: PackageManagerKind,
     pub manager_available: bool,
     pub updates: Vec<PackageUpdate>,
+    /// Nombre de lignes ignorées lors de l'analyse (ex. identifiant tronqué avec `…`).
+    pub skipped_count: usize,
     pub checked_at_ms: u64,
     pub error: Option<String>,
 }
@@ -616,19 +616,90 @@ pub fn verify_item_authenticode(item: &InstalledItem, _online: bool) -> Authenti
     }
 }
 
-/// Résout le chemin de `winget.exe` sans passer par aucun shell.
+/// Résout le chemin absolu de `winget.exe` uniquement dans `%LOCALAPPDATA%\Microsoft\WindowsApps`
+/// sans jamais recourir au `PATH` ni au dossier courant (MOK-34).
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn resolve_winget_binary() -> PathBuf {
-    if let Ok(local) = env::var("LOCALAPPDATA") {
-        let candidate = PathBuf::from(local)
-            .join("Microsoft")
-            .join("WindowsApps")
-            .join("winget.exe");
-        if candidate.is_file() {
-            return candidate;
+pub(crate) fn resolve_winget_binary() -> Option<PathBuf> {
+    let local = env::var("LOCALAPPDATA").ok()?;
+    let candidate = PathBuf::from(local)
+        .join("Microsoft")
+        .join("WindowsApps")
+        .join("winget.exe");
+    candidate.is_file().then_some(candidate)
+}
+
+#[cfg(windows)]
+pub(crate) enum TimedCommandOutcome {
+    Finished {
+        success: bool,
+        stdout: String,
+        stderr: String,
+    },
+    TimedOut,
+    Cancelled,
+}
+
+/// Exécute une commande Windows avec lecture asynchrone de stdout/stderr, délai maximum
+/// et drapeau d'annulation (tue le processus en cas d'annulation ou de timeout, MOK-34).
+#[cfg(windows)]
+pub(crate) fn run_command_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<TimedCommandOutcome, std::io::Error> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let started = Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(TimedCommandOutcome::Cancelled);
         }
-    }
-    PathBuf::from("winget.exe")
+        if let Some(exit) = child.try_wait()? {
+            break exit;
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(TimedCommandOutcome::TimedOut);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+
+    let stdout_bytes = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    Ok(TimedCommandOutcome::Finished {
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+    })
 }
 
 /// Normalise un nom de logiciel ou un segment d'identifiant `winget` en conservant les préfixes
@@ -670,6 +741,14 @@ pub fn parse_winget_upgrade_output(
     stdout: &str,
     installed_items: &[InstalledItem],
 ) -> Vec<PackageUpdate> {
+    parse_winget_upgrade_output_with_skipped(stdout, installed_items).0
+}
+
+/// Variante retournant aussi le nombre de lignes tronquées (`…`) ignorées lors de l'analyse (MOK-34).
+pub fn parse_winget_upgrade_output_with_skipped(
+    stdout: &str,
+    installed_items: &[InstalledItem],
+) -> (Vec<PackageUpdate>, usize) {
     let mut exact_map: HashMap<String, String> = HashMap::new();
     let mut item_keys: Vec<(String, String)> = Vec::new();
     for item in installed_items {
@@ -701,7 +780,7 @@ pub fn parse_winget_upgrade_output(
     });
 
     let Some(sep_idx) = sep_idx else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
 
     let has_source_column = sep_idx
@@ -710,6 +789,7 @@ pub fn parse_winget_upgrade_output(
         .is_some_and(|header| header.to_ascii_lowercase().contains("source"));
 
     let mut updates = Vec::new();
+    let mut skipped_count = 0usize;
     for raw_line in &lines[sep_idx + 1..] {
         // Ignorer les lignes de progression contenant \r ou les résumés en bas de tableau
         let clean_line = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
@@ -758,6 +838,9 @@ pub fn parse_winget_upgrade_output(
             || !available_version.bytes().any(|b| b.is_ascii_digit())
             || current_version.eq_ignore_ascii_case(&available_version)
         {
+            if package_id.contains('…') || package_id.contains("...") {
+                skipped_count += 1;
+            }
             continue;
         }
 
@@ -793,7 +876,24 @@ pub fn parse_winget_upgrade_output(
         });
     }
 
-    updates
+    (updates, skipped_count)
+}
+
+/// Construit les arguments de `winget upgrade` : `--accept-package-agreements` n'est passé
+/// que si l'utilisateur a explicitement accepté les conditions de l'éditeur (MOK-34).
+pub fn build_winget_upgrade_args(package_id: &str, accept_agreements: bool) -> Vec<String> {
+    let mut args = vec![
+        "upgrade".to_string(),
+        "--id".to_string(),
+        package_id.to_string(),
+        "--exact".to_string(),
+        "--accept-source-agreements".to_string(),
+        "--disable-interactivity".to_string(),
+    ];
+    if accept_agreements {
+        args.push("--accept-package-agreements".to_string());
+    }
+    args
 }
 
 /// Découpe une ligne `winget upgrade` en tokens whitespace tout en fusionnant les préfixes `<` / `>`
@@ -819,39 +919,74 @@ fn tokenize_winget_row(line: &str) -> Vec<String> {
 pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpdatesReport {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
 
     let checked_at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
 
-    let winget_bin = resolve_winget_binary();
-    let output = Command::new(&winget_bin)
-        .args([
-            "upgrade",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ])
-        .current_dir(SYSTEM32_DIR)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    let Some(winget_bin) = resolve_winget_binary() else {
+        return PackageUpdatesReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: false,
+            updates: Vec::new(),
+            skipped_count: 0,
+            checked_at_ms,
+            error: Some(
+                "winget introuvable dans %LOCALAPPDATA%\\Microsoft\\WindowsApps.".to_string(),
+            ),
+        };
+    };
 
-    match output {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let updates = parse_winget_upgrade_output(&stdout, installed_items);
+    let mut cmd = Command::new(&winget_bin);
+    cmd.args([
+        "upgrade",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ])
+    .current_dir(crate::actions::system_dir())
+    .creation_flags(CREATE_NO_WINDOW);
+
+    let cancel = AtomicBool::new(false);
+    match run_command_with_timeout(&mut cmd, Duration::from_secs(90), &cancel) {
+        Ok(TimedCommandOutcome::Finished { stdout, .. }) => {
+            let (updates, skipped_count) =
+                parse_winget_upgrade_output_with_skipped(&stdout, installed_items);
             PackageUpdatesReport {
                 manager: PackageManagerKind::Winget,
                 manager_available: true,
                 updates,
+                skipped_count,
                 checked_at_ms,
                 error: None,
             }
         }
+        Ok(TimedCommandOutcome::TimedOut) => PackageUpdatesReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: true,
+            updates: Vec::new(),
+            skipped_count: 0,
+            checked_at_ms,
+            error: Some(
+                "La vérification winget a dépassé le délai maximal (90 s) et a été interrompue."
+                    .to_string(),
+            ),
+        },
+        Ok(TimedCommandOutcome::Cancelled) => PackageUpdatesReport {
+            manager: PackageManagerKind::Winget,
+            manager_available: true,
+            updates: Vec::new(),
+            skipped_count: 0,
+            checked_at_ms,
+            error: Some("Vérification winget annulée.".to_string()),
+        },
         Err(err) => PackageUpdatesReport {
             manager: PackageManagerKind::Winget,
             manager_available: false,
             updates: Vec::new(),
+            skipped_count: 0,
             checked_at_ms,
             error: Some(format!(
                 "winget introuvable ou inaccessible sur cette machine ({err})."
@@ -866,67 +1001,96 @@ pub fn run_winget_updates_check(_installed_items: &[InstalledItem]) -> PackageUp
         manager: PackageManagerKind::Winget,
         manager_available: false,
         updates: Vec::new(),
+        skipped_count: 0,
         checked_at_ms: 0,
         error: Some("winget est uniquement disponible sous Windows.".to_string()),
     }
 }
 
-/// Met à jour un paquet `winget` validé à la demande (sans shell, ID validé contre `PackageUpdateStore`).
+/// Met à jour un paquet `winget` validé à la demande avec délai maximal, annulation et
+/// consentement explicite pour les accords de licence (MOK-34).
 #[cfg(windows)]
-pub fn run_winget_package_upgrade(package_id: &str) -> Result<PackageUpgradeResult, String> {
+pub fn run_winget_package_upgrade_with_options(
+    package_id: &str,
+    accept_agreements: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PackageUpgradeResult, String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
+    use std::time::Duration;
 
     if !is_valid_winget_id(package_id) {
         return Err(format!("Identifiant winget refusé : {package_id}"));
     }
 
-    let winget_bin = resolve_winget_binary();
-    let output = Command::new(&winget_bin)
-        .args([
-            "upgrade",
-            "--id",
-            package_id,
-            "--exact",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ])
-        .current_dir(SYSTEM32_DIR)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Impossible d'exécuter winget : {e}"))?;
+    let winget_bin = resolve_winget_binary().ok_or_else(|| {
+        "winget introuvable dans %LOCALAPPDATA%\\Microsoft\\WindowsApps.".to_string()
+    })?;
 
-    if output.status.success() {
-        Ok(PackageUpgradeResult {
+    let args = build_winget_upgrade_args(package_id, accept_agreements);
+    let mut cmd = Command::new(&winget_bin);
+    cmd.args(&args)
+        .current_dir(crate::actions::system_dir())
+        .creation_flags(CREATE_NO_WINDOW);
+
+    match run_command_with_timeout(&mut cmd, Duration::from_secs(600), cancel)
+        .map_err(|e| format!("Impossible d'exécuter winget : {e}"))?
+    {
+        TimedCommandOutcome::Cancelled => Ok(PackageUpgradeResult {
+            package_id: package_id.to_string(),
+            success: false,
+            message: "Mise à jour annulée par l'utilisateur.".to_string(),
+        }),
+        TimedCommandOutcome::TimedOut => Ok(PackageUpgradeResult {
+            package_id: package_id.to_string(),
+            success: false,
+            message: "La mise à jour a dépassé le délai maximal (10 min) et a été interrompue."
+                .to_string(),
+        }),
+        TimedCommandOutcome::Finished { success: true, .. } => Ok(PackageUpgradeResult {
             package_id: package_id.to_string(),
             success: true,
             message: format!("{package_id} a été mis à jour avec succès."),
-        })
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if !stderr.is_empty() {
-            stderr
-        } else {
-            stdout
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("Échec de la mise à jour winget.")
-                .to_string()
-        };
-        Ok(PackageUpgradeResult {
-            package_id: package_id.to_string(),
+        }),
+        TimedCommandOutcome::Finished {
             success: false,
-            message: detail,
-        })
+            stdout,
+            stderr,
+        } => {
+            let stderr = stderr.trim().to_string();
+            let stdout = stdout.trim().to_string();
+            let detail = if !stderr.is_empty() {
+                stderr
+            } else {
+                stdout
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("Échec de la mise à jour winget.")
+                    .to_string()
+            };
+            Ok(PackageUpgradeResult {
+                package_id: package_id.to_string(),
+                success: false,
+                message: detail,
+            })
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn run_winget_package_upgrade(_package_id: &str) -> Result<PackageUpgradeResult, String> {
+pub fn run_winget_package_upgrade_with_options(
+    _package_id: &str,
+    _accept_agreements: bool,
+    _cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PackageUpgradeResult, String> {
     Err("La mise à jour winget est uniquement prise en charge sous Windows.".to_string())
+}
+
+/// Compatibilité pour les appels simples sans options explicites.
+pub fn run_winget_package_upgrade(package_id: &str) -> Result<PackageUpgradeResult, String> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    run_winget_package_upgrade_with_options(package_id, false, &cancel)
 }
 
 #[cfg(test)]
@@ -944,6 +1108,30 @@ mod tests {
         assert!(!is_valid_winget_id("foo; calc.exe"));
         assert!(!is_valid_winget_id("foo bar"));
         assert!(!is_valid_winget_id("a&b"));
+
+        // `--accept-package-agreements` uniquement sur accord explicite (MOK-34)
+        let without_consent = build_winget_upgrade_args("7zip.7zip", false);
+        assert!(
+            !without_consent
+                .iter()
+                .any(|a| a == "--accept-package-agreements")
+        );
+        let with_consent = build_winget_upgrade_args("7zip.7zip", true);
+        assert!(
+            with_consent
+                .iter()
+                .any(|a| a == "--accept-package-agreements")
+        );
+
+        // Lignes avec identifiant tronqué `…` comptabilisées dans `skipped_count`
+        let truncated_table = "\
+Nom               ID                          Version  Disponible  Source\n\
+-------------------------------------------------------------------------\n\
+7-Zip             7zip.7zip                   24.08    24.09       winget\n\
+Very Long App     Microsoft.VeryLongIdTru…    1.0.0    2.0.0       winget\n";
+        let (parsed, skipped) = parse_winget_upgrade_output_with_skipped(truncated_table, &[]);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(skipped, 1);
     }
 
     #[test]
