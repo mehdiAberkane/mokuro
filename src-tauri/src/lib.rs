@@ -737,6 +737,13 @@ fn cancel_package_upgrade(coordinator: State<'_, PackageUpgradeCoordinator>) {
 }
 
 #[tauri::command]
+async fn open_package_upgrade_log(log_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || security_updates::open_winget_log_file(&log_path))
+        .await
+        .map_err(|err| format!("Échec d'ouverture du journal : {err}"))?
+}
+
+#[tauri::command]
 async fn discover_installed_packages(
     store: State<'_, InventoryStore>,
 ) -> Result<PackageDiscoveryReport, String> {
@@ -1318,6 +1325,7 @@ pub fn run() {
             check_package_updates,
             upgrade_package,
             cancel_package_upgrade,
+            open_package_upgrade_log,
             discover_installed_packages,
             get_cached_inventory,
             scan_installed_programs,

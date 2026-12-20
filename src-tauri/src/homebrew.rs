@@ -407,6 +407,7 @@ impl PackageManager for Homebrew {
                 package_id: package_id.to_string(),
                 success: true,
                 message: format!("{package_id} a été mis à jour avec succès."),
+                log_path: None,
             })
         } else {
             let detail = stderr
@@ -421,6 +422,7 @@ impl PackageManager for Homebrew {
                 package_id: package_id.to_string(),
                 success: false,
                 message: detail,
+                log_path: None,
             })
         }
     }

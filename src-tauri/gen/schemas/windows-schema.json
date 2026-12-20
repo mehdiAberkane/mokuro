@@ -297,6 +297,12 @@
           "markdownDescription": "Enables the open_orphan_location command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_package_upgrade_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-package-upgrade-log",
+          "markdownDescription": "Enables the open_package_upgrade_log command without any pre-configured scope."
+        },
+        {
           "description": "Enables the remove_portable_dir command without any pre-configured scope.",
           "type": "string",
           "const": "allow-remove-portable-dir",
@@ -463,6 +469,12 @@
           "type": "string",
           "const": "deny-open-orphan-location",
           "markdownDescription": "Denies the open_orphan_location command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_package_upgrade_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-package-upgrade-log",
+          "markdownDescription": "Denies the open_package_upgrade_log command without any pre-configured scope."
         },
         {
           "description": "Denies the remove_portable_dir command without any pre-configured scope.",
