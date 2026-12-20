@@ -6,9 +6,10 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
+#[cfg(windows)]
+use crate::fs_guard::read_bounded;
 use crate::fs_guard::{
-    MAX_MANIFEST_READ_BYTES, read_bounded, read_bounded_string, safe_join_relative,
-    trusted_local_path,
+    MAX_MANIFEST_READ_BYTES, read_bounded_string, safe_join_relative, trusted_local_path,
 };
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
