@@ -209,9 +209,14 @@ pub fn append_extra_items(
                 .map(|l| (l.to_lowercase(), idx))
         })
         .collect();
-    let mut seen_locations: HashSet<String> = base
+    let mut by_location: HashMap<String, usize> = base
         .iter()
-        .filter_map(|i| i.install_location.as_deref().map(str::to_ascii_lowercase))
+        .enumerate()
+        .filter_map(|(idx, i)| {
+            i.install_location
+                .as_deref()
+                .map(|l| (l.to_ascii_lowercase(), idx))
+        })
         .collect();
 
     for item in extra {
@@ -227,14 +232,60 @@ pub fn append_extra_items(
             }
             mac_app_by_location.insert(loc, base.len());
         }
-        // Pour les launchers additionnels et Microsoft Store, éviter les doublons sur le même dossier
+        // Pour les launchers additionnels et Microsoft Store, éviter les doublons sur le même dossier.
+        // Quand un launcher (Epic, GOG, Ubisoft…) partage le dossier d'une entrée Registre, garder
+        // le type `Game` et la source `Launcher`, et reprendre du Registre la désinstallation et l'éditeur (MOK-36).
         if matches!(
             item.source,
             crate::models::ItemSource::Launcher | crate::models::ItemSource::MsStore
-        ) && let Some(loc) = item.install_location.as_deref()
-            && !seen_locations.insert(loc.to_ascii_lowercase())
+        ) && let Some(loc_lower) = item
+            .install_location
+            .as_deref()
+            .map(str::to_ascii_lowercase)
         {
-            continue;
+            if let Some(&existing_idx) = by_location.get(&loc_lower) {
+                let existing = &mut base[existing_idx];
+                let existing_is_registry = matches!(
+                    existing.source,
+                    crate::models::ItemSource::RegistryHklm64
+                        | crate::models::ItemSource::RegistryHklm32
+                        | crate::models::ItemSource::RegistryHkcu
+                );
+                if item.source == crate::models::ItemSource::Launcher && existing_is_registry {
+                    let mut merged_item = item;
+                    if merged_item.uninstall_string.is_none() {
+                        merged_item.uninstall_string = existing.uninstall_string.clone();
+                    }
+                    if (merged_item.publisher.is_none()
+                        || matches!(merged_item.publisher.as_deref(), Some("GOG" | "Epic Games")))
+                        && let Some(reg_pub) = existing.publisher.clone()
+                    {
+                        merged_item.publisher = Some(reg_pub);
+                    }
+                    if merged_item.display_icon.is_none() {
+                        merged_item.display_icon = existing.display_icon.clone();
+                    }
+                    if merged_item.version.is_none() {
+                        merged_item.version = existing.version.clone();
+                    }
+                    if merged_item.install_date.is_none() {
+                        merged_item.install_date = existing.install_date.clone();
+                    }
+                    if merged_item.size_bytes.is_none() && existing.size_bytes.is_some() {
+                        merged_item.size_bytes = existing.size_bytes;
+                        merged_item.size_source = existing.size_source;
+                    }
+                    *existing = merged_item;
+                }
+                continue;
+            }
+            by_location.insert(loc_lower, base.len());
+        } else if let Some(loc_lower) = item
+            .install_location
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+        {
+            by_location.entry(loc_lower).or_insert(base.len());
         }
         base.push(item);
     }
@@ -712,5 +763,38 @@ mod tests {
         assert_eq!(outputs[0].items.len(), 1);
         assert!(outputs[1].items.is_empty());
         assert_eq!(outputs[1].timing.name, "panicking");
+    }
+
+    #[test]
+    fn launcher_game_wins_over_registry_entry_at_same_location_and_keeps_uninstall() {
+        let mut reg = fixture(
+            "reg:hklm64:Witcher3",
+            "The Witcher 3",
+            ItemSource::RegistryHklm64,
+            Some("D:\\Games\\Witcher3"),
+        );
+        reg.kind = ItemKind::Program;
+        reg.publisher = Some("CD PROJEKT RED".to_string());
+        reg.uninstall_string = Some("\"D:\\Games\\Witcher3\\unins000.exe\"".to_string());
+
+        let mut gog = fixture(
+            "launcher:gog:1207664643",
+            "The Witcher 3: Wild Hunt",
+            ItemSource::Launcher,
+            Some("d:\\games\\witcher3"),
+        );
+        gog.kind = ItemKind::Game;
+        gog.publisher = Some("GOG".to_string());
+        gog.uninstall_string = None;
+
+        let merged = append_extra_items(vec![reg], vec![gog]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].kind, ItemKind::Game);
+        assert_eq!(merged[0].source, ItemSource::Launcher);
+        assert_eq!(merged[0].publisher.as_deref(), Some("CD PROJEKT RED"));
+        assert_eq!(
+            merged[0].uninstall_string.as_deref(),
+            Some("\"D:\\Games\\Witcher3\\unins000.exe\"")
+        );
     }
 }

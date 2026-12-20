@@ -11,9 +11,11 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use crate::fs_guard::{MAX_MANIFEST_READ_BYTES, read_bounded_string, trusted_local_path};
+#[cfg(windows)]
+use crate::models::compare_version_numbers;
 use crate::models::{
-    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
-    normalize_path,
+    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, decode_xml_entities,
+    extract_drive, normalize_path,
 };
 use crate::scanners::steam::unix_secs_to_iso_date;
 
@@ -198,7 +200,8 @@ fn extract_xml_tag_text(xml: &str, tag: &str) -> Option<String> {
     let start = xml.find(&open)? + open.len();
     let rest = &xml[start..];
     let end = rest.find(&close)?;
-    clean_opt_string(Some(&rest[..end]))
+    let decoded = decode_xml_entities(&rest[..end]);
+    clean_opt_string(Some(&decoded))
 }
 
 fn extract_xml_attr_anywhere(xml: &str, attr: &str) -> Option<String> {
@@ -206,7 +209,8 @@ fn extract_xml_attr_anywhere(xml: &str, attr: &str) -> Option<String> {
     let start = xml.find(&pattern)? + pattern.len();
     let rest = &xml[start..];
     let end = rest.find('"')?;
-    clean_opt_string(Some(&rest[..end]))
+    let decoded = decode_xml_entities(&rest[..end]);
+    clean_opt_string(Some(&decoded))
 }
 
 /// Résout un chemin de logo déclaré dans `AppxManifest.xml` (ex. `Assets\Logo.png`),
@@ -420,7 +424,10 @@ pub fn scan_ms_store_apps() -> Vec<InstalledItem> {
         if let Some(item) = parse_appx_package(raw) {
             let replace = match by_id.get(&item.id) {
                 None => true,
-                Some(existing) => item.version > existing.version,
+                Some(existing) => {
+                    compare_version_numbers(item.version.as_deref(), existing.version.as_deref())
+                        .is_gt()
+                }
             };
             if replace {
                 by_id.insert(item.id.clone(), item);

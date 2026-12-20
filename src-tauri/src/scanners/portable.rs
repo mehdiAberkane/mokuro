@@ -221,8 +221,14 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
     };
 
     let mut items = Vec::new();
+    const MAX_RAW_DIR_ENTRIES: usize = 5_000;
 
-    for entry in entries.flatten().take(MAX_ENTRIES_PER_PORTABLE_ROOT) {
+    // Le plafond `MAX_ENTRIES_PER_PORTABLE_ROOT` s'applique aux applications retenues (MOK-36),
+    // pas aux fichiers annexes du dossier ; un garde-fou large évite tout parcours infini.
+    for entry in entries.flatten().take(MAX_RAW_DIR_ENTRIES) {
+        if items.len() >= MAX_ENTRIES_PER_PORTABLE_ROOT {
+            break;
+        }
         let Ok(ft) = entry.file_type() else {
             continue;
         };

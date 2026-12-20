@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::fs_guard::{MAX_MANIFEST_READ_BYTES, read_bounded_string};
 use crate::models::{
-    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
-    normalize_path,
+    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, decode_xml_entities,
+    extract_drive, normalize_path,
 };
 use crate::scanners::steam::unix_secs_to_iso_date;
 
@@ -111,7 +111,8 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
     let start = xml.find(&open)? + open.len();
     let rest = &xml[start..];
     let end = rest.find(&close)?;
-    clean_opt_string(Some(&rest[..end]))
+    let decoded = decode_xml_entities(&rest[..end]);
+    clean_opt_string(Some(&decoded))
 }
 
 /// Scanne un dossier `chocolatey/lib` via les fichiers `.nuspec`.

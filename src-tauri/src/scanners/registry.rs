@@ -175,12 +175,13 @@ fn richness_score(item: &InstalledItem) -> u8 {
 }
 
 /// Déduplique les entrées trouvées en double entre HKLM 64, HKLM 32 et HKCU,
-/// tout en fusionnant les champs manquants de l'entrée secondaire.
+/// tout en fusionnant les champs manquants de l'entrée secondaire et en conservant distinctes
+/// deux installations dans des dossiers différents (MOK-36).
 pub fn deduplicate_registry_items(items: Vec<InstalledItem>) -> Vec<InstalledItem> {
-    let mut by_key: HashMap<String, InstalledItem> = HashMap::with_capacity(items.len());
+    let mut by_key: HashMap<String, Vec<InstalledItem>> = HashMap::with_capacity(items.len());
 
     for item in items {
-        let dedup_key = if let Some(app_id) = item.steam_app_id {
+        let base_key = if let Some(app_id) = item.steam_app_id {
             format!("steam:{app_id}")
         } else {
             format!(
@@ -193,7 +194,22 @@ pub fn deduplicate_registry_items(items: Vec<InstalledItem>) -> Vec<InstalledIte
             )
         };
 
-        if let Some(existing) = by_key.get_mut(&dedup_key) {
+        let bucket = by_key.entry(base_key).or_default();
+        // Fusionner si même steam_app_id, ou même dossier normalisé, ou l'un des deux sans dossier.
+        let matching = bucket.iter_mut().find(|existing| {
+            if item.steam_app_id.is_some() && existing.steam_app_id == item.steam_app_id {
+                return true;
+            }
+            match (
+                existing.install_location.as_deref(),
+                item.install_location.as_deref(),
+            ) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                (None, _) | (_, None) => true,
+            }
+        });
+
+        if let Some(existing) = matching {
             if richness_score(&item) > richness_score(existing) {
                 let mut winner = item;
                 merge_missing_fields(&mut winner, existing);
@@ -202,11 +218,11 @@ pub fn deduplicate_registry_items(items: Vec<InstalledItem>) -> Vec<InstalledIte
                 merge_missing_fields(existing, &item);
             }
         } else {
-            by_key.insert(dedup_key, item);
+            bucket.push(item);
         }
     }
 
-    let mut result: Vec<InstalledItem> = by_key.into_values().collect();
+    let mut result: Vec<InstalledItem> = by_key.into_values().flatten().collect();
     result.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
@@ -434,5 +450,35 @@ mod tests {
         assert_eq!(merged[0].source, ItemSource::RegistryHklm64);
         assert_eq!(merged[0].install_date.as_deref(), Some("2026-10-01"));
         assert_eq!(merged[0].size_bytes, Some(300_000 * 1024));
+    }
+
+    #[test]
+    fn keeps_distinct_installations_of_same_name_and_version_in_different_folders() {
+        let first = parse_registry_entry(
+            "Python64",
+            ItemSource::RegistryHklm64,
+            RawRegistryEntry {
+                display_name: Some("Python".to_string()),
+                display_version: Some("3.13.0".to_string()),
+                install_location: Some("C:\\Program Files\\Python313".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let second = parse_registry_entry(
+            "Python32",
+            ItemSource::RegistryHklm32,
+            RawRegistryEntry {
+                display_name: Some("Python".to_string()),
+                display_version: Some("3.13.0".to_string()),
+                install_location: Some("C:\\Program Files (x86)\\Python313".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let result = deduplicate_registry_items(vec![first, second]);
+        assert_eq!(result.len(), 2);
     }
 }
