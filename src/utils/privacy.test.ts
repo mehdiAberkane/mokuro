@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledItem } from "../types/inventory";
-import { anonymizeInstalledItems, anonymizePathText } from "./privacy";
+import {
+  anonymizeInstalledItems,
+  anonymizeItemForExport,
+  anonymizePathText,
+} from "./privacy";
 
 describe("privacy anonymization", () => {
   it("replaces LocalAppData, AppData and UserProfile paths case-insensitively", () => {
@@ -16,6 +20,40 @@ describe("privacy anonymization", () => {
     expect(
       anonymizePathText('"C:\\Users\\Alice\\AppData\\Local\\Programs\\App\\unins000.exe" /S'),
     ).toBe('"%LOCALAPPDATA%\\Programs\\App\\unins000.exe" /S');
+  });
+
+  it("handles spaces in Windows account names, forward slashes, and strips iconCachePath on export", () => {
+    expect(anonymizePathText("C:\\Users\\Jean Dupont\\AppData\\Local\\Programs\\App")).toBe(
+      "%LOCALAPPDATA%\\Programs\\App",
+    );
+    expect(anonymizePathText("C:/Users/Jean Dupont/AppData/Roaming/MyApp")).toBe(
+      "%APPDATA%/MyApp",
+    );
+    expect(anonymizePathText("D:/Users/Jean Dupont/Portable/Tool/app.exe")).toBe(
+      "%USERPROFILE%/Portable/Tool/app.exe",
+    );
+
+    const item = {
+      id: "portable:c:\\users\\jean dupont\\tools\\app",
+      name: "Mon Outil",
+      installLocation: "C:\\Users\\Jean Dupont\\Tools\\App",
+      uninstallString: '"C:\\Users\\Jean Dupont\\Tools\\App\\uninst.exe" /S',
+      displayIcon: "C:/Users/Jean Dupont/Tools/App/app.exe",
+      iconCachePath: "C:\\Users\\Jean Dupont\\AppData\\Local\\com.mokuro.app\\icon-cache\\abc.png",
+      startupEntries: [
+        {
+          name: "Agent C:\\Users\\Jean Dupont",
+          source: "registry_run_hkcu",
+          command: '"C:\\Users\\Jean Dupont\\Tools\\App\\app.exe" --tray',
+          enabled: true,
+        },
+      ],
+    } as InstalledItem;
+
+    const exported = JSON.stringify(anonymizeItemForExport(item));
+    expect(exported).not.toContain("Jean");
+    expect(exported).not.toContain("Dupont");
+    expect(JSON.parse(exported).iconCachePath).toBeNull();
   });
 
   it("keeps Public/Default and system paths intact", () => {

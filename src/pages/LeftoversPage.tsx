@@ -201,14 +201,14 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
       {error ? (
         <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-          <p>{error}</p>
+          <p>{displayPath(error)}</p>
         </div>
       ) : null}
 
       {notice ? (
         <div className="flex items-start gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
           <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-          <p>{notice}</p>
+          <p>{displayPath(notice)}</p>
         </div>
       ) : null}
 
@@ -333,7 +333,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                           {displayPath(item.path)}
                         </p>
                         <p className="text-xs text-zinc-500">
-                          {item.reason}
+                          {displayPath(item.reason)}
                           {item.lastModifiedDate ? ` (modifié le ${item.lastModifiedDate})` : ""}
                         </p>
                       </div>

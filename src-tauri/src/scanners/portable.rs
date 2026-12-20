@@ -196,6 +196,17 @@ fn path_mtime_iso(path: &Path) -> Option<String> {
     unix_secs_to_iso_date(secs)
 }
 
+/// Identifiant opaque pour une application portable (hash FNV-1a 64 bits du chemin normalisé),
+/// afin que le chemin local et le nom d'utilisateur ne fuitent jamais dans `InstalledItem.id` (MOK-33).
+fn opaque_portable_id(key: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.to_ascii_lowercase().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("portable:{hash:016x}")
+}
+
 /// Scanne un dossier personnalisé d'applications portables (sous-dossiers + `.exe` autonomes).
 pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
     let Some(root_str) = root.to_str() else {
@@ -234,13 +245,10 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
             let drive = install_location.as_deref().and_then(extract_drive);
             let display_icon = primary_exe.to_str().and_then(normalize_path);
 
-            let id_key = install_location
-                .as_deref()
-                .unwrap_or(&folder_name)
-                .to_ascii_lowercase();
+            let id_key = install_location.as_deref().unwrap_or(&folder_name);
 
             items.push(InstalledItem {
-                id: format!("portable:{id_key}"),
+                id: opaque_portable_id(id_key),
                 name,
                 kind: ItemKind::Program,
                 source: ItemSource::Portable,
@@ -282,10 +290,10 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
             let install_location = root.to_str().and_then(normalize_path);
             let drive = install_location.as_deref().and_then(extract_drive);
             let display_icon = path.to_str().and_then(normalize_path);
-            let id_key = display_icon.as_deref().unwrap_or(stem).to_ascii_lowercase();
+            let id_key = display_icon.as_deref().unwrap_or(stem);
 
             items.push(InstalledItem {
-                id: format!("portable:{id_key}"),
+                id: opaque_portable_id(id_key),
                 name,
                 kind: ItemKind::Program,
                 source: ItemSource::Portable,
