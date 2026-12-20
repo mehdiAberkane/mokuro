@@ -26,6 +26,7 @@ fn main() {
         "upgrade_package",
         "cancel_package_upgrade",
         "open_package_upgrade_log",
+        "read_temperatures",
         "discover_installed_packages",
         "list_scan_history",
         "get_scan_history_snapshot",

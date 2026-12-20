@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-temperatures"
+description = "Enables the read_temperatures command without any pre-configured scope."
+commands.allow = ["read_temperatures"]
+
+[[permission]]
+identifier = "deny-read-temperatures"
+description = "Denies the read_temperatures command without any pre-configured scope."
+commands.deny = ["read_temperatures"]
