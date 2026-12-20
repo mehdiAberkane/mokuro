@@ -256,9 +256,8 @@ pub fn normalize_install_date(raw: &str) -> Option<String> {
         return None;
     }
 
-    // Déjà au format ISO YYYY-MM-DD
-    if s.len() >= 10 {
-        let candidate = &s[0..10];
+    // Déjà au format ISO YYYY-MM-DD (découpe sûre vis-à-vis des caractères multi-octets, MOK-29)
+    if let Some(candidate) = s.get(0..10) {
         let parts: Vec<&str> = candidate.split('-').collect();
         if parts.len() == 3
             && parts[0].len() == 4
@@ -437,6 +436,9 @@ mod tests {
         );
         assert_eq!(normalize_install_date("invalid"), None);
         assert_eq!(normalize_install_date("20269999"), None);
+        // Caractères multi-octets CJK à cheval sur l'octet 10 : ne doit jamais paniquer (MOK-29)
+        assert_eq!(normalize_install_date("2024年01月15日"), None);
+        assert_eq!(normalize_install_date("日本語テスト文字列"), None);
     }
 
     #[test]

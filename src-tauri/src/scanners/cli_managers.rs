@@ -6,6 +6,7 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
+use crate::fs_guard::{MAX_MANIFEST_READ_BYTES, read_bounded_string};
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
     normalize_path,
@@ -48,9 +49,9 @@ pub fn scan_scoop_apps_dir(apps_dir: &Path) -> Vec<InstalledItem> {
         };
 
         let manifest_path = target_dir.join("manifest.json");
-        let manifest_json: Option<Value> = fs::read_to_string(&manifest_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let manifest_json: Option<Value> =
+            read_bounded_string(&manifest_path, MAX_MANIFEST_READ_BYTES)
+                .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let version = manifest_json
             .as_ref()
@@ -153,7 +154,7 @@ pub fn scan_chocolatey_lib_dir(lib_dir: &Path) -> Vec<InstalledItem> {
 
         let nuspec_content = nuspec_path
             .as_deref()
-            .and_then(|p| fs::read_to_string(p).ok());
+            .and_then(|p| read_bounded_string(p, MAX_MANIFEST_READ_BYTES));
 
         let name = nuspec_content
             .as_deref()
@@ -203,7 +204,7 @@ pub fn scan_chocolatey_lib_dir(lib_dir: &Path) -> Vec<InstalledItem> {
 /// Scanne les binaires installés par Cargo via `<cargo_home>/.crates2.json`.
 pub fn scan_cargo_home(cargo_home: &Path) -> Vec<InstalledItem> {
     let crates_file = cargo_home.join(".crates2.json");
-    let Ok(content) = fs::read_to_string(&crates_file) else {
+    let Some(content) = read_bounded_string(&crates_file, MAX_MANIFEST_READ_BYTES) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<Value>(&content) else {
