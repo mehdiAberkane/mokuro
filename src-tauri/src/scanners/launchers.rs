@@ -6,6 +6,10 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
+use crate::fs_guard::{
+    MAX_MANIFEST_READ_BYTES, read_bounded, read_bounded_string, safe_join_relative,
+    trusted_local_path,
+};
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
     normalize_path,
@@ -96,12 +100,10 @@ pub fn parse_epic_manifest_item(
 
     let display_name = clean_opt_string(json.get("DisplayName").and_then(Value::as_str))?;
     let raw_loc = clean_opt_string(json.get("InstallLocation").and_then(Value::as_str))?;
-    let install_location = normalize_path(&raw_loc)?;
+    let trusted_loc = trusted_local_path(&raw_loc)?;
+    let install_location = trusted_loc.to_str().and_then(normalize_path)?;
 
-    if install_location.contains("..") {
-        return None;
-    }
-    if require_existing_dir && !Path::new(&install_location).is_dir() {
+    if require_existing_dir && !trusted_loc.is_dir() {
         return None;
     }
 
@@ -116,11 +118,8 @@ pub fn parse_epic_manifest_item(
     };
 
     let display_icon = clean_opt_string(json.get("LaunchExecutable").and_then(Value::as_str))
-        .filter(|rel| !rel.contains(".."))
-        .and_then(|rel| {
-            let full = Path::new(&install_location).join(rel);
-            full.to_str().and_then(normalize_path)
-        });
+        .and_then(|rel| safe_join_relative(Path::new(&install_location), &rel))
+        .and_then(|full| full.to_str().and_then(normalize_path));
 
     let drive = extract_drive(&install_location);
     let install_date = path_mtime_iso(Path::new(&install_location));
@@ -166,7 +165,7 @@ pub fn scan_epic_manifests_dir(
         if !is_item {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else {
+        let Some(content) = read_bounded_string(&path, MAX_MANIFEST_READ_BYTES) else {
             continue;
         };
         if let Some(mut parsed) = parse_epic_manifest_item(&content, require_existing_dir) {
@@ -210,8 +209,9 @@ pub fn parse_gog_game_record(raw: RawGogGame, require_existing_dir: bool) -> Opt
 
     let name = clean_opt_string(raw.game_name.as_deref())?;
     let loc_raw = clean_opt_string(raw.path.as_deref())?;
-    let install_location = normalize_path(&loc_raw)?;
-    if require_existing_dir && !Path::new(&install_location).is_dir() {
+    let trusted_loc = trusted_local_path(&loc_raw)?;
+    let install_location = trusted_loc.to_str().and_then(normalize_path)?;
+    if require_existing_dir && !trusted_loc.is_dir() {
         return None;
     }
 
@@ -336,7 +336,7 @@ pub fn scan_xbox_games_dir(xbox_root: &Path) -> Vec<InstalledItem> {
             continue;
         };
 
-        let Ok(xml) = fs::read_to_string(&cfg_path) else {
+        let Some(xml) = read_bounded_string(&cfg_path, MAX_MANIFEST_READ_BYTES) else {
             continue;
         };
         if let Some(item) = parse_microsoft_game_config(&xml, &game_dir, &base_dir) {
@@ -385,10 +385,11 @@ fn scan_xbox_game_pass() -> Vec<InstalledItem> {
 
         let mut candidate_dirs = Vec::new();
         let gaming_root_file = drive_root.join(".GamingRoot");
-        if let Ok(bytes) = fs::read(&gaming_root_file)
+        if let Some(bytes) = read_bounded(&gaming_root_file, 64 * 1024)
             && let Some(folder_name) = parse_gaming_root_bytes(&bytes)
+            && let Some(joined) = safe_join_relative(&drive_root, &folder_name)
         {
-            candidate_dirs.push(drive_root.join(folder_name));
+            candidate_dirs.push(joined);
         }
         candidate_dirs.push(drive_root.join("XboxGames"));
 
@@ -414,7 +415,7 @@ fn scan_xbox_game_pass() -> Vec<InstalledItem> {
 
 fn scan_riot_client() -> Vec<InstalledItem> {
     let installs_path = PathBuf::from("C:\\ProgramData\\Riot Games\\RiotClientInstalls.json");
-    let Ok(content) = fs::read_to_string(&installs_path) else {
+    let Some(content) = read_bounded_string(&installs_path, MAX_MANIFEST_READ_BYTES) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<Value>(&content) else {
@@ -424,10 +425,12 @@ fn scan_riot_client() -> Vec<InstalledItem> {
     let mut items = Vec::new();
     if let Some(associated) = json.get("associated_client").and_then(Value::as_object) {
         for raw_game_dir in associated.keys() {
-            let Some(loc) = normalize_path(raw_game_dir) else {
+            let Some(path) = trusted_local_path(raw_game_dir) else {
                 continue;
             };
-            let path = PathBuf::from(&loc);
+            let Some(loc) = path.to_str().and_then(normalize_path) else {
+                continue;
+            };
             if !path.is_dir() {
                 continue;
             }

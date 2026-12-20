@@ -2,6 +2,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::fs_guard::{
+    MAX_MANIFEST_READ_BYTES, read_bounded_string, safe_join_relative, trusted_local_path,
+};
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
     normalize_path,
@@ -173,12 +176,8 @@ pub fn parse_app_manifest_acf(content: &str, steamapps_dir: &Path) -> Option<Ins
     let name = name?;
     let install_dir = install_dir?;
 
-    // Sécurité : éviter tout segment de traversée dans installdir
-    if install_dir.contains("..") {
-        return None;
-    }
-
-    let full_path = steamapps_dir.join("common").join(&install_dir);
+    // Sécurité : `installdir` doit rester strictement relatif sous `steamapps/common` (MOK-29)
+    let full_path = safe_join_relative(&steamapps_dir.join("common"), &install_dir)?;
     let install_location = full_path.to_str().and_then(normalize_path);
     let drive = install_location.as_deref().and_then(extract_drive);
 
@@ -221,7 +220,9 @@ pub fn detect_steam_root_paths() -> Vec<PathBuf> {
     let mut seen = HashSet::new();
 
     let mut push_if_new = |raw: &str| {
-        if let Some(norm) = normalize_path(raw) {
+        if let Some(path) = trusted_local_path(raw)
+            && let Some(norm) = path.to_str().and_then(normalize_path)
+        {
             let lower = norm.to_ascii_lowercase();
             let path = PathBuf::from(&norm);
             if path.is_dir() && seen.insert(lower) {
@@ -288,9 +289,11 @@ pub fn scan_steam_from_roots(steam_roots: &[PathBuf]) -> Vec<InstalledItem> {
         add_library(root.clone());
 
         for vdf_path in vdf_candidates {
-            if let Ok(content) = fs::read_to_string(&vdf_path) {
+            if let Some(content) = read_bounded_string(&vdf_path, MAX_MANIFEST_READ_BYTES) {
                 for folder in parse_library_folders_vdf(&content) {
-                    add_library(PathBuf::from(folder));
+                    if let Some(trusted) = trusted_local_path(&folder) {
+                        add_library(trusted);
+                    }
                 }
             }
         }
@@ -315,7 +318,7 @@ pub fn scan_steam_from_roots(steam_roots: &[PathBuf]) -> Vec<InstalledItem> {
                 continue;
             }
 
-            let Ok(content) = fs::read_to_string(entry.path()) else {
+            let Some(content) = read_bounded_string(&entry.path(), MAX_MANIFEST_READ_BYTES) else {
                 continue;
             };
 
@@ -433,5 +436,16 @@ mod tests {
 }
 "#;
         assert!(parse_app_manifest_acf(redist, steamapps).is_none());
+
+        // `installdir` absolu refusé (MOK-29)
+        let absolute_escape = r#"
+"AppState"
+{
+    "appid"      "123456"
+    "name"       "Escape"
+    "installdir" "C:\Windows\System32"
+}
+"#;
+        assert!(parse_app_manifest_acf(absolute_escape, steamapps).is_none());
     }
 }

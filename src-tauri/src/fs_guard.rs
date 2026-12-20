@@ -3,8 +3,12 @@
 //! - détection sans ouverture de fichier des Reparse Points (anti-boucles jonctions NTFS) et des fichiers Cloud OneDrive/iCloud ;
 //! - calcul de la taille réellement allouée sur disque (`GetCompressedFileSizeW`) pour les fichiers compressés NTFS / sparse.
 
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+/// Plafond par défaut (2 Mo) pour la lecture de manifestes / fichiers de configuration tiers (MOK-29).
+pub const MAX_MANIFEST_READ_BYTES: u64 = 2 * 1024 * 1024;
 
 pub const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0000_0200;
 pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -320,6 +324,108 @@ pub fn allocated_file_size_bytes(_path: &Path, meta: &fs::Metadata) -> u64 {
     meta.len()
 }
 
+/// Lit un fichier local en plafonnant strictement sa taille à `max_bytes` et en refusant
+/// les liens symboliques, jonctions NTFS et placeholders Cloud (MOK-29).
+pub fn read_bounded(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || should_skip_entry_metadata(&meta) || meta.len() > max_bytes {
+        return None;
+    }
+
+    let file = File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(meta.len().min(64 * 1024) as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if (buf.len() as u64) > max_bytes {
+        return None;
+    }
+    Some(buf)
+}
+
+/// Lit un fichier texte UTF-8 en plafonnant strictement sa taille à `max_bytes` (MOK-29).
+pub fn read_bounded_string(path: &Path, max_bytes: u64) -> Option<String> {
+    let bytes = read_bounded(path, max_bytes)?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Vérifie qu'un chemin issu d'un manifeste ou du Registre est un chemin local absolu
+/// sans traversée `..` ni préfixe réseau UNC (`\\hôte\partage`) avant tout accès disque (MOK-29).
+pub fn trusted_local_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+
+    // Rejeter explicitement tout chemin réseau UNC (`\\...`, `//...`, `\\?\UNC\...`)
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        let rest = trimmed.strip_prefix("\\\\?\\")?;
+        if rest.to_ascii_lowercase().starts_with("unc\\") {
+            return None;
+        }
+        return trusted_local_path(rest);
+    }
+
+    let normalized = trimmed.replace('/', "\\");
+    if normalized.split('\\').any(|seg| seg == "..") {
+        return None;
+    }
+
+    let bytes = normalized.as_bytes();
+    let has_drive =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+
+    #[cfg(windows)]
+    {
+        if !has_drive {
+            return None;
+        }
+        Some(PathBuf::from(normalized))
+    }
+
+    #[cfg(not(windows))]
+    {
+        if has_drive {
+            return Some(PathBuf::from(normalized));
+        }
+        if !trimmed.starts_with('/') || trimmed.split('/').any(|seg| seg == "..") {
+            return None;
+        }
+        Some(PathBuf::from(trimmed))
+    }
+}
+
+/// Joint un sous-chemin strictement relatif `rel` à `base` en refusant tout préfixe absolu
+/// (`C:\...`, `\...`, `/...`) ou segment parent (`..`) qui remplacerait `base` (MOK-29).
+pub fn safe_join_relative(base: &Path, rel: &str) -> Option<PathBuf> {
+    let trimmed = rel.trim().trim_matches('"').trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    if trimmed.starts_with('\\') || trimmed.starts_with('/') {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return None;
+    }
+
+    let rel_path = Path::new(trimmed);
+    let mut has_normal = false;
+    for comp in rel_path.components() {
+        match comp {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if !has_normal {
+        return None;
+    }
+
+    Some(base.join(rel_path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,5 +590,44 @@ mod tests {
         assert!(is_compressed_or_sparse_attr(FILE_ATTRIBUTE_COMPRESSED));
         assert!(is_compressed_or_sparse_attr(FILE_ATTRIBUTE_SPARSE_FILE));
         assert!(!is_compressed_or_sparse_attr(FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+
+    #[test]
+    fn read_bounded_rejects_oversized_files_and_reads_small_ones() {
+        let dir = std::env::temp_dir().join(format!(
+            "mokuro_bounded_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("small.txt");
+        fs::write(&small, "bonjour").unwrap();
+        assert_eq!(read_bounded_string(&small, 64).as_deref(), Some("bonjour"));
+
+        let big = dir.join("big.bin");
+        fs::write(&big, vec![b'a'; 128]).unwrap();
+        assert!(read_bounded(&big, 64).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trusted_local_path_and_safe_join_reject_unc_and_absolute_escapes() {
+        assert!(trusted_local_path("\\\\attacker\\share\\game").is_none());
+        assert!(trusted_local_path("//attacker/share/game").is_none());
+        assert!(trusted_local_path("\\\\?\\UNC\\server\\share\\game").is_none());
+        assert!(trusted_local_path("C:\\Games\\..\\Windows").is_none());
+        assert!(trusted_local_path("relative\\path").is_none());
+        #[cfg(windows)]
+        assert!(trusted_local_path("C:\\Program Files\\Game").is_some());
+
+        let base = Path::new("C:\\Steam\\steamapps\\common");
+        assert!(safe_join_relative(base, "Cyberpunk 2077").is_some());
+        assert!(safe_join_relative(base, "C:\\Windows\\System32").is_none());
+        assert!(safe_join_relative(base, "\\Windows\\System32").is_none());
+        assert!(safe_join_relative(base, "/etc/passwd").is_none());
+        assert!(safe_join_relative(base, "..\\..\\Windows").is_none());
     }
 }

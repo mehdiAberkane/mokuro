@@ -464,8 +464,8 @@ pub fn enrich_items_with_usage(
             if let Some(&ts) = signals.exe_paths.get(&exe_lower) {
                 best_ts = Some(best_ts.map_or(ts, |cur| cur.max(ts)));
             }
-            if exe_lower.len() > 2
-                && let Some(&ts) = signals.volume_suffixes.get(&exe_lower[2..])
+            if let Some(suffix) = exe_lower.get(2..)
+                && let Some(&ts) = signals.volume_suffixes.get(suffix)
             {
                 best_ts = Some(best_ts.map_or(ts, |cur| cur.max(ts)));
             }
@@ -481,8 +481,7 @@ pub fn enrich_items_with_usage(
                     best_ts = Some(best_ts.map_or(ts, |cur| cur.max(ts)));
                 }
             }
-            if dir_prefix.len() > 2 {
-                let vol_prefix = &dir_prefix[2..];
+            if let Some(vol_prefix) = dir_prefix.get(2..) {
                 for &(suffix, ts) in &bam_entries {
                     if suffix.starts_with(vol_prefix) {
                         best_ts = Some(best_ts.map_or(ts, |cur| cur.max(ts)));

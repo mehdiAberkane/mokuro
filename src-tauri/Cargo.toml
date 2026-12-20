@@ -52,7 +52,8 @@ windows-sys = { version = "0.101", features = [
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# `unwind` permet à `catch_unwind` d'isoler un fournisseur de scan en erreur sans fermer l'app (MOK-29).
+panic = "unwind"
 strip = true
 
 # En développement, les dépendances sont compilées optimisées : le scan reste représentatif

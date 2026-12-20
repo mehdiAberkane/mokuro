@@ -7,9 +7,10 @@
 #[cfg(windows)]
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::fs_guard::{MAX_MANIFEST_READ_BYTES, read_bounded_string, trusted_local_path};
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
     normalize_path,
@@ -272,7 +273,7 @@ struct AppxManifestMeta {
 
 fn read_appx_manifest_meta(root_dir: &Path) -> AppxManifestMeta {
     let manifest_path = root_dir.join("AppxManifest.xml");
-    let Ok(xml) = fs::read_to_string(&manifest_path) else {
+    let Some(xml) = read_bounded_string(&manifest_path, MAX_MANIFEST_READ_BYTES) else {
         return AppxManifestMeta::default();
     };
 
@@ -306,9 +307,15 @@ pub fn parse_appx_package(raw: RawAppxPackage) -> Option<InstalledItem> {
         return None;
     }
 
-    let install_location = raw.package_root_folder.as_deref().and_then(normalize_path);
+    let root_path = raw
+        .package_root_folder
+        .as_deref()
+        .and_then(trusted_local_path);
+    let install_location = root_path
+        .as_deref()
+        .and_then(|p| p.to_str())
+        .and_then(normalize_path);
 
-    let root_path = install_location.as_deref().map(PathBuf::from);
     let manifest = root_path
         .as_deref()
         .map(read_appx_manifest_meta)
