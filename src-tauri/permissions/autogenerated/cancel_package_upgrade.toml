@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-package-upgrade"
+description = "Enables the cancel_package_upgrade command without any pre-configured scope."
+commands.allow = ["cancel_package_upgrade"]
+
+[[permission]]
+identifier = "deny-cancel-package-upgrade"
+description = "Denies the cancel_package_upgrade command without any pre-configured scope."
+commands.deny = ["cancel_package_upgrade"]

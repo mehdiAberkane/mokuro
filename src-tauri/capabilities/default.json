@@ -32,6 +32,7 @@
     "allow-measure-item-size-full",
     "allow-check-package-updates",
     "allow-upgrade-package",
+    "allow-cancel-package-upgrade",
     "allow-discover-installed-packages",
     "allow-list-scan-history",
     "allow-get-scan-history-snapshot"

@@ -115,8 +115,18 @@ export async function checkPackageUpdates(): Promise<PackageUpdatesReport> {
   return invoke<PackageUpdatesReport>("check_package_updates");
 }
 
-export async function upgradePackage(packageId: string): Promise<PackageUpgradeResult> {
-  return invoke<PackageUpgradeResult>("upgrade_package", { packageId });
+export async function upgradePackage(
+  packageId: string,
+  acceptAgreements = false,
+): Promise<PackageUpgradeResult> {
+  return invoke<PackageUpgradeResult>("upgrade_package", {
+    packageId,
+    acceptAgreements,
+  });
+}
+
+export async function cancelPackageUpgrade(): Promise<void> {
+  return invoke<void>("cancel_package_upgrade");
 }
 
 export async function discoverInstalledPackages(): Promise<PackageDiscoveryReport> {

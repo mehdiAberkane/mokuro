@@ -24,6 +24,7 @@ fn main() {
         "measure_item_size_full",
         "check_package_updates",
         "upgrade_package",
+        "cancel_package_upgrade",
         "discover_installed_packages",
         "list_scan_history",
         "get_scan_history_snapshot",

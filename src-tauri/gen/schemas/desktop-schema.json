@@ -201,6 +201,12 @@
           "markdownDescription": "Enables the cancel_orphan_scan command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_package_upgrade command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-package-upgrade",
+          "markdownDescription": "Enables the cancel_package_upgrade command without any pre-configured scope."
+        },
+        {
           "description": "Enables the check_package_updates command without any pre-configured scope.",
           "type": "string",
           "const": "allow-check-package-updates",
@@ -361,6 +367,12 @@
           "type": "string",
           "const": "deny-cancel-orphan-scan",
           "markdownDescription": "Denies the cancel_orphan_scan command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_package_upgrade command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-package-upgrade",
+          "markdownDescription": "Denies the cancel_package_upgrade command without any pre-configured scope."
         },
         {
           "description": "Denies the check_package_updates command without any pre-configured scope.",

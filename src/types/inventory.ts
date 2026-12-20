@@ -170,6 +170,7 @@ export interface PackageUpdatesReport {
   manager: PackageManagerKind;
   managerAvailable: boolean;
   updates: PackageUpdate[];
+  skippedCount?: number;
   checkedAtMs: number;
   error: string | null;
 }

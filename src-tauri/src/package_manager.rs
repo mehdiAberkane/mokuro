@@ -4,13 +4,15 @@
 //! passent par ce trait ; chaque rapport indique le gestionnaire qui l'a produit (`manager`).
 //! Implémentations : `Winget` (Windows) et `Homebrew` (macOS, `homebrew.rs`).
 
+use std::sync::atomic::AtomicBool;
+
 use serde::Serialize;
 
 use crate::models::InstalledItem;
 use crate::reinstall_pack::{PackageDiscoveryReport, run_winget_export_discovery};
 use crate::security_updates::{
     PackageUpdatesReport, PackageUpgradeResult, is_valid_winget_id, run_winget_package_upgrade,
-    run_winget_updates_check,
+    run_winget_package_upgrade_with_options, run_winget_updates_check,
 };
 
 /// Gestionnaire de paquets, sérialisé en minuscules (`"winget"`, `"homebrew"`).
@@ -30,6 +32,15 @@ pub trait PackageManager: Send + Sync {
     fn check_updates(&self, installed: &[InstalledItem]) -> PackageUpdatesReport;
     /// Met à jour un paquet déjà validé contre le dernier rapport.
     fn upgrade(&self, package_id: &str) -> Result<PackageUpgradeResult, String>;
+    /// Met à jour un paquet avec acceptation explicite des accords et annulation (MOK-34).
+    fn upgrade_with_options(
+        &self,
+        package_id: &str,
+        _accept_agreements: bool,
+        _cancel: &AtomicBool,
+    ) -> Result<PackageUpgradeResult, String> {
+        self.upgrade(package_id)
+    }
     /// Liste les paquets installés (pour le pack de réinstallation).
     fn discover_installed(&self, installed: &[InstalledItem]) -> PackageDiscoveryReport;
 }
@@ -55,6 +66,18 @@ impl PackageManager for Winget {
             return Err(format!("Identifiant de paquet refusé : {package_id}"));
         }
         run_winget_package_upgrade(package_id)
+    }
+
+    fn upgrade_with_options(
+        &self,
+        package_id: &str,
+        accept_agreements: bool,
+        cancel: &AtomicBool,
+    ) -> Result<PackageUpgradeResult, String> {
+        if !self.is_valid_package_id(package_id) {
+            return Err(format!("Identifiant de paquet refusé : {package_id}"));
+        }
+        run_winget_package_upgrade_with_options(package_id, accept_agreements, cancel)
     }
 
     fn discover_installed(&self, installed: &[InstalledItem]) -> PackageDiscoveryReport {

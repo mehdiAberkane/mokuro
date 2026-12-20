@@ -343,6 +343,7 @@ fn unavailable_updates_report() -> PackageUpdatesReport {
         manager: PackageManagerKind::Homebrew,
         manager_available: false,
         updates: Vec::new(),
+        skipped_count: 0,
         checked_at_ms: now_ms(),
         error: None,
     }
@@ -372,6 +373,7 @@ impl PackageManager for Homebrew {
                 manager: PackageManagerKind::Homebrew,
                 manager_available: true,
                 updates,
+                skipped_count: 0,
                 checked_at_ms,
                 error: None,
             },
@@ -379,6 +381,7 @@ impl PackageManager for Homebrew {
                 manager: PackageManagerKind::Homebrew,
                 manager_available: true,
                 updates: Vec::new(),
+                skipped_count: 0,
                 checked_at_ms,
                 error: Some(err),
             },

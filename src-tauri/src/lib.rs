@@ -115,6 +115,9 @@ struct OrphanScanCoordinator(ScanCoordinator);
 #[derive(Default)]
 struct FootprintScanCoordinator(ScanCoordinator);
 
+#[derive(Default)]
+struct PackageUpgradeCoordinator(ScanCoordinator);
+
 /// État autoritaire côté Rust indexant les éléments découverts par `ItemId` :
 /// les commandes IPC sensibles n'acceptent jamais de chemin ou commande libre du frontend.
 #[derive(Default)]
@@ -705,22 +708,32 @@ async fn check_package_updates(
 #[tauri::command]
 async fn upgrade_package(
     package_id: String,
+    accept_agreements: Option<bool>,
     package_store: State<'_, PackageUpdateStore>,
+    coordinator: State<'_, PackageUpgradeCoordinator>,
 ) -> Result<PackageUpgradeResult, String> {
     if !package_store.contains(&package_id) {
         return Err("Paquet inconnu dans le dernier scan (relancez une vérification).".to_string());
     }
 
     let pkg_clone = package_id.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || system_package_manager().upgrade(&pkg_clone))
-            .await
-            .map_err(|err| format!("Échec de la mise à jour du paquet : {err}"))??;
+    let accept = accept_agreements.unwrap_or(false);
+    let cancel = coordinator.0.start_new_generation();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        system_package_manager().upgrade_with_options(&pkg_clone, accept, &cancel)
+    })
+    .await
+    .map_err(|err| format!("Échec de la mise à jour du paquet : {err}"))??;
 
     if result.success {
         package_store.remove(&package_id);
     }
     Ok(result)
+}
+
+#[tauri::command]
+fn cancel_package_upgrade(coordinator: State<'_, PackageUpgradeCoordinator>) {
+    coordinator.0.cancel_active();
 }
 
 #[tauri::command]
@@ -1266,6 +1279,7 @@ pub fn run() {
         .manage(ScanCoordinator::default())
         .manage(OrphanScanCoordinator::default())
         .manage(FootprintScanCoordinator::default())
+        .manage(PackageUpgradeCoordinator::default())
         .manage(InventoryStore::default())
         .manage(OrphanStore::default())
         .manage(PackageUpdateStore::default())
@@ -1303,6 +1317,7 @@ pub fn run() {
             measure_item_size_full,
             check_package_updates,
             upgrade_package,
+            cancel_package_upgrade,
             discover_installed_packages,
             get_cached_inventory,
             scan_installed_programs,
