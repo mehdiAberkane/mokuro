@@ -154,6 +154,87 @@ pub struct UninstallFinishedEvent {
     pub exit_code: Option<i32>,
 }
 
+/// Décode les entités XML courantes (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#...;`, `&#x...;`)
+/// pour tous les lecteurs XML (manifestes AppX, Xbox, Chocolatey, tâches planifiées) (MOK-36).
+pub fn decode_xml_entities(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx + 1..];
+        let Some(semi_idx) = after_amp.find(';') else {
+            out.push_str(&rest[amp_idx..]);
+            return out;
+        };
+        let entity = &after_amp[..semi_idx];
+        let decoded: Option<char> = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            _ if entity.starts_with('#') => {
+                entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        if let Some(ch) = decoded {
+            out.push(ch);
+            rest = &after_amp[semi_idx + 1..];
+        } else {
+            out.push('&');
+            rest = after_amp;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Compare deux chaînes de version champ par champ en nombres (ex. `10.2` > `9.8`) (MOK-36).
+pub fn compare_version_numbers(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (Some(_), None) => Ordering::Greater,
+        (None, Some(_)) => Ordering::Less,
+        (Some(va), Some(vb)) => {
+            let mut pa = va.trim().trim_start_matches(['v', 'V']).split('.');
+            let mut pb = vb.trim().trim_start_matches(['v', 'V']).split('.');
+            loop {
+                match (pa.next(), pb.next()) {
+                    (None, None) => return Ordering::Equal,
+                    (sa, sb) => {
+                        let na = sa
+                            .and_then(|s| s.split('-').next())
+                            .and_then(|s| s.parse::<u64>().ok());
+                        let nb = sb
+                            .and_then(|s| s.split('-').next())
+                            .and_then(|s| s.parse::<u64>().ok());
+                        let ord = match (na, nb) {
+                            (Some(x), Some(y)) => x.cmp(&y),
+                            (Some(x), None) => x.cmp(&0),
+                            (None, Some(y)) => 0.cmp(&y),
+                            (None, None) => sa.unwrap_or("").cmp(sb.unwrap_or("")),
+                        };
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Normalise une chaîne optionnelle (trim, vide -> None).
 pub fn clean_opt_string(raw: Option<&str>) -> Option<String> {
     raw.map(|s| s.trim().trim_matches('\0').trim())
@@ -456,6 +537,26 @@ mod tests {
         assert_eq!(
             infer_dir_from_icon_or_cmd("C:\\Windows\\Installer\\{GUID}\\icon.ico"),
             None
+        );
+    }
+
+    #[test]
+    fn decodes_xml_entities_and_compares_versions_numerically() {
+        assert_eq!(
+            decode_xml_entities("Tom &amp; Jerry &#x2014; &quot;v1&quot; &#39;ok&#39;"),
+            "Tom & Jerry — \"v1\" 'ok'"
+        );
+        assert_eq!(
+            compare_version_numbers(Some("10.2.0.0"), Some("9.8.0.0")),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_numbers(Some("1.10"), Some("1.2")),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_numbers(Some("2.0.0"), Some("2.0")),
+            std::cmp::Ordering::Equal
         );
     }
 }

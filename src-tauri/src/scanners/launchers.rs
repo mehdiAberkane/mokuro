@@ -12,8 +12,8 @@ use crate::fs_guard::{
     MAX_MANIFEST_READ_BYTES, read_bounded_string, safe_join_relative, trusted_local_path,
 };
 use crate::models::{
-    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, extract_drive,
-    normalize_path,
+    InstalledItem, ItemKind, ItemSource, SizeSource, clean_opt_string, decode_xml_entities,
+    extract_drive, normalize_path,
 };
 use crate::scanners::steam::unix_secs_to_iso_date;
 
@@ -252,7 +252,8 @@ fn extract_xml_attr(xml: &str, tag_prefix: &str, attr_name: &str) -> Option<Stri
     let val_start = element.find(&pattern)? + pattern.len();
     let rest = &element[val_start..];
     let val_end = rest.find('"')?;
-    clean_opt_string(Some(&rest[..val_end]))
+    let decoded = decode_xml_entities(&rest[..val_end]);
+    clean_opt_string(Some(&decoded))
 }
 
 /// Parse un fichier `MicrosoftGame.config` d'un jeu Xbox / PC Game Pass.

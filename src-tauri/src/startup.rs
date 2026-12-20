@@ -21,7 +21,10 @@ use crate::fs_guard::is_safe_scannable_dir;
 #[cfg(windows)]
 use crate::fs_guard::should_skip_entry_metadata;
 use crate::icons::parse_display_icon_spec;
-use crate::models::{InstalledItem, StartupEntry, StartupImpact, clean_opt_string, normalize_path};
+use crate::models::{
+    InstalledItem, StartupEntry, StartupImpact, clean_opt_string, decode_xml_entities,
+    normalize_path,
+};
 
 /// Entrée brute de démarrage collectée avant croisement avec l'inventaire.
 #[derive(Debug, Clone)]
@@ -146,17 +149,51 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
     let start = xml.find(&open)? + open.len();
     let rest = &xml[start..];
     let end = rest.find(&close)?;
-    clean_opt_string(Some(&rest[..end]))
+    let decoded = decode_xml_entities(&rest[..end]);
+    clean_opt_string(Some(&decoded))
+}
+
+fn extract_xml_section_ci<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let lower = xml.to_ascii_lowercase();
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let open_pos = lower.find(&open)?;
+    let after_open = &lower[open_pos..];
+    let gt = after_open.find('>')?;
+    let content_start = open_pos + gt + 1;
+    let end_rel = lower[content_start..].find(&close)?;
+    Some(&xml[content_start..content_start + end_rel])
+}
+
+fn has_enabled_startup_trigger(xml: &str) -> Option<bool> {
+    let lower = xml.to_ascii_lowercase();
+    let mut found_any = false;
+    for tag in ["logontrigger", "boottrigger"] {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        let mut cursor = 0;
+        while let Some(rel) = lower[cursor..].find(&open) {
+            let start = cursor + rel;
+            found_any = true;
+            if let Some(end_rel) = lower[start..].find(&close) {
+                let block = &lower[start..start + end_rel];
+                if !block.contains("<enabled>false</enabled>") {
+                    return Some(true);
+                }
+                cursor = start + end_rel + close.len();
+            } else {
+                // Balise auto-fermante `<LogonTrigger />` : activée par défaut
+                return Some(true);
+            }
+        }
+    }
+    found_any.then_some(false)
 }
 
 /// Parse le XML d'une tâche planifiée Windows et retourne un `RawStartupSignal`
 /// uniquement si elle dispose d'un déclencheur `<LogonTrigger` ou `<BootTrigger`.
 pub fn parse_scheduled_task_xml(task_name: &str, xml: &str) -> Option<RawStartupSignal> {
-    let lower = xml.to_ascii_lowercase();
-    let has_startup_trigger = lower.contains("<logontrigger") || lower.contains("<boottrigger");
-    if !has_startup_trigger {
-        return None;
-    }
+    let trigger_enabled = has_enabled_startup_trigger(xml)?;
 
     let command_raw = extract_xml_tag(xml, "Command")?;
     let args_raw = extract_xml_tag(xml, "Arguments");
@@ -165,7 +202,11 @@ pub fn parse_scheduled_task_xml(task_name: &str, xml: &str) -> Option<RawStartup
         None => command_raw.clone(),
     };
 
-    let enabled = !lower.contains("<enabled>false</enabled>");
+    // Lire `<Enabled>` au niveau `<Settings>` (et pas sur un trigger annexe désactivé, MOK-36).
+    let settings_enabled = extract_xml_section_ci(xml, "settings")
+        .map(|s| !s.to_ascii_lowercase().contains("<enabled>false</enabled>"))
+        .unwrap_or(true);
+    let enabled = settings_enabled && trigger_enabled;
     let executable_path = extract_command_executable(&command_raw);
 
     Some(RawStartupSignal {
@@ -396,7 +437,7 @@ fn collect_startup_folder_signals(signals: &mut Vec<RawStartupSignal>) {
 
 #[cfg(windows)]
 fn collect_scheduled_tasks_signals(signals: &mut Vec<RawStartupSignal>) {
-    let tasks_root = PathBuf::from("C:\\Windows\\System32\\Tasks");
+    let tasks_root = PathBuf::from(format!("{}\\Tasks", crate::actions::system_dir()));
     if !tasks_root.is_dir() {
         return;
     }
@@ -656,5 +697,32 @@ mod tests {
         assert_eq!(items[0].startup_entries.len(), 1);
         assert_eq!(items[1].startup_impact, StartupImpact::Disabled);
         assert_eq!(items[1].startup_entries.len(), 1);
+    }
+
+    #[test]
+    fn scheduled_task_reads_enabled_from_settings_and_decodes_xml_entities() {
+        let xml = r#"
+<Task>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+    <TimeTrigger><Enabled>false</Enabled></TimeTrigger>
+  </Triggers>
+  <Settings>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions>
+    <Exec>
+      <Command>"C:\Program Files\R&amp;D Tools\agent.exe"</Command>
+      <Arguments>--flag=&quot;ok&quot;</Arguments>
+    </Exec>
+  </Actions>
+</Task>"#;
+
+        let signal = parse_scheduled_task_xml("R&D Agent", xml).expect("parsed");
+        assert!(signal.enabled);
+        assert_eq!(
+            signal.command,
+            "\"C:\\Program Files\\R&D Tools\\agent.exe\" --flag=\"ok\""
+        );
     }
 }

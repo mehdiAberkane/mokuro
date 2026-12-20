@@ -53,7 +53,7 @@ fn windows_dir() -> &'static str {
 }
 
 /// Dossier système réel (`GetSystemDirectoryW`, en général `…\System32`).
-fn system_dir() -> &'static str {
+pub(crate) fn system_dir() -> &'static str {
     static DIR: OnceLock<String> = OnceLock::new();
     DIR.get_or_init(|| {
         #[cfg(windows)]
