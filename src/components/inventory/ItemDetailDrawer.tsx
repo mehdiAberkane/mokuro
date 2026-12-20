@@ -243,6 +243,7 @@ export function ItemDetailDrawer({
 
   const handleConfirmUninstall = async () => {
     if (!uninstallPlan) return;
+    const isAppx = uninstallPlan.method === "appx";
     setActionBusy(true);
     setActionError(null);
     try {
@@ -250,12 +251,29 @@ export function ItemDetailDrawer({
       setInspected(null);
       onUninstallStarted?.(item);
       setActionSuccess(
-        "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
+        isAppx
+          ? "Application Microsoft Store désinstallée. La liste s'actualise automatiquement."
+          : "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const uninstallUnavailableReason = (): string => {
+    switch (item.source) {
+      case "ms_store":
+        return "Application système ou protégée par Windows : désinstallation non proposée ici.";
+      case "portable":
+        return "Logiciel portable sans désinstalleur Windows : ouvrez le dossier pour le supprimer manuellement.";
+      case "scoop":
+      case "chocolatey":
+      case "cargo":
+        return "Outil installé via un gestionnaire CLI sans désinstalleur Windows standard.";
+      default:
+        return "Aucun désinstalleur pris en charge détecté pour cet élément.";
     }
   };
 
@@ -359,6 +377,13 @@ export function ItemDetailDrawer({
             ) : null}
           </div>
 
+          {!item.uninstallString ? (
+            <p className="flex items-start gap-2 rounded-xl border border-zinc-800/80 bg-surface-950/60 px-3.5 py-2.5 text-xs text-zinc-400">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              <span>{uninstallUnavailableReason()}</span>
+            </p>
+          ) : null}
+
           {actionError ? (
             <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
@@ -410,15 +435,23 @@ export function ItemDetailDrawer({
 
               <div className="space-y-2 text-xs">
                 <div>
-                  <p className="text-amber-200/75">Binaire exécuté</p>
+                  <p className="text-amber-200/75">
+                    {uninstallPlan.method === "appx"
+                      ? "Méthode de désinstallation"
+                      : "Binaire exécuté"}
+                  </p>
                   <p className="mt-0.5 break-all rounded-lg border border-zinc-800/80 bg-surface-950/80 px-2.5 py-1.5 font-mono text-zinc-100">
-                    {displayText(uninstallPlan.executable)}
+                    {uninstallPlan.method === "appx"
+                      ? "Microsoft Store (Windows PackageManager)"
+                      : displayText(uninstallPlan.executable)}
                   </p>
                 </div>
 
                 <div>
                   <p className="text-amber-200/75">
-                    Arguments ({uninstallPlan.args.length})
+                    {uninstallPlan.method === "appx"
+                      ? "Paquet Windows (PackageFullName)"
+                      : `Arguments (${uninstallPlan.args.length})`}
                   </p>
                   {uninstallPlan.args.length === 0 ? (
                     <p className="mt-0.5 text-zinc-400 italic">Aucun argument</p>
@@ -439,15 +472,17 @@ export function ItemDetailDrawer({
                 <div>
                   <p className="text-amber-200/75">Éditeur du désinstalleur</p>
                   <p className="mt-0.5 text-zinc-200">
-                    {uninstallPlan.signatureStatus === null
-                      ? "Windows Installer (programme de Windows)"
-                      : uninstallPlan.signatureStatus === "valid"
-                        ? `Signé par ${uninstallPlan.signer ?? "un éditeur sans nom"}`
-                        : uninstallPlan.signatureStatus === "unavailable"
-                          ? "Signature non vérifiable"
-                          : uninstallPlan.signatureStatus === "unsigned"
-                            ? "Non signé"
-                            : "Signature invalide"}
+                    {uninstallPlan.method === "appx"
+                      ? "Windows AppX (API native Microsoft)"
+                      : uninstallPlan.signatureStatus === null
+                        ? "Windows Installer (programme de Windows)"
+                        : uninstallPlan.signatureStatus === "valid"
+                          ? `Signé par ${uninstallPlan.signer ?? "un éditeur sans nom"}`
+                          : uninstallPlan.signatureStatus === "unavailable"
+                            ? "Signature non vérifiable"
+                            : uninstallPlan.signatureStatus === "unsigned"
+                              ? "Non signé"
+                              : "Signature invalide"}
                   </p>
                 </div>
 
@@ -478,7 +513,7 @@ export function ItemDetailDrawer({
                   onClick={() => void handleConfirmUninstall()}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Confirmer et lancer</span>
+                  <span>{actionBusy ? "Désinstallation…" : "Confirmer et lancer"}</span>
                 </Button>
                 <Button
                   variant="secondary"
