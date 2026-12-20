@@ -24,7 +24,7 @@ export type ItemSource =
   | "other";
 
 /** Façon dont un élément est désinstallé (`trash` et `brew` : portage macOS). */
-export type UninstallMethod = "msiexec" | "steam_uri" | "executable" | "trash" | "brew";
+export type UninstallMethod = "msiexec" | "steam_uri" | "executable" | "appx" | "trash" | "brew";
 
 export interface MokuroSettings {
   customPortableDirs: string[];

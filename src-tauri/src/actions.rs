@@ -18,7 +18,11 @@ use std::sync::OnceLock;
 use serde::Serialize;
 
 use crate::fs_guard::should_skip_entry_metadata;
-use crate::models::{InstalledItem, normalize_path};
+use crate::models::{InstalledItem, ItemSource, normalize_path};
+use crate::scanners::ms_store::{
+    APPX_UNINSTALL_PREFIX, is_protected_appx_package, is_valid_appx_package_full_name,
+    parse_package_full_name,
+};
 use crate::security_updates::SignatureStatus;
 
 /// Valeurs par défaut, utilisées seulement si l'API Windows ne répond pas (et hors Windows).
@@ -127,6 +131,7 @@ pub enum UninstallMethod {
     Msiexec,
     SteamUri,
     Executable,
+    Appx,
     Trash,
     Brew,
 }
@@ -206,6 +211,25 @@ impl UninstallPlan {
             method,
             is_msiexec,
             is_steam_uri,
+            token,
+            signature_status: None,
+            signer: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn new_appx(item: &InstalledItem, package_full_name: String) -> Self {
+        let executable = "Windows.Management.Deployment.PackageManager".to_string();
+        let args = vec![package_full_name];
+        let working_dir = system_dir().to_string();
+        let token = plan_token(&item.id, &executable, &args, &working_dir);
+        Self {
+            executable,
+            args,
+            working_dir,
+            method: UninstallMethod::Appx,
+            is_msiexec: false,
+            is_steam_uri: false,
             token,
             signature_status: None,
             signer: None,
@@ -551,6 +575,23 @@ fn resolve_steam_executable() -> Option<PathBuf> {
     None
 }
 
+#[cfg(windows)]
+fn appx_package_exists_in_registry(package_full_name: &str) -> bool {
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let path = format!(
+        "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages\\{package_full_name}"
+    );
+    hkcu.open_subkey_with_flags(&path, KEY_READ).is_ok()
+}
+
+#[cfg(not(windows))]
+fn appx_package_exists_in_registry(_package_full_name: &str) -> bool {
+    false
+}
+
 /// Analyse et valide la `UninstallString` d'un `InstalledItem` selon la politique zéro-confiance.
 /// `verify_fs` permet de désactiver la vérification d'existence sur disque dans les tests unitaires
 /// sur chemins fictifs, tout en restant strictement `true` en production.
@@ -564,6 +605,44 @@ pub fn build_uninstall_plan(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Ce programme ne dispose pas de commande de désinstallation.".to_string())?;
+
+    // Cas 0 : paquet Microsoft Store (AppX/MSIX) désinstallé via l'API native WinRT PackageManager
+    if let Some(full_name) = raw.strip_prefix(APPX_UNINSTALL_PREFIX) {
+        let full_name = full_name.trim();
+        if item.source != ItemSource::MsStore {
+            return Err(
+                "Incohérence : la désinstallation AppX est réservée aux applications Microsoft Store."
+                    .to_string(),
+            );
+        }
+        if !is_valid_appx_package_full_name(full_name) {
+            return Err(
+                "Identifiant de paquet Microsoft Store (PackageFullName) invalide.".to_string(),
+            );
+        }
+        let (pkg_name, _) = parse_package_full_name(full_name)
+            .ok_or_else(|| "Impossible de lire le nom du paquet Microsoft Store.".to_string())?;
+        let pkg_name_lower = pkg_name.to_ascii_lowercase();
+        if item.id != format!("msstore:{pkg_name_lower}") {
+            return Err(
+                "Incohérence entre le PackageFullName et l'identifiant de l'application Microsoft Store."
+                    .to_string(),
+            );
+        }
+        if is_protected_appx_package(&pkg_name_lower) {
+            return Err(
+                "Désinstallation refusée : ce paquet Microsoft Store est protégé ou requis par Windows."
+                    .to_string(),
+            );
+        }
+        if verify_fs && !appx_package_exists_in_registry(full_name) {
+            return Err(
+                "Ce paquet Microsoft Store ne semble plus installé pour votre compte Windows."
+                    .to_string(),
+            );
+        }
+        return Ok(UninstallPlan::new_appx(item, full_name.to_string()));
+    }
 
     // Cas 1 : URI Steam stricte `steam://uninstall/<app_id>`
     if let Some(id_str) = raw.strip_prefix("steam://uninstall/") {
@@ -804,7 +883,10 @@ pub fn open_item_directory(_item: &InstalledItem) -> Result<(), String> {
 /// post-sortie (cas classique des désinstalleurs NSIS / Inno Setup qui se copient dans `%TEMP%`
 /// et rendent immédiatement la main au processus appelant).
 pub fn should_watch_post_exit_cleanup(plan: &UninstallPlan, elapsed_ms: u128) -> bool {
-    !plan.is_steam_uri && !plan.is_msiexec && elapsed_ms < 3_000
+    !plan.is_steam_uri
+        && !plan.is_msiexec
+        && plan.method != UninstallMethod::Appx
+        && elapsed_ms < 3_000
 }
 
 /// Met un argument entre guillemets selon les règles de `CommandLineToArgvW`, pour que le
@@ -837,9 +919,11 @@ pub fn quote_windows_arg(arg: &str) -> String {
 }
 
 /// Désinstalleur lancé, dont on peut attendre la fin.
-pub struct RunningUninstaller {
+pub enum RunningUninstaller {
     #[cfg(windows)]
-    process: windows_sys::Win32::Foundation::HANDLE,
+    Process(windows_sys::Win32::Foundation::HANDLE),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Completed(Option<i32>),
 }
 
 // SAFETY: un handle de processus Windows peut être utilisé depuis n'importe quel thread.
@@ -849,28 +933,88 @@ impl RunningUninstaller {
     /// Attend la fin du désinstalleur et renvoie son code de sortie, si Windows le donne.
     #[cfg(windows)]
     pub fn wait(self) -> Option<i32> {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, INFINITE, WaitForSingleObject,
-        };
-        if self.process.is_null() {
-            return None;
+        match self {
+            Self::Completed(code) => code,
+            Self::Process(process) => {
+                use windows_sys::Win32::Foundation::CloseHandle;
+                use windows_sys::Win32::System::Threading::{
+                    GetExitCodeProcess, INFINITE, WaitForSingleObject,
+                };
+                if process.is_null() {
+                    return None;
+                }
+                let mut code: u32 = 0;
+                // SAFETY: `process` est un handle valide rendu par `ShellExecuteExW`, fermé une seule fois.
+                let ok = unsafe {
+                    WaitForSingleObject(process, INFINITE);
+                    let ok = GetExitCodeProcess(process, &mut code);
+                    CloseHandle(process);
+                    ok
+                };
+                (ok != 0).then_some(code as i32)
+            }
         }
-        let mut code: u32 = 0;
-        // SAFETY: `process` est un handle valide rendu par `ShellExecuteExW`, fermé une seule fois.
-        let ok = unsafe {
-            WaitForSingleObject(self.process, INFINITE);
-            let ok = GetExitCodeProcess(self.process, &mut code);
-            CloseHandle(self.process);
-            ok
-        };
-        (ok != 0).then_some(code as i32)
     }
 
     #[cfg(not(windows))]
     pub fn wait(self) -> Option<i32> {
-        None
+        match self {
+            Self::Completed(code) => code,
+        }
     }
+}
+
+/// Désinstalle un paquet AppX/MSIX pour l'utilisateur courant via l'API WinRT native
+/// `Windows.Management.Deployment.PackageManager::RemovePackageAsync`, sans jamais invoquer de shell.
+#[cfg(windows)]
+fn execute_appx_uninstall(package_full_name: &str) -> Result<RunningUninstaller, String> {
+    use windows::Management::Deployment::PackageManager;
+    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+    use windows::core::HSTRING;
+
+    if !is_valid_appx_package_full_name(package_full_name) {
+        return Err("Identifiant de paquet Microsoft Store invalide.".to_string());
+    }
+
+    // Initialiser le runtime WinRT sur ce thread worker (en tolérant un thread déjà initialisé).
+    // SAFETY: appel standard d'initialisation WinRT par thread, apparié avec `RoUninitialize`.
+    let init_res = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    let should_uninit = init_res.is_ok();
+    struct RoGuard(bool);
+    impl Drop for RoGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: `RoInitialize` a réussi sur ce thread.
+                unsafe { RoUninitialize() };
+            }
+        }
+    }
+    let _ro_guard = RoGuard(should_uninit);
+
+    let manager = PackageManager::new()
+        .map_err(|e| format!("Impossible d'initialiser Windows PackageManager : {e}"))?;
+    let async_op = manager
+        .RemovePackageAsync(&HSTRING::from(package_full_name))
+        .map_err(|e| format!("Impossible de démarrer la désinstallation Microsoft Store : {e}"))?;
+    let deployment_result = async_op
+        .join()
+        .map_err(|e| format!("La désinstallation Microsoft Store a échoué : {e}"))?;
+
+    let ext_err = deployment_result.ExtendedErrorCode().unwrap_or_default();
+    if ext_err.is_err() {
+        let error_text = deployment_result
+            .ErrorText()
+            .map(|h| h.to_string_lossy())
+            .unwrap_or_default();
+        let trimmed = error_text.trim();
+        return Err(if trimmed.is_empty() {
+            format!("Échec de la désinstallation Microsoft Store ({ext_err}).")
+        } else {
+            format!("Échec de la désinstallation Microsoft Store : {trimmed}")
+        });
+    }
+
+    Ok(RunningUninstaller::Completed(Some(0)))
 }
 
 /// Lance un `UninstallPlan` déjà validé, sans shell, avec le répertoire de travail verrouillé.
@@ -878,6 +1022,13 @@ impl RunningUninstaller {
 /// désinstalleur exige l'administrateur, là où `CreateProcess` échouait (erreur 740).
 #[cfg(windows)]
 pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<RunningUninstaller, String> {
+    if plan.method == UninstallMethod::Appx {
+        let full_name = plan.args.first().map(String::as_str).ok_or_else(|| {
+            "PackageFullName manquant dans le plan de désinstallation.".to_string()
+        })?;
+        return execute_appx_uninstall(full_name);
+    }
+
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{
@@ -921,9 +1072,7 @@ pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<RunningUninstaller
             format!("Impossible de lancer le désinstalleur : {err}")
         });
     }
-    Ok(RunningUninstaller {
-        process: info.hProcess,
-    })
+    Ok(RunningUninstaller::Process(info.hProcess))
 }
 
 #[cfg(not(windows))]
@@ -1211,5 +1360,55 @@ mod tests {
             "C:\\Program Files\\App\\u.exe",
             "C:\\Windows"
         ));
+    }
+
+    #[test]
+    fn builds_and_validates_appx_uninstall_plan() {
+        let mut item = sample_item(
+            "appx:NousResearchInc.HermesAgent_2026.8340.2061.0_x64__sznbd6dv1j3v4",
+            None,
+        );
+        item.id = "msstore:nousresearchinc.hermesagent".to_string();
+        item.source = ItemSource::MsStore;
+
+        let plan = build_uninstall_plan(&item, false).expect("valid appx plan");
+        assert_eq!(plan.method, UninstallMethod::Appx);
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["method"],
+            serde_json::json!("appx")
+        );
+        assert_eq!(
+            plan.executable,
+            "Windows.Management.Deployment.PackageManager"
+        );
+        assert_eq!(
+            plan.args,
+            vec!["NousResearchInc.HermesAgent_2026.8340.2061.0_x64__sznbd6dv1j3v4"]
+        );
+        assert!(plan.signature_status.is_none());
+        assert!(check_plan_token(&plan, &plan.token).is_ok());
+        assert!(!should_watch_post_exit_cleanup(&plan, 100));
+
+        // Source non Microsoft Store refusée
+        let mut wrong_source = item.clone();
+        wrong_source.source = ItemSource::RegistryHklm64;
+        assert!(build_uninstall_plan(&wrong_source, false).is_err());
+
+        // Incohérence entre item.id et PackageFullName refusée
+        let mut wrong_id = item.clone();
+        wrong_id.id = "msstore:other.app".to_string();
+        assert!(build_uninstall_plan(&wrong_id, false).is_err());
+
+        // PackageFullName malformé refusé
+        let mut bad_pfn = item.clone();
+        bad_pfn.uninstall_string = Some("appx:NousResearchInc.HermesAgent;calc".to_string());
+        assert!(build_uninstall_plan(&bad_pfn, false).is_err());
+
+        // Paquet système protégé refusé
+        let mut protected = item.clone();
+        protected.id = "msstore:microsoft.windowsstore".to_string();
+        protected.uninstall_string =
+            Some("appx:Microsoft.WindowsStore_22408.1401.1.0_x64__8wekyb3d8bbwe".to_string());
+        assert!(build_uninstall_plan(&protected, false).is_err());
     }
 }

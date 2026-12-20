@@ -64,6 +64,23 @@ const IGNORED_PACKAGE_PREFIXES: &[&str] = &[
     "f46d4000-fd22-4db4-ac8e-4e1ddde828fe",
 ];
 
+/// Préfixe interne stocké dans `InstalledItem.uninstall_string` pour les paquets Microsoft Store.
+pub const APPX_UNINSTALL_PREFIX: &str = "appx:";
+
+/// Paquets Microsoft Store système critiques qui ne doivent pas être proposés à la désinstallation.
+const PROTECTED_UNINSTALL_PACKAGE_PREFIXES: &[&str] = &[
+    "microsoft.windowsstore",
+    "microsoft.sechealthui",
+    "microsoft.windows.sechealthui",
+    "microsoft.windows.startmenuexperiencehost",
+    "microsoft.windows.shellexperiencehost",
+    "microsoft.windows.search",
+    "microsoft.windows.cloudexperiencehost",
+    "microsoft.windows.oobenetwork",
+    "microsoft.desktopappinstaller",
+    "microsoft.storepurchaseapp",
+];
+
 fn is_system_or_framework_package(pkg_name_lower: &str) -> bool {
     if IGNORED_PACKAGE_PREFIXES
         .iter()
@@ -77,6 +94,57 @@ fn is_system_or_framework_package(pkg_name_lower: &str) -> bool {
         || pkg_name_lower.ends_with(".framework")
         || pkg_name_lower.contains("webviewruntime")
         || pkg_name_lower.contains("shellhost")
+}
+
+/// Vrai si le paquet AppX est un composant système/framework ou critique (désinstallation refusée).
+pub fn is_protected_appx_package(pkg_name_lower: &str) -> bool {
+    is_system_or_framework_package(pkg_name_lower)
+        || PROTECTED_UNINSTALL_PACKAGE_PREFIXES
+            .iter()
+            .any(|prefix| pkg_name_lower.starts_with(prefix))
+}
+
+/// Valide strictement un `PackageFullName` Windows
+/// (`<Name>_<Major.Minor.Build.Rev>_<Arch>_<ResourceId>_<PublisherId>`).
+/// Refuse tout caractère de contrôle, espace, séparateur de chemin ou motif d'injection.
+pub fn is_valid_appx_package_full_name(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 255 || s.contains("..") {
+        return false;
+    }
+    let parts: Vec<&str> = s.split('_').collect();
+    if parts.len() != 5 {
+        return false;
+    }
+    let [name, version, arch, resource_id, publisher_id] =
+        [parts[0], parts[1], parts[2], parts[3], parts[4]];
+
+    let name_ok = !name.is_empty()
+        && name.len() <= 100
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+
+    let ver_parts: Vec<&str> = version.split('.').collect();
+    let version_ok = ver_parts.len() == 4
+        && ver_parts.iter().all(|seg| {
+            !seg.is_empty() && seg.len() <= 5 && seg.bytes().all(|b| b.is_ascii_digit())
+        });
+
+    let arch_ok = matches!(
+        arch.to_ascii_lowercase().as_str(),
+        "x86" | "x64" | "arm" | "arm64" | "neutral"
+    );
+
+    let resource_ok = resource_id.len() <= 30
+        && resource_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'~');
+
+    let publisher_ok = (6..=20).contains(&publisher_id.len())
+        && publisher_id.bytes().all(|b| b.is_ascii_alphanumeric());
+
+    name_ok && version_ok && arch_ok && resource_ok && publisher_ok
 }
 
 /// Extrait `(package_name, version)` depuis un `PackageFullName` Windows
@@ -280,6 +348,15 @@ pub fn parse_appx_package(raw: RawAppxPackage) -> Option<InstalledItem> {
         .as_deref()
         .and_then(|p| path_mtime_iso(&p.join("AppxManifest.xml")).or_else(|| path_mtime_iso(p)));
 
+    let trimmed_full_name = raw.package_full_name.trim();
+    let uninstall_string = if is_valid_appx_package_full_name(trimmed_full_name)
+        && !is_protected_appx_package(&pkg_name_lower)
+    {
+        Some(format!("{APPX_UNINSTALL_PREFIX}{trimmed_full_name}"))
+    } else {
+        None
+    };
+
     Some(InstalledItem {
         id: format!("msstore:{pkg_name_lower}"),
         name,
@@ -297,7 +374,7 @@ pub fn parse_appx_package(raw: RawAppxPackage) -> Option<InstalledItem> {
         size_source: SizeSource::Unknown,
         install_date,
         last_used_at: None,
-        uninstall_string: None,
+        uninstall_string,
         display_icon,
         icon_cache_path: None,
         steam_app_id: None,
@@ -420,6 +497,10 @@ mod tests {
         assert_eq!(item.version.as_deref(), Some("2.4.1.0"));
         assert_eq!(item.source, ItemSource::MsStore);
         assert_eq!(item.kind, ItemKind::Program);
+        assert_eq!(
+            item.uninstall_string.as_deref(),
+            Some("appx:SynthStudio.SynthNotes_2.4.1.0_x64__abc123")
+        );
         assert!(
             item.display_icon
                 .as_deref()
@@ -438,5 +519,37 @@ mod tests {
         assert!(skipped.is_none());
 
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn validates_package_full_name_and_protects_store_core_packages() {
+        assert!(is_valid_appx_package_full_name(
+            "NousResearchInc.HermesAgent_2026.8340.2061.0_x64__sznbd6dv1j3v4"
+        ));
+        assert!(is_valid_appx_package_full_name(
+            "SpotifyAB.SpotifyMusic_1.240.599.0_x86_fr-fr_zpdnekdrzrea0"
+        ));
+        // Entrées malformées ou dangereuses
+        assert!(!is_valid_appx_package_full_name(""));
+        assert!(!is_valid_appx_package_full_name("App_1.0_x64__abc123"));
+        assert!(!is_valid_appx_package_full_name(
+            "App_1.0.0.0_mips__abc1234567890"
+        ));
+        assert!(!is_valid_appx_package_full_name(
+            "App;calc_1.0.0.0_x64__abc1234567890"
+        ));
+        assert!(!is_valid_appx_package_full_name(
+            "../App_1.0.0.0_x64__abc1234567890"
+        ));
+
+        // Microsoft Store lui-même ne reçoit jamais de commande de désinstallation
+        let store = parse_appx_package(RawAppxPackage {
+            package_full_name: "Microsoft.WindowsStore_22408.1401.1.0_x64__8wekyb3d8bbwe"
+                .to_string(),
+            display_name: Some("Microsoft Store".to_string()),
+            package_root_folder: None,
+        })
+        .expect("store app listed");
+        assert!(store.uninstall_string.is_none());
     }
 }

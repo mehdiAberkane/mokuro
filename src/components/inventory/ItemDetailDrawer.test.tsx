@@ -241,4 +241,61 @@ describe("ItemDetailDrawer secure quick actions", () => {
     expect(mockGetItemFootprint).toHaveBeenCalledTimes(2);
     expect(mockVerifyItemSignature).toHaveBeenCalledTimes(2);
   });
+
+  it("supports Microsoft Store AppX uninstall confirmation and explains when uninstall is unavailable", async () => {
+    const user = userEvent.setup();
+    const storeItem: InstalledItem = {
+      ...ITEM,
+      id: "msstore:nousresearchinc.hermesagent",
+      name: "Hermes Agent",
+      source: "ms_store",
+      uninstallString:
+        "appx:NousResearchInc.HermesAgent_2026.8340.2061.0_x64__sznbd6dv1j3v4",
+    };
+
+    mockInspectItemUninstall.mockResolvedValueOnce({
+      executable: "Windows.Management.Deployment.PackageManager",
+      args: ["NousResearchInc.HermesAgent_2026.8340.2061.0_x64__sznbd6dv1j3v4"],
+      workingDir: "C:\\Windows\\System32",
+      method: "appx",
+      isMsiexec: false,
+      isSteamUri: false,
+      token: "jeton-appx-1",
+      signatureStatus: null,
+      signer: null,
+      warnings: [],
+    });
+    mockExecuteItemUninstall.mockResolvedValueOnce(undefined);
+
+    const { rerender } = render(<ItemDetailDrawer item={storeItem} onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Désinstaller…" }));
+    expect(await screen.findByText("Microsoft Store (Windows PackageManager)")).toBeTruthy();
+    expect(
+      screen.getByText("NousResearchInc.HermesAgent_2026.8340.2061.0_x64__sznbd6dv1j3v4"),
+    ).toBeTruthy();
+    expect(screen.getByText("Windows AppX (API native Microsoft)")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Confirmer et lancer" }));
+    expect(mockExecuteItemUninstall).toHaveBeenCalledWith(
+      "msstore:nousresearchinc.hermesagent",
+      "jeton-appx-1",
+    );
+    expect(
+      await screen.findByText(
+        "Application Microsoft Store désinstallée. La liste s'actualise automatiquement.",
+      ),
+    ).toBeTruthy();
+
+    // Élément sans désinstalleur pris en charge : indication explicite affichée
+    const protectedStoreItem: InstalledItem = {
+      ...storeItem,
+      id: "msstore:microsoft.windowsstore",
+      name: "Microsoft Store",
+      uninstallString: null,
+    };
+    rerender(<ItemDetailDrawer item={protectedStoreItem} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Désinstaller…" })).toBeNull();
+    expect(screen.getByText(/protégée par Windows/i)).toBeTruthy();
+  });
 });
