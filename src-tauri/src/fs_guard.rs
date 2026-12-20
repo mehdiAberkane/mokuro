@@ -405,6 +405,9 @@ pub fn safe_join_relative(base: &Path, rel: &str) -> Option<PathBuf> {
     if trimmed.starts_with('\\') || trimmed.starts_with('/') {
         return None;
     }
+    if trimmed.split(['\\', '/']).any(|seg| seg == "..") {
+        return None;
+    }
     let bytes = trimmed.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return None;
