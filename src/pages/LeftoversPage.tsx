@@ -28,6 +28,7 @@ import {
 import { useSessionState } from "../hooks/useSessionState";
 import { anonymizePathText } from "../utils/privacy";
 import { formatBytes } from "../utils/format";
+import { isMacPlatform } from "../utils/platform";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -37,12 +38,24 @@ interface LeftoversPageProps {
   privacyMode?: boolean;
 }
 
-const CATEGORY_LABELS: Record<FootprintCategory, string> = {
+const WINDOWS_CATEGORIES: Partial<Record<FootprintCategory, string>> = {
   appdata_local: "AppData Local",
   appdata_roaming: "AppData Roaming",
   program_data: "ProgramData",
   my_games: "Documents\\My Games",
   steam_shadercache: "Steam Shaders",
+};
+
+const MAC_CATEGORIES: Partial<Record<FootprintCategory, string>> = {
+  mac_application_support: "Application Support",
+  mac_caches: "Caches",
+  mac_preferences: "Préférences",
+  mac_containers: "Conteneurs",
+  mac_group_containers: "Conteneurs de groupe",
+  mac_saved_state: "État des fenêtres",
+  mac_logs: "Journaux",
+  mac_http_storages: "Stockage HTTP",
+  mac_webkit: "WebKit",
 };
 
 const CONFIDENCE_META: Record<
@@ -55,7 +68,10 @@ const CONFIDENCE_META: Record<
 };
 
 export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
+  const mac = isMacPlatform();
+  const categoryLabels = mac ? MAC_CATEGORIES : WINDOWS_CATEGORIES;
   const [report, setReport] = useSessionState<OrphanScanReport | null>("leftovers.report", null);
+  const unreadable = report?.unreadablePaths ?? [];
   const [scanning, setScanning] = useSessionState("leftovers.scanning", false);
   const [error, setError] = useSessionState<string | null>("leftovers.error", null);
   const [notice, setNotice] = useSessionState<string | null>("leftovers.notice", null);
@@ -169,11 +185,19 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               </h2>
             </div>
             <p className="text-xs text-zinc-400">
-              Analyse <code className="font-mono text-zinc-300">%APPDATA%</code>,{" "}
-              <code className="font-mono text-zinc-300">%LOCALAPPDATA%</code>,{" "}
-              <code className="font-mono text-zinc-300">%PROGRAMDATA%</code> et{" "}
-              <code className="font-mono text-zinc-300">Documents\My Games</code> en excluant les
-              dossiers système et les applications installées. Tout nettoyage envoie uniquement vers
+              {mac ? (
+                <>
+                  Analyse <code className="font-mono text-zinc-300">~/Library</code>
+                </>
+              ) : (
+                <>
+                  Analyse <code className="font-mono text-zinc-300">%APPDATA%</code>,{" "}
+                  <code className="font-mono text-zinc-300">%LOCALAPPDATA%</code>,{" "}
+                  <code className="font-mono text-zinc-300">%PROGRAMDATA%</code> et{" "}
+                  <code className="font-mono text-zinc-300">Documents\My Games</code>
+                </>
+              )}{" "}
+              en excluant les dossiers système et les applications installées. Tout nettoyage envoie uniquement vers
               la <strong>Corbeille</strong>.
             </p>
           </div>
@@ -216,7 +240,11 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
         <EmptyState
           icon={FolderSearch}
           title="Prêt à rechercher les résidus d'anciennes installations"
-          description="Cliquez sur « Analyser les résidus » pour identifier les dossiers AppData, ProgramData ou My Games qui ne correspondent plus à aucun logiciel ou jeu installé."
+          description={
+            mac
+              ? "Cliquez sur « Analyser les résidus » pour trouver, dans votre Bibliothèque, ce qu'ont laissé des applications absentes de ce Mac. macOS peut vous demander d'autoriser l'accès aux données d'autres apps."
+              : "Cliquez sur « Analyser les résidus » pour identifier les dossiers AppData, ProgramData ou My Games qui ne correspondent plus à aucun logiciel ou jeu installé."
+          }
           action={
             <Button variant="primary" size="sm" disabled={scanning} onClick={() => void runScan()}>
               <Sparkles className="h-4 w-4" />
@@ -233,7 +261,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               <p className="mt-2 text-2xl font-semibold text-white tabular-nums">
                 {report.items.length}
               </p>
-              <p className="mt-1 text-xs text-zinc-500">Seuil minimal : 1 Mo par dossier</p>
+              <p className="mt-1 text-xs text-zinc-500">{mac ? "Seuil minimal : 1 Mo par application" : "Seuil minimal : 1 Mo par dossier"}</p>
             </Card>
             <Card className="p-5">
               <p className="text-xs font-medium text-zinc-400">Espace récupérable potentiel</p>
@@ -247,9 +275,32 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               <p className="mt-2 text-2xl font-semibold text-emerald-300 tabular-nums">
                 {report.highConfidenceCount}
               </p>
-              <p className="mt-1 text-xs text-zinc-500">Inactifs ≥ 90 j et sans correspondance</p>
+              <p className="mt-1 text-xs text-zinc-500">{mac ? "Identifiant d'une app absente de ce Mac" : "Inactifs ≥ 90 j et sans correspondance"}</p>
             </Card>
           </section>
+
+          {unreadable.length > 0 ? (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div className="min-w-0 space-y-1">
+                <p>
+                  {unreadable.length} dossier(s) illisible(s) : leur taille est inconnue et ils ne
+                  sont pas dans la liste.
+                  {mac
+                    ? " Pour les analyser, autorisez Mokuro dans Réglages Système > Confidentialité et sécurité > Accès complet au disque."
+                    : ""}
+                </p>
+                <details>
+                  <summary className="cursor-pointer">Voir les dossiers</summary>
+                  <ul className="mt-1 space-y-0.5 break-all font-mono text-[11px]">
+                    {unreadable.map((path) => (
+                      <li key={path}>{displayPath(path)}</li>
+                    ))}
+                  </ul>
+                </details>
+              </div>
+            </div>
+          ) : null}
 
           {/* Filters */}
           <Card className="p-3.5">
@@ -286,7 +337,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                   className="h-8 rounded-lg border border-zinc-800 bg-surface-950/90 px-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none cursor-pointer"
                 >
                   <option value="all">Toutes les zones</option>
-                  {Object.entries(CATEGORY_LABELS).map(([category, label]) => (
+                  {Object.entries(categoryLabels).map(([category, label]) => (
                     <option key={category} value={category}>
                       {label}
                     </option>
@@ -305,7 +356,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
             <EmptyState
               icon={ShieldCheck}
               title="Aucun résidu orphelin dans ce filtre"
-              description="Vos dossiers AppData, ProgramData et My Games semblent propres."
+              description={mac ? "Aucun reste d'application à signaler ici." : "Vos dossiers AppData, ProgramData et My Games semblent propres."}
             />
           ) : (
             <div className="space-y-3">
@@ -321,7 +372,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-semibold text-white">{item.name}</h3>
                           <Badge tone={conf.tone}>{conf.label}</Badge>
-                          <Badge tone="sky">{CATEGORY_LABELS[item.category]}</Badge>
+                          <Badge tone="sky">{categoryLabels[item.category] ?? item.category}</Badge>
                           {item.probableSaves || item.category === "my_games" ? (
                             <Badge tone="amber">Sauvegardes probables</Badge>
                           ) : null}
@@ -380,9 +431,10 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                           <p>
                             Envoyer <strong>{item.name}</strong> ({formatBytes(item.sizeBytes)})
-                            vers la <strong>Corbeille</strong> ? Cette action est refusée
-                            si la Corbeille est désactivée ou trop petite (jamais de suppression
-                            définitive).
+                            vers la <strong>Corbeille</strong> ? {" "}
+                            {mac
+                              ? "Vous pourrez le restaurer depuis le Finder."
+                              : "Cette action est refusée si la Corbeille est désactivée ou trop petite (jamais de suppression définitive)."}
                             {item.probableSaves || item.category === "my_games"
                               ? " Sauvegardes probables : utilisez « Archiver (.zip) » avant si vous souhaitez en garder une copie."
                               : ""}

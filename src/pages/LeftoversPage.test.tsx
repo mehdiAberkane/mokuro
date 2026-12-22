@@ -200,4 +200,41 @@ describe("LeftoversPage", () => {
     expect(mockArchiveOrphan).toHaveBeenCalledWith("orphan:saves");
     expect(await screen.findByText(/Archive \.zip créée pour « AncientRPG »/i)).toBeTruthy();
   });
+
+  it("uses macOS wording and reports unreadable folders instead of hiding them", async () => {
+    const user = userEvent.setup();
+    const agent = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2)");
+    mockScanOrphans.mockResolvedValueOnce({
+      items: [
+        {
+          id: "orphan:mac1",
+          name: "org.gone.player",
+          category: "mac_containers",
+          path: "/Users/alice/Library/Containers/org.gone.player",
+          sizeBytes: 5_000_000,
+          lastModifiedDate: "2026-01-10",
+          inactiveDays: 300,
+          confidence: "high",
+          reason: "Aucune application de ce Mac ne porte cet identifiant.",
+        },
+      ],
+      totalBytes: 5_000_000,
+      highConfidenceCount: 1,
+      unreadablePaths: ["/Users/alice/Library/Containers/org.locked.app"],
+      scannedAtMs: 1_796_300_000_000,
+    });
+
+    render(<LeftoversPage />);
+    expect(screen.getByText("~/Library")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Analyser les résidus" }));
+
+    expect(await screen.findByText("org.gone.player")).toBeTruthy();
+    expect(screen.getByText(/1 dossier\(s\) illisible\(s\)/).textContent).toContain(
+      "Accès complet au disque",
+    );
+    expect(screen.queryByText(/AppData/)).toBeNull();
+    agent.mockRestore();
+  });
 });

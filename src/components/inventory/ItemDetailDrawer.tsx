@@ -25,6 +25,7 @@ import type {
   InstalledItem,
   ItemFootprint,
   ItemSizeUpdate,
+  UninstallMethod,
   UninstallPlan,
 } from "../../types/inventory";
 import { ItemNotesSection } from "./ItemNotesSection";
@@ -39,6 +40,7 @@ import {
 } from "../../services/inventoryService";
 import { isItemObsolete } from "../../utils/inventoryFilter";
 import { loadItemDetail, storeItemDetail } from "../../utils/itemDetailCache";
+import { isMacPlatform } from "../../utils/platform";
 import { anonymizePathText } from "../../utils/privacy";
 import { formatItemSummary } from "../../utils/itemClipboard";
 import { Badge } from "../ui/Badge";
@@ -63,6 +65,29 @@ interface ItemDetailDrawerProps {
   onItemSizeUpdated?: (update: ItemSizeUpdate) => void;
   onClose: () => void;
 }
+
+/** Méthodes menées par le système lui-même, sans désinstalleur d'éditeur à présenter. */
+const DIRECT_UNINSTALL: Partial<
+  Record<UninstallMethod, { method: string; target: string; publisher?: string; success: string }>
+> = {
+  appx: {
+    method: "Microsoft Store (Windows PackageManager)",
+    target: "Paquet Windows (PackageFullName)",
+    publisher: "Windows AppX (API native Microsoft)",
+    success: "Application Microsoft Store désinstallée. La liste s'actualise automatiquement.",
+  },
+  trash: {
+    method: "Mise à la Corbeille (restaurable depuis le Finder)",
+    target: "Application",
+    success:
+      "Application mise à la Corbeille. Ses données restent dans la Bibliothèque : voyez la page Résidus.",
+  },
+  brew: {
+    method: "Homebrew (brew uninstall --cask)",
+    target: "Paquet Homebrew",
+    success: "Application désinstallée par Homebrew. La liste s'actualise automatiquement.",
+  },
+};
 
 export function ItemDetailDrawer({
   item,
@@ -243,7 +268,6 @@ export function ItemDetailDrawer({
 
   const handleConfirmUninstall = async () => {
     if (!uninstallPlan) return;
-    const isAppx = uninstallPlan.method === "appx";
     setActionBusy(true);
     setActionError(null);
     try {
@@ -251,9 +275,8 @@ export function ItemDetailDrawer({
       setInspected(null);
       onUninstallStarted?.(item);
       setActionSuccess(
-        isAppx
-          ? "Application Microsoft Store désinstallée. La liste s'actualise automatiquement."
-          : "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
+        DIRECT_UNINSTALL[uninstallPlan.method]?.success ??
+          "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -277,6 +300,7 @@ export function ItemDetailDrawer({
     }
   };
 
+  const direct = uninstallPlan ? DIRECT_UNINSTALL[uninstallPlan.method] : undefined;
   const displayText = (value: string) => (privacyMode ? anonymizePathText(value) : value);
 
   return (
@@ -436,28 +460,28 @@ export function ItemDetailDrawer({
               <div className="space-y-2 text-xs">
                 <div>
                   <p className="text-amber-200/75">
-                    {uninstallPlan.method === "appx"
+                    {direct
                       ? "Méthode de désinstallation"
                       : "Binaire exécuté"}
                   </p>
                   <p className="mt-0.5 break-all rounded-lg border border-zinc-800/80 bg-surface-950/80 px-2.5 py-1.5 font-mono text-zinc-100">
-                    {uninstallPlan.method === "appx"
-                      ? "Microsoft Store (Windows PackageManager)"
+                    {direct
+                      ? direct.method
                       : displayText(uninstallPlan.executable)}
                   </p>
                 </div>
 
                 <div>
                   <p className="text-amber-200/75">
-                    {uninstallPlan.method === "appx"
-                      ? "Paquet Windows (PackageFullName)"
+                    {direct
+                      ? direct.target
                       : `Arguments (${uninstallPlan.args.length})`}
                   </p>
                   {uninstallPlan.args.length === 0 ? (
                     <p className="mt-0.5 text-zinc-400 italic">Aucun argument</p>
                   ) : (
                     <div className="mt-1 flex flex-wrap gap-1.5">
-                      {uninstallPlan.args.map((arg, idx) => (
+                      {(direct ? uninstallPlan.args.slice(-1) : uninstallPlan.args).map((arg, idx) => (
                         <code
                           key={`${arg}-${idx}`}
                           className="break-all rounded-md border border-zinc-700/80 bg-surface-950/80 px-2 py-1 font-mono text-[11px] text-zinc-200"
@@ -469,11 +493,12 @@ export function ItemDetailDrawer({
                   )}
                 </div>
 
+                {direct && !direct.publisher ? null : (
                 <div>
                   <p className="text-amber-200/75">Éditeur du désinstalleur</p>
                   <p className="mt-0.5 text-zinc-200">
-                    {uninstallPlan.method === "appx"
-                      ? "Windows AppX (API native Microsoft)"
+                    {direct
+                      ? direct.publisher
                       : uninstallPlan.signatureStatus === null
                         ? "Windows Installer (programme de Windows)"
                         : uninstallPlan.signatureStatus === "valid"
@@ -485,6 +510,7 @@ export function ItemDetailDrawer({
                               : "Signature invalide"}
                   </p>
                 </div>
+                )}
 
                 {uninstallPlan.warnings.length > 0 ? (
                   <ul className="space-y-1 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-rose-200">
@@ -497,12 +523,14 @@ export function ItemDetailDrawer({
                   </ul>
                 ) : null}
 
+                {direct && !direct.publisher ? null : (
                 <div>
                   <p className="text-amber-200/75">Répertoire de travail verrouillé</p>
                   <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-300">
                     {displayText(uninstallPlan.workingDir)}
                   </p>
                 </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2 pt-1">
@@ -513,7 +541,7 @@ export function ItemDetailDrawer({
                   onClick={() => void handleConfirmUninstall()}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>{actionBusy ? "Désinstallation…" : "Confirmer et lancer"}</span>
+                  <span>{actionBusy ? "Désinstallation…" : uninstallPlan.method === "trash" ? "Mettre à la Corbeille" : "Confirmer et lancer"}</span>
                 </Button>
                 <Button
                   variant="secondary"
@@ -589,7 +617,7 @@ export function ItemDetailDrawer({
                 <p className="mt-0.5 text-[11px] text-zinc-500">
                   {footprint && footprint.companionDirs.length > 0
                     ? `${footprint.companionDirs.length} dossier(s) · Total ${formatBytes((item.sizeBytes ?? 0) + footprint.companionTotalBytes)}`
-                    : "AppData / Shaders"}
+                    : isMacPlatform() ? "Bibliothèque de l'utilisateur" : "AppData / Shaders"}
                 </p>
               </div>
             </div>
@@ -830,7 +858,7 @@ export function ItemDetailDrawer({
                 </div>
               ) : null}
 
-              {item.uninstallString ? (
+              {item.uninstallString && !item.uninstallString.startsWith("trash:") ? (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between">
                     <dt className="flex items-center gap-1.5 text-zinc-500">

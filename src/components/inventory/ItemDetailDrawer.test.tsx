@@ -298,4 +298,39 @@ describe("ItemDetailDrawer secure quick actions", () => {
     expect(screen.queryByRole("button", { name: "Désinstaller…" })).toBeNull();
     expect(screen.getByText(/protégée par Windows/i)).toBeTruthy();
   });
+
+  it("confirms a macOS app removal as a restorable move to the Trash", async () => {
+    const user = userEvent.setup();
+    const macItem: InstalledItem = {
+      ...ITEM,
+      id: "mac:io.nebula.editor",
+      name: "Nebula Editor",
+      source: "mac_app",
+      installLocation: "/Applications/Nebula Editor.app",
+      uninstallString: "trash:/Applications/Nebula Editor.app",
+    };
+    mockInspectItemUninstall.mockResolvedValueOnce({
+      executable: "NSFileManager.trashItem",
+      args: ["/Applications/Nebula Editor.app"],
+      workingDir: "/",
+      method: "trash",
+      isMsiexec: false,
+      isSteamUri: false,
+      token: "jeton-mac-1",
+      signatureStatus: null,
+      signer: null,
+      warnings: [],
+    });
+    mockExecuteItemUninstall.mockResolvedValueOnce(undefined);
+
+    render(<ItemDetailDrawer item={macItem} onClose={vi.fn()} />);
+    expect(screen.queryByText("Commande de désinstallation")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Désinstaller…" }));
+    expect(await screen.findByText(/Mise à la Corbeille/)).toBeTruthy();
+    expect(screen.queryByText(/Windows Installer/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Mettre à la Corbeille" }));
+    expect(mockExecuteItemUninstall).toHaveBeenCalledWith("mac:io.nebula.editor", "jeton-mac-1");
+    expect(await screen.findByText(/Application mise à la Corbeille/)).toBeTruthy();
+  });
 });

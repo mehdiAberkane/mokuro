@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
+use crate::mac_uninstall::BREW_CASK_UNINSTALL_PREFIX;
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, extract_drive, normalize_path,
 };
@@ -246,11 +247,39 @@ pub fn parse_brew_info(raw_json: &str, prefix: &Path) -> Result<Vec<InstalledIte
             ItemSource::HomebrewCask,
             Some(location),
         );
+        item.uninstall_string = Some(format!("{BREW_CASK_UNINSTALL_PREFIX}{}", cask.token));
         item.version = cask.installed.filter(|v| !v.trim().is_empty());
         item.install_date = cask.installed_time.and_then(unix_secs_to_iso_date);
         items.push(item);
     }
     Ok(items)
+}
+
+/// Désinstalle un cask (sans `--zap` : les données de l'application restent en place).
+pub fn uninstall_cask(token: &str) -> Result<(), String> {
+    if !is_valid_brew_name(token) {
+        return Err("Nom de paquet Homebrew invalide.".to_string());
+    }
+    let prefix = find_brew_prefix().ok_or_else(|| "Homebrew est introuvable.".to_string())?;
+    let out = run_brew(
+        &prefix,
+        &["uninstall", "--cask", "--", token],
+        UPGRADE_TIMEOUT,
+    )?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    eprintln!("[mokuro] brew uninstall {token} : {}", stderr.trim());
+    let detail = stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or("échec sans explication");
+    // Sans terminal, Homebrew ne peut pas demander le mot de passe administrateur.
+    Err(format!(
+        "Homebrew n'a pas pu désinstaller {token} : {detail}. Si un mot de passe est nécessaire, lancez « brew uninstall --cask {token} » dans le Terminal."
+    ))
 }
 
 /// Inventaire Homebrew ; vide (sans erreur) quand Homebrew n'est pas installé.

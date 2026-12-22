@@ -238,6 +238,33 @@ impl UninstallPlan {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl UninstallPlan {
+    /// Plan macOS : mise à la Corbeille ou Homebrew (MOK-52).
+    pub(crate) fn new_mac(
+        item: &InstalledItem,
+        method: UninstallMethod,
+        executable: String,
+        args: Vec<String>,
+        warnings: Vec<String>,
+    ) -> Self {
+        let working_dir = "/".to_string();
+        let token = plan_token(&item.id, &executable, &args, &working_dir);
+        Self {
+            executable,
+            args,
+            working_dir,
+            method,
+            is_msiexec: false,
+            is_steam_uri: false,
+            token,
+            signature_status: None,
+            signer: None,
+            warnings,
+        }
+    }
+}
+
 /// Dossiers où n'importe quel programme de l'utilisateur peut écrire : un désinstalleur
 /// qui s'y trouve a pu être remplacé sans élévation.
 fn is_in_user_writable_dir(path: &str) -> bool {
@@ -599,6 +626,14 @@ pub fn build_uninstall_plan(
     item: &InstalledItem,
     verify_fs: bool,
 ) -> Result<UninstallPlan, String> {
+    #[cfg(target_os = "macos")]
+    if matches!(
+        item.source,
+        ItemSource::MacApp | ItemSource::MacAppStore | ItemSource::HomebrewCask
+    ) {
+        return crate::mac_uninstall::build_plan(item);
+    }
+
     let raw = item
         .uninstall_string
         .as_deref()
@@ -885,7 +920,10 @@ pub fn open_item_directory(_item: &InstalledItem) -> Result<(), String> {
 pub fn should_watch_post_exit_cleanup(plan: &UninstallPlan, elapsed_ms: u128) -> bool {
     !plan.is_steam_uri
         && !plan.is_msiexec
-        && plan.method != UninstallMethod::Appx
+        && !matches!(
+            plan.method,
+            UninstallMethod::Appx | UninstallMethod::Trash | UninstallMethod::Brew
+        )
         && elapsed_ms < 3_000
 }
 
@@ -1075,9 +1113,15 @@ pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<RunningUninstaller
     Ok(RunningUninstaller::Process(info.hProcess))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn execute_uninstall_plan(plan: &UninstallPlan) -> Result<RunningUninstaller, String> {
+    crate::mac_uninstall::execute_plan(plan)?;
+    Ok(RunningUninstaller::Completed(Some(0)))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn execute_uninstall_plan(_plan: &UninstallPlan) -> Result<RunningUninstaller, String> {
-    Err("La désinstallation est uniquement prise en charge sous Windows.".to_string())
+    Err("La désinstallation n'est pas prise en charge sur ce système.".to_string())
 }
 
 #[cfg(test)]
