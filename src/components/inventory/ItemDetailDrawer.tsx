@@ -89,6 +89,22 @@ const DIRECT_UNINSTALL: Partial<
   },
 };
 
+const STARTUP_SOURCE_LABELS: Record<string, string> = {
+  registry_run_hkcu: "Registre Run (Utilisateur)",
+  registry_run_hklm: "Registre Run (Machine)",
+  startup_folder: "Dossier Démarrage",
+  launch_agent_user: "Agent (Utilisateur)",
+  launch_agent: "Agent (tous les comptes)",
+  launch_daemon: "Démon système",
+};
+
+/** Un agent à la demande ou commun à l'éditeur ne rend pas l'application « active au démarrage ». */
+function startupStateLabel(item: InstalledItem): string {
+  if (item.startupImpact === "active") return "Actif";
+  if (item.startupImpact === "disabled") return "Désactivé";
+  return "Pas à l'ouverture de session";
+}
+
 export function ItemDetailDrawer({
   item,
   scanId = null,
@@ -236,6 +252,8 @@ export function ItemDetailDrawer({
   if (!item) return null;
 
   const isGame = item.kind === "game";
+  const startupEntries = item.startupEntries ?? [];
+  const showMacStartupLimit = isMacPlatform() && !isGame && item.source !== "homebrew_formula";
 
   const copyValue = async (field: string, value: string) => {
     try {
@@ -766,28 +784,22 @@ export function ItemDetailDrawer({
             ) : null}
           </section>
 
-          {/* Startup Windows entries */}
-          {item.startupEntries && item.startupEntries.length > 0 ? (
+          {/* Startup entries */}
+          {startupEntries.length > 0 || showMacStartupLimit ? (
             <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   <Zap className="h-3.5 w-3.5 text-amber-400" />
                   Démarrage
                 </span>
-                <Badge tone={item.startupImpact === "active" ? "amber" : "neutral"}>
-                  {item.startupImpact === "active" ? "Actif" : "Désactivé"}
-                </Badge>
+                {startupEntries.length > 0 ? (
+                  <Badge tone={item.startupImpact === "active" ? "amber" : "neutral"}>
+                    {startupStateLabel(item)}
+                  </Badge>
+                ) : null}
               </div>
               <div className="space-y-2">
-                {item.startupEntries.map((entry, idx) => {
-                  const sourceLabel =
-                    entry.source === "registry_run_hkcu"
-                      ? "Registre Run (Utilisateur)"
-                      : entry.source === "registry_run_hklm"
-                        ? "Registre Run (Machine)"
-                        : entry.source === "startup_folder"
-                          ? "Dossier Démarrage"
-                          : "Tâche planifiée";
+                {startupEntries.map((entry, idx) => {
                   return (
                     <div
                       key={`${entry.source}-${entry.name}-${idx}`}
@@ -795,8 +807,10 @@ export function ItemDetailDrawer({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-zinc-200">{displayText(entry.name)}</span>
-                        <div className="flex items-center gap-1.5">
-                          <Badge tone="neutral">{sourceLabel}</Badge>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {entry.shared ? <Badge tone="neutral">Commun à l&apos;éditeur</Badge> : null}
+                          {entry.onDemand ? <Badge tone="neutral">À la demande</Badge> : null}
+                          <Badge tone="neutral">{STARTUP_SOURCE_LABELS[entry.source] ?? "Tâche planifiée"}</Badge>
                           <Badge tone={entry.enabled ? "amber" : "neutral"}>
                             {entry.enabled ? "Activé" : "Désactivé"}
                           </Badge>
@@ -809,6 +823,13 @@ export function ItemDetailDrawer({
                   );
                 })}
               </div>
+              {showMacStartupLimit ? (
+                <p className="text-xs text-zinc-500">
+                  {startupEntries.length === 0 ? "Aucun agent de démarrage trouvé. " : ""}
+                  Les éléments de Réglages Système &gt; Général &gt; Ouverture ne sont pas lus : macOS
+                  demande un mot de passe administrateur pour les lister.
+                </p>
+              ) : null}
             </section>
           ) : null}
 

@@ -34,6 +34,10 @@ pub struct RawStartupSignal {
     pub command: String,
     pub executable_path: Option<String>,
     pub enabled: bool,
+    /// Lancé à la demande ou à heure fixe, pas à l'ouverture de session (macOS).
+    pub on_demand: bool,
+    /// Identifiants d'applications déclarés par l'agent, en minuscules (macOS).
+    pub bundle_ids: Vec<String>,
 }
 
 /// Détermine si une valeur binaire `Explorer\StartupApproved\*` correspond à un état activé.
@@ -215,6 +219,8 @@ pub fn parse_scheduled_task_xml(task_name: &str, xml: &str) -> Option<RawStartup
         command: full_cmd,
         executable_path,
         enabled,
+        on_demand: false,
+        bundle_ids: Vec::new(),
     })
 }
 
@@ -342,6 +348,8 @@ fn collect_registry_run_signals(signals: &mut Vec<RawStartupSignal>) {
                 command: cleaned_cmd,
                 executable_path,
                 enabled,
+                on_demand: false,
+                bundle_ids: Vec::new(),
             });
         }
     }
@@ -430,6 +438,8 @@ fn collect_startup_folder_signals(signals: &mut Vec<RawStartupSignal>) {
                 command,
                 executable_path,
                 enabled,
+                on_demand: false,
+                bundle_ids: Vec::new(),
             });
         }
     }
@@ -497,7 +507,12 @@ pub fn collect_local_startup_signals() -> Vec<RawStartupSignal> {
     signals
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn collect_local_startup_signals() -> Vec<RawStartupSignal> {
+    crate::mac_startup::collect_signals()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn collect_local_startup_signals() -> Vec<RawStartupSignal> {
     Vec::new()
 }
@@ -552,6 +567,8 @@ pub fn enrich_items_with_startup(items: &mut [InstalledItem], signals: &[RawStar
                         source: sig.source.to_string(),
                         command: sig.command.clone(),
                         enabled: sig.enabled,
+                        on_demand: sig.on_demand,
+                        shared: false,
                     });
                 }
             }
@@ -639,6 +656,8 @@ mod tests {
                 command: "\"C:\\Program Files (x86)\\Steam\\steam.exe\" -silent".to_string(),
                 executable_path: Some("C:\\Program Files (x86)\\Steam\\steam.exe".to_string()),
                 enabled: true,
+                on_demand: false,
+                bundle_ids: Vec::new(),
             },
             RawStartupSignal {
                 name: "Discord".to_string(),
@@ -646,6 +665,8 @@ mod tests {
                 command: "C:\\Users\\Alice\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe".to_string(),
                 executable_path: Some("C:\\Users\\Alice\\AppData\\Local\\Discord\\Update.exe".to_string()),
                 enabled: false,
+                on_demand: false,
+                bundle_ids: Vec::new(),
             },
         ];
 
