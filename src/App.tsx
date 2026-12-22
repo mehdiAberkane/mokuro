@@ -600,8 +600,8 @@ export default function App() {
 
   const isScanning = scanState === "scanning";
 
-  // La mini-fenêtre n'est proposée que sur macOS : la version Windows est suivie par MOK-67.
-  const mini = useMiniWindow(isMacPlatform());
+  // Mini-fenêtre toujours au premier plan disponible sur Windows (MOK-67) et macOS (MOK-70).
+  const mini = useMiniWindow(true);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);

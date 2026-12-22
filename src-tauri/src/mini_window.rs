@@ -59,14 +59,24 @@ impl From<WidgetSummary> for MiniScan {
 
 /// Capacité et espace libre du volume de démarrage, comme sur la page Stockage.
 fn startup_disk() -> Option<MiniDisk> {
-    let startup = if cfg!(windows) { "C:" } else { "/" };
-    collect_local_drive_volumes()
-        .into_iter()
-        .find(|volume| volume.drive == startup)
-        .map(|volume| MiniDisk {
-            total_bytes: volume.total_bytes,
-            free_bytes: volume.free_bytes,
-        })
+    let volumes = collect_local_drive_volumes();
+    let chosen = if cfg!(windows) {
+        let system_drive = std::env::var("SystemDrive")
+            .ok()
+            .map(|v| v.trim().to_ascii_uppercase())
+            .filter(|v| v.len() == 2 && v.ends_with(':'))
+            .unwrap_or_else(|| "C:".to_string());
+        volumes
+            .iter()
+            .find(|volume| volume.drive.eq_ignore_ascii_case(&system_drive))
+            .or_else(|| volumes.first())
+    } else {
+        volumes.iter().find(|volume| volume.drive == "/")
+    }?;
+    (chosen.total_bytes > 0).then_some(MiniDisk {
+        total_bytes: chosen.total_bytes,
+        free_bytes: chosen.free_bytes,
+    })
 }
 
 pub fn load_summary(widget_dir: Option<&Path>) -> MiniSummary {
@@ -227,11 +237,11 @@ mod tests {
         assert!(load_summary(None).scan.is_none());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn reads_the_startup_volume() {
         let disk = startup_disk().expect("volume de démarrage");
-        assert!(disk.free_bytes > 0 && disk.free_bytes < disk.total_bytes);
+        assert!(disk.free_bytes > 0 && disk.free_bytes <= disk.total_bytes);
     }
 
     /// La mini-fenêtre n'a droit qu'à ses deux commandes, et la fenêtre principale garde les siennes.

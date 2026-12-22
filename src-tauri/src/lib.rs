@@ -197,9 +197,10 @@ fn resolve_history_path(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join(HISTORY_FILE_NAME))
 }
 
-/// Dossier lu par le widget macOS (`macos-widget/MokuroWidget.entitlements`) ; `None` ailleurs.
+/// Dossier du résumé lu par le widget macOS (`macos-widget/MokuroWidget.entitlements`)
+/// et par la mini-fenêtre toujours au premier plan (MOK-67 / MOK-70).
 fn resolve_widget_dir(app: &AppHandle) -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", windows)) {
         return None;
     }
     app.path()
