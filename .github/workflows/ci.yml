@@ -130,8 +130,8 @@ jobs:
             cd src-tauri
             cargo cyclonedx --format json --spec-version 1.5 --override-filename sbom-rust
           )
-          node scripts/sanitize-and-validate-sbom.mjs src-tauri/sbom-rust.cdx.json "$RUNNER_TEMP/sbom-rust.cdx.json"
-          rm -f src-tauri/sbom-rust.cdx.json
+          node scripts/sanitize-and-validate-sbom.mjs src-tauri/sbom-rust.json "$RUNNER_TEMP/sbom-rust.cdx.json"
+          rm -f src-tauri/sbom-rust.json
 
   # Check obligatoire de la branche main : vert seulement si toutes les plateformes le sont.
   # `always()` est nécessaire, car GitHub considère un job obligatoire ignoré comme réussi.

@@ -117,9 +117,9 @@ jobs:
             cargo cyclonedx --format json --spec-version 1.5 --override-filename sbom-rust
           )
           node scripts/sanitize-and-validate-sbom.mjs \
-            src-tauri/sbom-rust.cdx.json \
+            src-tauri/sbom-rust.json \
             "$OUT_DIR/Mokuro_${VERSION}_sbom-rust.cdx.json"
-          rm -f src-tauri/sbom-rust.cdx.json
+          rm -f src-tauri/sbom-rust.json
           ls -l "$OUT_DIR"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
