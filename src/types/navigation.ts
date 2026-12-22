@@ -7,6 +7,7 @@ export type PageId =
   | "leftovers"
   | "updates"
   | "reinstall"
+  | "uninstall"
   | "settings";
 
 export interface PageMeta {
@@ -64,6 +65,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Pack & Diff PC",
     title: "Pack de réinstallation & PC Diff",
     subtitle: "Export winget import / JSON anonymisé et comparateur inter-machines",
+  },
+  uninstall: {
+    id: "uninstall",
+    label: "File & journal",
+    title: "Désinstallation en lot & journal",
+    subtitle: "File d'attente séquentielle avec vérification des commandes et historique local anonymisable",
   },
   settings: {
     id: "settings",

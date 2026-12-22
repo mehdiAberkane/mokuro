@@ -6,6 +6,7 @@ import {
   HardDrive,
   History,
   LayoutDashboard,
+  ListChecks,
   Package,
   Settings,
 } from "lucide-react";
@@ -28,6 +29,7 @@ export const PRIMARY_NAV: NavEntry[] = [
   { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
   { id: "reinstall", label: "Pack & Diff PC", icon: ArrowLeftRight },
   { id: "leftovers", label: "Résidus", icon: FolderSearch },
+  { id: "uninstall", label: "File & journal", icon: ListChecks },
 ];
 
 export const SETTINGS_NAV: NavEntry = { id: "settings", label: "Paramètres", icon: Settings };

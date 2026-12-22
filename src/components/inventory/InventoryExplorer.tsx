@@ -11,6 +11,7 @@ import {
   Package,
   ShieldAlert,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import type { InstalledItem, ItemKind, ItemSource } from "../../types/inventory";
 import { openItemLocation } from "../../services/inventoryService";
@@ -34,6 +35,7 @@ import { Card } from "../ui/Card";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { InventoryGridCard, InventoryTableRow, type InventoryItemActions } from "./InventoryEntry";
+import { canUninstallItem } from "../../hooks/useUninstallQueue";
 import { SavedViewsControl } from "./SavedViewsControl";
 import type { ViewState } from "../../utils/savedViews";
 
@@ -47,6 +49,7 @@ interface InventoryExplorerProps {
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
   onRequestUninstall?: (item: InstalledItem) => void;
+  onBatchUninstall?: (items: InstalledItem[]) => void;
   /** Garde l'ordre des lignes pendant que les tailles arrivent (scan en cours). */
   freezeOrder?: boolean;
   emptyTitle?: string;
@@ -86,10 +89,10 @@ const SORT_OPTIONS: Array<{ value: SortField; label: string }> = [
 ];
 
 /** Occupe la hauteur des lignes non rendues. */
-function SpacerRow({ height }: { height: number }) {
+function SpacerRow({ height, colSpan }: { height: number; colSpan: number }) {
   return (
     <tr aria-hidden="true">
-      <td colSpan={8} className="p-0" style={{ height }} />
+      <td colSpan={colSpan} className="p-0" style={{ height }} />
     </tr>
   );
 }
@@ -103,6 +106,7 @@ export function InventoryExplorer({
   selectedItemId,
   onSelectItem,
   onRequestUninstall,
+  onBatchUninstall,
   freezeOrder = false,
   emptyTitle = "Aucun élément trouvé",
   emptyDescription = "Ajustez vos filtres ou cliquez sur « Rafraîchir » pour lancer un nouveau scan.",
@@ -119,11 +123,25 @@ export function InventoryExplorer({
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
   const [quickActionError, setQuickActionError] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+  const batchEnabled = Boolean(onBatchUninstall);
 
   const actions = useMemo<InventoryItemActions>(
     () => ({
       onSelect: onSelectItem,
       onUninstall: onRequestUninstall ?? onSelectItem,
+      onToggleChecked: (item) => {
+        if (!canUninstallItem(item)) return;
+        setCheckedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(item.id)) {
+            next.delete(item.id);
+          } else {
+            next.add(item.id);
+          }
+          return next;
+        });
+      },
       onOpenFolder: async (item) => {
         setQuickActionError(null);
         try {
@@ -202,6 +220,37 @@ export function InventoryExplorer({
     () => visibleItems.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0),
     [visibleItems],
   );
+
+  const uninstallableVisible = useMemo(
+    () => visibleItems.filter(canUninstallItem),
+    [visibleItems],
+  );
+
+  const checkedItems = useMemo(
+    () => baseItems.filter((item) => checkedIds.has(item.id) && canUninstallItem(item)),
+    [baseItems, checkedIds],
+  );
+
+  const checkedBytes = useMemo(
+    () => checkedItems.reduce((acc, item) => acc + (item.sizeBytes ?? 0), 0),
+    [checkedItems],
+  );
+
+  const allVisibleChecked =
+    uninstallableVisible.length > 0 &&
+    uninstallableVisible.every((item) => checkedIds.has(item.id));
+
+  const toggleAllVisible = () => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleChecked) {
+        for (const item of uninstallableVisible) next.delete(item.id);
+      } else {
+        for (const item of uninstallableVisible) next.add(item.id);
+      }
+      return next;
+    });
+  };
 
   const hasActiveFilters =
     (!lockedKind && kindFilter !== "all") ||
@@ -492,6 +541,39 @@ export function InventoryExplorer({
         </div>
       </Card>
 
+      {batchEnabled && checkedItems.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-500/35 bg-indigo-500/12 px-4 py-2.5 text-sm text-indigo-100">
+          <span>
+            <strong className="font-semibold tabular-nums">{checkedItems.length}</strong>{" "}
+            élément(s) sélectionné(s)
+            {checkedBytes > 0 ? (
+              <>
+                {" "}
+                — <strong className="tabular-nums">{formatBytes(checkedBytes)}</strong>
+              </>
+            ) : null}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setCheckedIds(new Set())}>
+              Tout désélectionner
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                onBatchUninstall?.(checkedItems);
+                setCheckedIds(new Set());
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Désinstaller la sélection ({checkedItems.length} élément
+              {checkedItems.length > 1 ? "s" : ""}
+              {checkedBytes > 0 ? `, ${formatBytes(checkedBytes)}` : ""})
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {quickActionError ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
           <div className="flex items-center gap-2 min-w-0">
@@ -536,6 +618,7 @@ export function InventoryExplorer({
             >
               {/* Largeurs fixes : les colonnes ne bougent pas quand les lignes défilent. */}
               <colgroup>
+                {batchEnabled ? <col className="w-10" /> : null}
                 <col />
                 <col className="w-21" />
                 <col className="w-30" />
@@ -547,6 +630,18 @@ export function InventoryExplorer({
               </colgroup>
               <thead className="border-b border-zinc-800/80 bg-surface-950/60 text-xs uppercase tracking-wider text-zinc-500">
                 <tr>
+                  {batchEnabled ? (
+                    <th className="px-3 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleChecked}
+                        disabled={uninstallableVisible.length === 0}
+                        aria-label="Tout sélectionner pour désinstallation"
+                        onChange={toggleAllVisible}
+                        className="h-4 w-4 rounded border-zinc-700 bg-surface-900 text-indigo-500 accent-indigo-500 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                      />
+                    </th>
+                  ) : null}
                   <th className="px-3 py-3 font-medium">
                     <button
                       type="button"
@@ -598,7 +693,9 @@ export function InventoryExplorer({
                 data-nav-list
                 className="divide-y divide-zinc-800/60 [overflow-anchor:none]"
               >
-                {tableRows.paddingTop > 0 ? <SpacerRow height={tableRows.paddingTop} /> : null}
+                {tableRows.paddingTop > 0 ? (
+                  <SpacerRow height={tableRows.paddingTop} colSpan={batchEnabled ? 9 : 8} />
+                ) : null}
                 {tableRows.indexes.map((index) => {
                   const item = visibleItems[index];
                   return (
@@ -609,12 +706,15 @@ export function InventoryExplorer({
                       item={item}
                       selected={selectedItemId === item.id}
                       copied={copiedPathId === item.id}
+                      batchEnabled={batchEnabled}
+                      checked={checkedIds.has(item.id)}
+                      canUninstall={canUninstallItem(item)}
                       actions={actions}
                     />
                   );
                 })}
                 {tableRows.paddingBottom > 0 ? (
-                  <SpacerRow height={tableRows.paddingBottom} />
+                  <SpacerRow height={tableRows.paddingBottom} colSpan={batchEnabled ? 9 : 8} />
                 ) : null}
               </tbody>
             </table>
@@ -644,6 +744,9 @@ export function InventoryExplorer({
                     item={item}
                     selected={selectedItemId === item.id}
                     copied={copiedPathId === item.id}
+                    batchEnabled={batchEnabled}
+                    checked={checkedIds.has(item.id)}
+                    canUninstall={canUninstallItem(item)}
                     actions={actions}
                   />
                 ))}
