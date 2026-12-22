@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 const ROOT = process.cwd();
 const PACKAGE_JSON = path.join(ROOT, "package.json");
@@ -10,6 +11,32 @@ const CARGO_TOML = path.join(ROOT, "src-tauri", "Cargo.toml");
 const CARGO_LOCK = path.join(ROOT, "src-tauri", "Cargo.lock");
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export function updateOptionalFile(filePath, transform) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, "r+");
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return false;
+    }
+    throw err;
+  }
+
+  try {
+    const raw = fs.readFileSync(fd, "utf8");
+    const updated = transform(raw);
+    if (updated === raw) {
+      return false;
+    }
+    const buf = Buffer.from(updated, "utf8");
+    fs.ftruncateSync(fd, 0);
+    fs.writeSync(fd, buf, 0, buf.length, 0);
+    return true;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 function readVersions() {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON, "utf8"));
@@ -68,14 +95,9 @@ function bumpVersions(nextVersion) {
   pkg.version = cleaned;
   fs.writeFileSync(PACKAGE_JSON, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
 
-  if (fs.existsSync(PACKAGE_LOCK)) {
-    const lockRaw = fs.readFileSync(PACKAGE_LOCK, "utf8");
-    const updatedLock = lockRaw.replace(
-      /("name": "mokuro",\s*"version": )"[^"]+"/g,
-      `$1"${cleaned}"`,
-    );
-    fs.writeFileSync(PACKAGE_LOCK, updatedLock, "utf8");
-  }
+  updateOptionalFile(PACKAGE_LOCK, (lockRaw) =>
+    lockRaw.replace(/("name": "mokuro",\s*"version": )"[^"]+"/g, `$1"${cleaned}"`),
+  );
 
   const tauriConf = JSON.parse(fs.readFileSync(TAURI_CONF, "utf8"));
   tauriConf.version = cleaned;
@@ -92,28 +114,28 @@ function bumpVersions(nextVersion) {
   }
   fs.writeFileSync(CARGO_TOML, updatedCargo, "utf8");
 
-  if (fs.existsSync(CARGO_LOCK)) {
-    const cargoLockRaw = fs.readFileSync(CARGO_LOCK, "utf8");
-    const updatedCargoLock = cargoLockRaw.replace(
-      /(name = "mokuro"\r?\nversion = )"[^"]+"/,
-      `$1"${cleaned}"`,
-    );
-    fs.writeFileSync(CARGO_LOCK, updatedCargoLock, "utf8");
-  }
+  updateOptionalFile(CARGO_LOCK, (cargoLockRaw) =>
+    cargoLockRaw.replace(/(name = "mokuro"\r?\nversion = )"[^"]+"/, `$1"${cleaned}"`),
+  );
 
   console.log(
     `Version mise à jour vers ${cleaned} dans package.json, package-lock.json, tauri.conf.json, Cargo.toml et Cargo.lock.`,
   );
 }
 
-const args = process.argv.slice(2);
-if (args[0] === "--check") {
-  checkVersions(args[1]);
-} else if (args[0]) {
-  bumpVersions(args[0]);
-} else {
-  console.error(
-    "Usage:\n  node scripts/release-version.mjs --check [vX.Y.Z]\n  node scripts/release-version.mjs <X.Y.Z>",
-  );
-  process.exit(1);
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  const args = process.argv.slice(2);
+  if (args[0] === "--check") {
+    checkVersions(args[1]);
+  } else if (args[0]) {
+    bumpVersions(args[0]);
+  } else {
+    console.error(
+      "Usage:\n  node scripts/release-version.mjs --check [vX.Y.Z]\n  node scripts/release-version.mjs <X.Y.Z>",
+    );
+    process.exit(1);
+  }
 }
