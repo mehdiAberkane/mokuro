@@ -5,6 +5,7 @@ import {
   Eye,
   Gamepad2,
   Package,
+  PictureInPicture2,
   RefreshCw,
   Search,
   X,
@@ -40,6 +41,8 @@ import {
   anonymizeItemForExport,
   anonymizePathText,
 } from "./utils/privacy";
+import { isMacPlatform } from "./utils/platform";
+import { useMiniWindow } from "./hooks/useMiniWindow";
 import { createUpdateBatcher } from "./utils/updateBatcher";
 import { newItemIds, previousScan } from "./utils/scanHistory";
 import { clearSessionState } from "./hooks/useSessionState";
@@ -579,6 +582,9 @@ export default function App() {
 
   const isScanning = scanState === "scanning";
 
+  // La mini-fenêtre n'est proposée que sur macOS : la version Windows est suivie par MOK-67.
+  const mini = useMiniWindow(isMacPlatform());
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const openPalette = useCallback(() => setPaletteOpen(true), []);
@@ -643,8 +649,20 @@ export default function App() {
         keywords: "capture anonymiser masquer",
         run: handleTogglePrivacyMode,
       },
+      ...(mini
+        ? [
+            {
+              id: "action:mini-window",
+              label: mini.open ? "Fermer la mini-fenêtre" : "Ouvrir la mini-fenêtre",
+              group: "Actions",
+              icon: PictureInPicture2,
+              keywords: "widget premier plan compact",
+              run: mini.onToggle,
+            },
+          ]
+        : []),
     ];
-  }, [focusSearch, handleTogglePrivacyMode, isScanning, privacyMode, runScan]);
+  }, [focusSearch, handleTogglePrivacyMode, isScanning, mini, privacyMode, runScan]);
 
   const paletteEntries = useCallback(
     (query: string): PaletteCommand[] => {
@@ -771,6 +789,7 @@ export default function App() {
         sizeProgress={sizeProgress}
         privacyMode={privacyMode}
         onTogglePrivacyMode={handleTogglePrivacyMode}
+        miniWindow={mini}
         counts={{ programs: programs.length, games: games.length }}
         version={appInfo?.version ?? "0.1.0"}
         searchInputRef={searchInputRef}

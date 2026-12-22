@@ -30,6 +30,10 @@ fn main() {
         "discover_installed_packages",
         "list_scan_history",
         "get_scan_history_snapshot",
+        "toggle_mini_window",
+        "is_mini_window_open",
+        "get_mini_summary",
+        "show_main_window",
     ]);
 
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))

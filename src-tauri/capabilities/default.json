@@ -37,6 +37,8 @@
     "allow-read-temperatures",
     "allow-discover-installed-packages",
     "allow-list-scan-history",
-    "allow-get-scan-history-snapshot"
+    "allow-get-scan-history-snapshot",
+    "allow-toggle-mini-window",
+    "allow-is-mini-window-open"
   ]
 }

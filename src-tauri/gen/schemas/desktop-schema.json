@@ -255,6 +255,12 @@
           "markdownDescription": "Enables the get_item_footprint command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_mini_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-mini-summary",
+          "markdownDescription": "Enables the get_mini_summary command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_scan_history_snapshot command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-scan-history-snapshot",
@@ -271,6 +277,12 @@
           "type": "string",
           "const": "allow-inspect-item-uninstall",
           "markdownDescription": "Enables the inspect_item_uninstall command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the is_mini_window_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-mini-window-open",
+          "markdownDescription": "Enables the is_mini_window_open command without any pre-configured scope."
         },
         {
           "description": "Enables the list_scan_history command without any pre-configured scope.",
@@ -337,6 +349,18 @@
           "type": "string",
           "const": "allow-set-privacy-mode",
           "markdownDescription": "Enables the set_privacy_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-main-window",
+          "markdownDescription": "Enables the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle_mini_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-toggle-mini-window",
+          "markdownDescription": "Enables the toggle_mini_window command without any pre-configured scope."
         },
         {
           "description": "Enables the trash_orphan_leftover command without any pre-configured scope.",
@@ -435,6 +459,12 @@
           "markdownDescription": "Denies the get_item_footprint command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_mini_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-mini-summary",
+          "markdownDescription": "Denies the get_mini_summary command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_scan_history_snapshot command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-scan-history-snapshot",
@@ -451,6 +481,12 @@
           "type": "string",
           "const": "deny-inspect-item-uninstall",
           "markdownDescription": "Denies the inspect_item_uninstall command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the is_mini_window_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-mini-window-open",
+          "markdownDescription": "Denies the is_mini_window_open command without any pre-configured scope."
         },
         {
           "description": "Denies the list_scan_history command without any pre-configured scope.",
@@ -517,6 +553,18 @@
           "type": "string",
           "const": "deny-set-privacy-mode",
           "markdownDescription": "Denies the set_privacy_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-main-window",
+          "markdownDescription": "Denies the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_mini_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-toggle-mini-window",
+          "markdownDescription": "Denies the toggle_mini_window command without any pre-configured scope."
         },
         {
           "description": "Denies the trash_orphan_leftover command without any pre-configured scope.",

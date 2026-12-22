@@ -8,6 +8,7 @@ pub mod history;
 pub mod homebrew;
 pub mod icon_cache;
 pub mod icons;
+pub mod mini_window;
 pub mod models;
 pub mod package_manager;
 pub mod privacy;
@@ -702,6 +703,7 @@ async fn check_package_updates(
         {
             eprintln!("[mokuro] {err}");
         }
+        mini_window::notify_summary_changed(&app);
     }
     Ok(report)
 }
@@ -1266,11 +1268,14 @@ async fn scan_installed_programs(
                     history_snapshot,
                     measured_sizes.into_inner().unwrap_or_default(),
                 );
+                mini_window::notify_summary_changed(&app_bg);
             }
         });
     } else {
+        let app_bg = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             scan_outputs.record(history_snapshot, Vec::new());
+            mini_window::notify_summary_changed(&app_bg);
         });
         let _ = app.emit(
             SIZE_EVENT_NAME,
@@ -1285,6 +1290,30 @@ async fn scan_installed_programs(
     }
 
     Ok(snapshot)
+}
+
+// Commandes asynchrones : créer une fenêtre depuis une commande synchrone bloque sous Windows.
+#[tauri::command]
+async fn toggle_mini_window(app: AppHandle) -> Result<bool, String> {
+    mini_window::toggle(&app)
+}
+
+#[tauri::command]
+fn is_mini_window_open(app: AppHandle) -> bool {
+    mini_window::is_open(&app)
+}
+
+#[tauri::command]
+async fn get_mini_summary(app: AppHandle) -> Result<mini_window::MiniSummary, String> {
+    let widget_dir = resolve_widget_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || mini_window::load_summary(widget_dir.as_deref()))
+        .await
+        .map_err(|err| format!("Lecture du résumé : {err}"))
+}
+
+#[tauri::command]
+async fn show_main_window(app: AppHandle) -> Result<(), String> {
+    mini_window::show_main_window(&app)
 }
 
 /// Drapeaux de persistance de la fenêtre principale (MOK-62) : taille, position et état maximisé,
@@ -1344,10 +1373,24 @@ pub fn run() {
             get_cached_inventory,
             scan_installed_programs,
             list_scan_history,
-            get_scan_history_snapshot
+            get_scan_history_snapshot,
+            toggle_mini_window,
+            is_mini_window_open,
+            get_mini_summary,
+            show_main_window
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Clic sur l'icône du Dock : la mini-fenêtre peut être la seule encore ouverte.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event
+                && let Err(err) = mini_window::show_main_window(_app)
+                && cfg!(debug_assertions)
+            {
+                eprintln!("[mokuro] {err}");
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1384,10 +1427,20 @@ mod tests {
             .map(|(list, _)| list)
             .expect("generate_handler! présent");
         let build_script = include_str!("../build.rs");
-        let capability: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/default.json"))
-                .expect("capability JSON valide");
-        let allowed = capability["permissions"].as_array().expect("permissions");
+        let allowed: Vec<serde_json::Value> = [
+            include_str!("../capabilities/default.json"),
+            include_str!("../capabilities/mini.json"),
+        ]
+        .into_iter()
+        .flat_map(|json| {
+            let capability: serde_json::Value =
+                serde_json::from_str(json).expect("capability JSON valide");
+            capability["permissions"]
+                .as_array()
+                .expect("permissions")
+                .clone()
+        })
+        .collect();
 
         let commands: Vec<&str> = handler
             .split(',')
@@ -1404,7 +1457,7 @@ mod tests {
             let permission = format!("allow-{}", command.replace('_', "-"));
             assert!(
                 allowed.iter().any(|p| p.as_str() == Some(&permission)),
-                "`{permission}` absente de capabilities/default.json"
+                "`{permission}` absente de capabilities/"
             );
         }
     }

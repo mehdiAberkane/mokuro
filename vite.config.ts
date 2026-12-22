@@ -9,6 +9,12 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  build: {
+    rolldownOptions: {
+      // Deux pages : la fenêtre principale et la mini-fenêtre (MOK-70).
+      input: ["index.html", "mini.html"],
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

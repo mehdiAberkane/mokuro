@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini",
+  "description": "Mini-fenêtre (MOK-70) : lecture des chiffres du dernier scan et ouverture de la fenêtre principale, rien d'autre",
+  "windows": ["mini"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-get-mini-summary",
+    "allow-show-main-window"
+  ]
+}
