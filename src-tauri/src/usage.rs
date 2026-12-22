@@ -4,6 +4,7 @@
 //! - Steam `userdata/<id>/config/localconfig.vdf` (`LastPlayed` par AppID) ;
 //! - Windows `UserAssist` (`HKCU\...\Explorer\UserAssist\{GUID}\Count`, décodage ROT13 + FILETIME) ;
 //! - Windows `BAM` (`HKLM\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings`, si lisible) ;
+//! - macOS : date de dernière ouverture connue de Spotlight (`mac_bundle`, MOK-53) ;
 //! - Métadonnées NTFS non intrusives (`accessed()` strictement postérieur à `modified()`,
 //!   uniquement sur fichiers locaux réels filtrés par `fs_guard`).
 
@@ -490,7 +491,16 @@ pub fn enrich_items_with_usage(
             }
         }
 
-        // 4. Fallback prudent NTFS atime si aucun signal registre/Steam trouvé
+        // 4. Spotlight (macOS), pour les éléments installés sous forme de `.app`
+        #[cfg(target_os = "macos")]
+        if let Some(loc) = item.install_location.as_deref()
+            && let Some(ts) = crate::mac_bundle::last_used_unix_secs(Path::new(loc))
+            && (MIN_VALID_UNIX_SECS..=MAX_VALID_UNIX_SECS).contains(&ts)
+        {
+            best_ts = Some(best_ts.map_or(ts, |cur| cur.max(ts)));
+        }
+
+        // 5. Fallback prudent NTFS atime si aucun signal registre/Steam trouvé
         if best_ts.is_none()
             && item.last_used_at.is_none()
             && allow_fs_atime_fallback

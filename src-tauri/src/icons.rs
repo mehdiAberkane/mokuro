@@ -717,7 +717,27 @@ fn extract_from_source_path(
     })
 }
 
-/// Extrait et met en cache l'icône d'une cible (Steam librarycache → `DisplayIcon` → `.exe`/`.ico` fallback).
+/// Met en cache l'icône d'un `.app`. Son `Info.plist`, réécrit à chaque mise à jour de
+/// l'application, sert de source datée pour savoir quand la renouveler.
+#[cfg(target_os = "macos")]
+fn extract_from_app_bundle(bundle: &Path, cache_dir: &Path, stem: &str) -> Option<ExtractedIcon> {
+    let source = bundle.join("Contents").join("Info.plist");
+    let source_mtime_ms = file_mtime_ms(&source);
+    let bytes = crate::mac_bundle::icon_png(bundle, ICON_DISPLAY_PX)?;
+
+    let tag = icon_cache_stem(&format!("{}|{source_mtime_ms:?}", bundle.display()));
+    let file_name = format!("{stem}-{}.png", &tag[..8]);
+    let icon_cache_path = write_cache_file_atomic(&cache_dir.join(&file_name), &bytes)?;
+    Some(ExtractedIcon {
+        icon_cache_path,
+        file_name,
+        bytes: bytes.len() as u64,
+        source,
+        source_mtime_ms,
+    })
+}
+
+/// Extrait et met en cache l'icône d'une cible (Steam librarycache → `DisplayIcon` → `.app` macOS → `.exe`/`.ico` fallback).
 pub fn extract_icon_for_target(
     target: &IconTarget,
     cache_dir: &Path,
@@ -742,7 +762,15 @@ pub fn extract_icon_for_target(
         return Some(icon);
     }
 
-    // 3. Fallback `.ico` ou `.exe` principal dans `install_location`
+    // 3. Icône d'une application macOS, telle que l'affiche le Finder
+    #[cfg(target_os = "macos")]
+    if let Some(location) = target.install_location.as_deref()
+        && let Some(icon) = extract_from_app_bundle(Path::new(location), cache_dir, &stem)
+    {
+        return Some(icon);
+    }
+
+    // 4. Fallback `.ico` ou `.exe` principal dans `install_location`
     let fallback_path =
         find_fallback_icon_in_install_dir(target.install_location.as_deref()?, &target.name)?;
     extract_from_source_path(&fallback_path, 0, cache_dir, &stem)
