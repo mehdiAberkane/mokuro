@@ -279,6 +279,19 @@ jobs:
             ${{ runner.temp }}/release-assets/*.dmg
             ${{ runner.temp }}/release-assets/*.app.tar.gz
 
+      # attest-sbom lit `sbom-path` tel quel : un motif (`*`) n'y est pas développé.
+      - name: Localiser les SBOM
+        id: sbom
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for kind in rust npm; do
+            file="$RUNNER_TEMP/release-assets/Mokuro_${TAG_NAME#v}_sbom-$kind.cdx.json"
+            jq -e '.bomFormat and .serialNumber and .specVersion' "$file" > /dev/null
+            echo "$kind=$file" >> "$GITHUB_OUTPUT"
+          done
+
       - name: Attester le SBOM Rust sur les installateurs
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
@@ -287,7 +300,7 @@ jobs:
             ${{ runner.temp }}/release-assets/*.msi
             ${{ runner.temp }}/release-assets/*.dmg
             ${{ runner.temp }}/release-assets/*.app.tar.gz
-          sbom-path: ${{ runner.temp }}/release-assets/*_sbom-rust.cdx.json
+          sbom-path: ${{ steps.sbom.outputs.rust }}
 
       - name: Attester le SBOM npm sur les installateurs
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
@@ -297,7 +310,7 @@ jobs:
             ${{ runner.temp }}/release-assets/*.msi
             ${{ runner.temp }}/release-assets/*.dmg
             ${{ runner.temp }}/release-assets/*.app.tar.gz
-          sbom-path: ${{ runner.temp }}/release-assets/*_sbom-npm.cdx.json
+          sbom-path: ${{ steps.sbom.outputs.npm }}
 
       - name: Publier la GitHub Release
         env:
