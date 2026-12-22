@@ -9,6 +9,7 @@ import {
   ListChecks,
   Package,
   Settings,
+  Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { PageId } from "../../types/navigation";
@@ -25,6 +26,7 @@ export const PRIMARY_NAV: NavEntry[] = [
   { id: "programs", label: "Logiciels", icon: Package, countKey: "programs" },
   { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
   { id: "storage", label: "Stockage", icon: HardDrive },
+  { id: "cleanup", label: "Libérer de l'espace", icon: Sparkles },
   { id: "evolution", label: "Évolution", icon: History },
   { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
   { id: "reinstall", label: "Pack & Diff PC", icon: ArrowLeftRight },
