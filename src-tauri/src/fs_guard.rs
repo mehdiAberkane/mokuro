@@ -509,7 +509,6 @@ mod tests {
     use super::*;
 
     #[cfg(target_os = "macos")]
-    #[cfg(target_os = "macos")]
     #[test]
     fn personal_folders_are_flagged_only_at_their_root() {
         let home = Path::new("/Users/test");
@@ -528,6 +527,7 @@ mod tests {
         assert!(!is_prompting_folder(Path::new("/Documents"), home));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn detects_dataless_flag_among_others() {
         // UF_COMPRESSED (0x20) et UF_HIDDEN (0x8000) ne désignent pas un fichier resté dans iCloud.
