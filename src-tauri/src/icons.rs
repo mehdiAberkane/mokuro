@@ -765,7 +765,8 @@ pub fn extract_icon_for_target(
     // 3. Icône d'une application macOS, telle que l'affiche le Finder
     #[cfg(target_os = "macos")]
     if let Some(location) = target.install_location.as_deref()
-        && let Some(icon) = extract_from_app_bundle(Path::new(location), cache_dir, &stem)
+        && let Some(app) = crate::mac_bundle::app_of_item(&target.id, Path::new(location))
+        && let Some(icon) = extract_from_app_bundle(&app, cache_dir, &stem)
     {
         return Some(icon);
     }

@@ -34,7 +34,7 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     id: "games",
     label: "Jeux vidéo",
     title: "Bibliothèque de jeux",
-    subtitle: "Jeux installés via Steam et autres launchers PC sans doublons",
+    subtitle: "Jeux installés via Steam et autres launchers, sans doublons",
   },
   storage: {
     id: "storage",

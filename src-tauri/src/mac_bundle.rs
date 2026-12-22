@@ -4,7 +4,7 @@
 //! ouvert par Mokuro.
 
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::ImageFormat;
 use objc2::AnyThread;
@@ -54,6 +54,34 @@ pub fn last_used_unix_secs(bundle: &Path) -> Option<u64> {
     })
 }
 
+/// Le `.app` d'un élément de l'inventaire. Un jeu de launcher est un dossier qui contient son
+/// `.app` (`steamapps/common/<jeu>/<jeu>.app`) ; les autres éléments sont eux-mêmes le `.app`.
+pub fn app_of_item(item_id: &str, location: &Path) -> Option<PathBuf> {
+    if is_app_bundle(location) {
+        return Some(location.to_path_buf());
+    }
+    if !(item_id.starts_with("steam:") || item_id.starts_with("launcher:"))
+        || !location.to_str().is_some_and(is_safe_scannable_dir)
+    {
+        return None;
+    }
+    let mut apps: Vec<PathBuf> = std::fs::read_dir(location)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_app_bundle(path))
+        .collect();
+    apps.sort();
+    let folder = location.file_name().map(|n| n.to_ascii_lowercase());
+    let same_name = apps
+        .iter()
+        .position(|app| app.file_stem().map(|n| n.to_ascii_lowercase()) == folder);
+    match same_name {
+        Some(index) => Some(apps.swap_remove(index)),
+        None => apps.into_iter().next(),
+    }
+}
+
 /// Icône affichée par le Finder, en PNG d'au plus `side_px` pixels de côté. macOS lit aussi bien
 /// un `.icns` qu'un catalogue `Assets.car`.
 pub fn icon_png(bundle: &Path, side_px: u32) -> Option<Vec<u8>> {
@@ -95,6 +123,21 @@ pub fn icon_png(bundle: &Path, side_px: u32) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn finds_the_app_inside_a_launcher_game_folder_only() {
+        let root = std::env::temp_dir().join(format!("mokuro_game_app_{}", std::process::id()));
+        let game = root.join("Nebula Drift");
+        for app in ["Crash Reporter.app", "nebula drift.app"] {
+            fs::create_dir_all(game.join(app)).unwrap();
+        }
+        let expected = game.join("nebula drift.app");
+        assert_eq!(app_of_item("steam:1", &game), Some(expected.clone()));
+        assert_eq!(app_of_item("launcher:gog:1", &expected), Some(expected));
+        assert_eq!(app_of_item("portable:x", &game), None);
+        assert_eq!(app_of_item("steam:1", Path::new("/Applications")), None);
+        let _ = fs::remove_dir_all(&root);
+    }
 
     fn temp_root(name: &str) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!("mokuro_{name}_{}", std::process::id()));

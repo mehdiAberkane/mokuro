@@ -2,6 +2,8 @@ pub mod cli_managers;
 pub mod launchers;
 #[cfg(target_os = "macos")]
 pub mod mac_apps;
+#[cfg(target_os = "macos")]
+pub mod mac_launchers;
 pub mod ms_store;
 pub mod portable;
 pub mod registry;
@@ -438,6 +440,8 @@ pub fn scan_all_installed_timed(
     let outputs = run_providers_parallel(&providers);
     let timings = outputs.iter().map(|o| o.timing.clone()).collect();
     let items = merge_provider_outputs(outputs.into_iter().map(|o| o.items).collect());
+    #[cfg(target_os = "macos")]
+    let items = mac_launchers::absorb_game_bundles(items);
     (items, timings)
 }
 

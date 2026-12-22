@@ -4,6 +4,7 @@ import type { GameSaves, OrphanConfidence } from "../../types/inventory";
 import { archiveGameSaves, getGameSaves, restoreGameSaves } from "../../services/inventoryService";
 import { loadItemDetail } from "../../utils/itemDetailCache";
 import { formatBytes } from "../../utils/format";
+import { isMacPlatform } from "../../utils/platform";
 import { Badge } from "../ui/Badge";
 
 interface GameSavesSectionProps {
@@ -148,7 +149,9 @@ export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSecti
         <p className="text-xs text-zinc-500">Recherche des sauvegardes…</p>
       ) : !saves || saves.folders.length === 0 ? (
         <p className="text-xs text-zinc-500">
-          Aucun dossier de sauvegardes repéré dans My Games, Saved Games, AppData ou Steam.
+          {isMacPlatform()
+            ? "Aucun dossier de sauvegardes repéré dans Steam."
+            : "Aucun dossier de sauvegardes repéré dans My Games, Saved Games, AppData ou Steam."}
         </p>
       ) : (
         <>

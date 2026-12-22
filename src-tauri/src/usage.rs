@@ -494,7 +494,8 @@ pub fn enrich_items_with_usage(
         // 4. Spotlight (macOS), pour les éléments installés sous forme de `.app`
         #[cfg(target_os = "macos")]
         if let Some(loc) = item.install_location.as_deref()
-            && let Some(ts) = crate::mac_bundle::last_used_unix_secs(Path::new(loc))
+            && let Some(app) = crate::mac_bundle::app_of_item(&item.id, Path::new(loc))
+            && let Some(ts) = crate::mac_bundle::last_used_unix_secs(&app)
             && (MIN_VALID_UNIX_SECS..=MAX_VALID_UNIX_SECS).contains(&ts)
         {
             best_ts = Some(best_ts.map_or(ts, |cur| cur.max(ts)));

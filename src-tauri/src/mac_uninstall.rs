@@ -17,6 +17,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use crate::actions::{UninstallMethod, UninstallPlan};
 use crate::homebrew::{find_brew_prefix, is_valid_brew_name, uninstall_cask};
 use crate::mac_bundle::is_app_bundle;
+use crate::mac_leftovers::{AppPresence, system_app_presence};
 use crate::models::{InstalledItem, ItemSource};
 use crate::scanners::mac_apps::default_application_roots;
 
@@ -79,6 +80,51 @@ pub fn build_plan(item: &InstalledItem) -> Result<UninstallPlan, String> {
     ))
 }
 
+/// Identifiant de bundle du client Steam.
+const STEAM_BUNDLE_ID: &str = "com.valvesoftware.steam";
+
+/// Plan d'un jeu Steam (MOK-50) : Steam reçoit la demande et la confirme dans sa fenêtre.
+/// L'adresse est confiée à Steam nommément, jamais à une autre application.
+pub fn build_steam_plan(item: &InstalledItem, app_id: u32) -> Result<UninstallPlan, String> {
+    if system_app_presence(STEAM_BUNDLE_ID) != AppPresence::Present {
+        return Err("Client Steam introuvable sur ce Mac.".to_string());
+    }
+    let mut plan = UninstallPlan::new_mac(
+        item,
+        UninstallMethod::SteamUri,
+        "/usr/bin/open".to_string(),
+        steam_open_args(app_id).to_vec(),
+        vec!["Steam va s'ouvrir et demander confirmation : le jeu n'est retiré qu'après votre accord dans Steam, puis il faut actualiser la liste.".to_string()],
+    );
+    plan.is_steam_uri = true;
+    Ok(plan)
+}
+
+fn steam_open_args(app_id: u32) -> [String; 3] {
+    [
+        "-b".to_string(),
+        STEAM_BUNDLE_ID.to_string(),
+        format!("steam://uninstall/{app_id}"),
+    ]
+}
+
+fn open_steam(uri: &str) -> Result<(), String> {
+    let app_id: u32 = uri
+        .strip_prefix("steam://uninstall/")
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(|| "Adresse Steam invalide.".to_string())?;
+    let status = std::process::Command::new("/usr/bin/open")
+        .args(steam_open_args(app_id))
+        .current_dir("/")
+        .status()
+        .map_err(|e| format!("Impossible d'ouvrir Steam : {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Impossible d'ouvrir Steam.".to_string())
+    }
+}
+
 /// Exécute un plan construit par [`build_plan`], en refaisant les vérifications.
 pub fn execute_plan(plan: &UninstallPlan) -> Result<(), String> {
     let target = plan
@@ -91,6 +137,7 @@ pub fn execute_plan(plan: &UninstallPlan) -> Result<(), String> {
             move_to_trash(&app).map(drop)
         }
         UninstallMethod::Brew => uninstall_cask(target),
+        UninstallMethod::SteamUri => open_steam(target),
         _ => Err("Méthode de désinstallation non prise en charge sur macOS.".to_string()),
     }
 }
@@ -255,6 +302,23 @@ mod tests {
             steam_app_id: None,
             startup_impact: Default::default(),
             startup_entries: Vec::new(),
+        }
+    }
+
+    /// Seuls les refus sont exécutés : une adresse valide ouvrirait réellement Steam.
+    #[test]
+    fn steam_uninstall_targets_steam_with_a_numeric_id_only() {
+        assert_eq!(
+            steam_open_args(620),
+            ["-b", "com.valvesoftware.steam", "steam://uninstall/620"]
+        );
+        for uri in [
+            "steam://uninstall/",
+            "steam://uninstall/620/../x",
+            "steam://run/620",
+            "https://example.com",
+        ] {
+            assert!(open_steam(uri).is_err(), "{uri}");
         }
     }
 

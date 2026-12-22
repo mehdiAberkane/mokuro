@@ -295,6 +295,8 @@ export function ItemDetailDrawer({
       case "chocolatey":
       case "cargo":
         return "Outil installé via un gestionnaire CLI sans désinstalleur Windows standard.";
+      case "launcher":
+        return "Jeu géré par son launcher : désinstallez-le depuis celui-ci.";
       default:
         return "Aucun désinstalleur pris en charge détecté pour cet élément.";
     }

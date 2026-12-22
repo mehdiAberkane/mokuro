@@ -36,20 +36,23 @@ pub fn scan_mac_applications() -> Vec<InstalledItem> {
     scan_application_roots(&default_application_roots())
 }
 
-/// Parcourt des racines données (injectables en test).
-pub fn scan_application_roots(roots: &[PathBuf]) -> Vec<InstalledItem> {
+/// Chemins des `.app` de ces racines, sans doublon.
+pub(crate) fn application_bundles(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut bundles = Vec::new();
     for root in roots {
         collect_bundles(root, 0, &mut bundles);
     }
-
-    let mut seen_ids = HashSet::new();
+    bundles.truncate(MAX_BUNDLES);
     let mut seen_paths = HashSet::new();
+    bundles.retain(|bundle| seen_paths.insert(bundle.clone()));
+    bundles
+}
+
+/// Parcourt des racines données (injectables en test).
+pub fn scan_application_roots(roots: &[PathBuf]) -> Vec<InstalledItem> {
+    let mut seen_ids = HashSet::new();
     let mut items = Vec::new();
-    for bundle in bundles.into_iter().take(MAX_BUNDLES) {
-        if !seen_paths.insert(bundle.clone()) {
-            continue;
-        }
+    for bundle in application_bundles(roots) {
         match read_app_bundle(&bundle) {
             Some(item) => {
                 if seen_ids.insert(item.id.clone()) {

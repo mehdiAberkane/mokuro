@@ -69,7 +69,7 @@ export function DashboardPage({
     {
       label: "Jeux vidéo",
       value: hasData ? String(stats.gamesCount) : "—",
-      hint: hasData ? `${formatBytes(stats.gamesBytes)} cumulés` : "Steam & launchers PC",
+      hint: hasData ? `${formatBytes(stats.gamesBytes)} cumulés` : "Steam et autres launchers",
       icon: Gamepad2,
       accent: "text-emerald-400 bg-emerald-500/15",
     },

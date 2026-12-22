@@ -630,7 +630,12 @@ pub fn build_uninstall_plan(
     if matches!(
         item.source,
         ItemSource::MacApp | ItemSource::MacAppStore | ItemSource::HomebrewCask
-    ) {
+    ) || (item.source == ItemSource::Launcher
+        && item
+            .uninstall_string
+            .as_deref()
+            .is_some_and(|raw| raw.starts_with(crate::mac_uninstall::TRASH_UNINSTALL_PREFIX)))
+    {
         return crate::mac_uninstall::build_plan(item);
     }
 
@@ -689,6 +694,11 @@ pub fn build_uninstall_plan(
             return Err(
                 "Incohérence entre l'URI Steam et le Steam AppID de l'élément.".to_string(),
             );
+        }
+
+        #[cfg(target_os = "macos")]
+        if verify_fs {
+            return crate::mac_uninstall::build_steam_plan(item, parsed_id);
         }
 
         let steam_exe = if verify_fs {
