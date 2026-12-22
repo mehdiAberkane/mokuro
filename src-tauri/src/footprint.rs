@@ -46,6 +46,15 @@ pub enum FootprintCategory {
     ProgramData,
     MyGames,
     SteamShadercache,
+    MacApplicationSupport,
+    MacCaches,
+    MacPreferences,
+    MacContainers,
+    MacGroupContainers,
+    MacSavedState,
+    MacLogs,
+    MacHttpStorages,
+    MacWebkit,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -97,6 +106,8 @@ pub struct OrphanScanReport {
     pub items: Vec<OrphanLeftover>,
     pub total_bytes: u64,
     pub high_confidence_count: usize,
+    /// Dossiers que le système a refusé de laisser lire : signalés, jamais comptés comme vides.
+    pub unreadable_paths: Vec<String>,
     pub scanned_at_ms: u64,
     pub cancelled: bool,
 }
@@ -117,6 +128,8 @@ pub struct FootprintRoots {
     pub program_data: Option<PathBuf>,
     pub my_games: Option<PathBuf>,
     pub steam_libraries: Vec<PathBuf>,
+    /// `~/Library` sur macOS (MOK-52), sinon `None`.
+    pub mac_library: Option<PathBuf>,
 }
 
 impl FootprintRoots {
@@ -159,6 +172,9 @@ impl FootprintRoots {
             program_data,
             my_games,
             steam_libraries,
+            mac_library: env::var_os("HOME")
+                .filter(|home| cfg!(target_os = "macos") && !home.is_empty())
+                .map(|home| PathBuf::from(home).join("Library")),
         }
     }
 
@@ -430,7 +446,7 @@ pub(crate) fn is_protected_folder_name(folder_name: &str) -> bool {
 }
 
 /// Construit les clés de correspondance propres à un `InstalledItem` (nom + dossier feuille).
-fn extract_item_match_keys(item: &InstalledItem) -> Vec<String> {
+pub(crate) fn extract_item_match_keys(item: &InstalledItem) -> Vec<String> {
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
 
@@ -589,6 +605,11 @@ pub fn compute_item_footprint(
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if let Some(library) = roots.mac_library.as_deref() {
+        companion_dirs.extend(crate::mac_leftovers::companion_dirs(library, item, cancel));
+    }
+
     companion_dirs.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     let companion_total_bytes: u64 = companion_dirs.iter().map(|d| d.size_bytes).sum();
     let combined_total_bytes = item
@@ -606,14 +627,14 @@ pub fn compute_item_footprint(
 }
 
 /// Construit l'index des clés et chemins des programmes actuellement installés pour exclure tout faux positif.
-struct InstalledIndex {
+pub(crate) struct InstalledIndex {
     exact_keys: HashSet<String>,
     word_tokens: HashSet<String>,
     install_locations: Vec<String>,
 }
 
 impl InstalledIndex {
-    fn from_items(items: &[InstalledItem]) -> Self {
+    pub(crate) fn from_items(items: &[InstalledItem]) -> Self {
         let mut exact_keys = HashSet::new();
         let mut word_tokens = HashSet::new();
         let mut install_locations = Vec::new();
@@ -669,7 +690,11 @@ impl InstalledIndex {
         {
             return true;
         }
+        self.matches_name(folder_name)
+    }
 
+    /// Correspondance par nom seulement (nom de dossier contre programmes et éditeurs installés).
+    pub(crate) fn matches_name(&self, folder_name: &str) -> bool {
         let key = normalize_match_key(folder_name);
         if key.len() < 3 {
             return true; // Trop court pour affirmer que c'est un résidu
@@ -742,6 +767,8 @@ pub(crate) struct OrphanDirStats {
     pub(crate) size_bytes: u64,
     pub(crate) newest_mtime_secs: Option<u64>,
     pub(crate) contains_sensitive_files: bool,
+    /// Au moins un sous-dossier refusé par le système : la taille est alors incomplète.
+    pub(crate) unreadable: bool,
 }
 
 /// Parcourt un dossier candidat en une seule passe : calcule sa taille réelle, relève la date
@@ -769,8 +796,12 @@ pub(crate) fn inspect_orphan_dir(root: &Path, cancel: &AtomicBool) -> Option<Orp
         if started.elapsed() >= ORPHAN_MAX_DURATION || entries_seen >= ORPHAN_MAX_ENTRIES {
             break;
         }
-        let Ok(read_dir) = fs::read_dir(&dir) else {
-            continue;
+        let read_dir = match fs::read_dir(&dir) {
+            Ok(read_dir) => read_dir,
+            Err(e) => {
+                stats.unreadable |= e.kind() == std::io::ErrorKind::PermissionDenied;
+                continue;
+            }
         };
         for entry in read_dir.flatten() {
             entries_seen += 1;
@@ -909,6 +940,7 @@ pub fn scan_orphan_leftovers(
     let mut found: Vec<OrphanLeftover> = Vec::new();
     let mut seen_paths: HashSet<String> = HashSet::new();
     let mut cancelled = false;
+    let mut unreadable_paths: Vec<String> = Vec::new();
 
     'zones: for (category, _, zone_root) in roots.scan_zones() {
         if cancel.load(Ordering::Relaxed) {
@@ -960,6 +992,10 @@ pub fn scan_orphan_leftovers(
                 }
                 continue;
             };
+            if stats.unreadable && stats.size_bytes == 0 {
+                unreadable_paths.push(norm_path);
+                continue;
+            }
             if stats.size_bytes < min_size_bytes {
                 continue;
             }
@@ -996,6 +1032,21 @@ pub fn scan_orphan_leftovers(
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if let Some(library) = roots.mac_library.as_deref().filter(|_| !cancelled) {
+        let mac = crate::mac_leftovers::scan(
+            library,
+            installed_items,
+            min_size_bytes,
+            now_secs,
+            cancel,
+            &crate::mac_leftovers::system_app_presence,
+        );
+        found.extend(mac.items);
+        unreadable_paths.extend(mac.unreadable);
+        cancelled = mac.cancelled;
+    }
+
     // Trier par niveau de confiance (High -> Medium -> Low), puis par taille décroissante
     let conf_rank = |c: OrphanConfidence| match c {
         OrphanConfidence::High => 0u8,
@@ -1022,6 +1073,7 @@ pub fn scan_orphan_leftovers(
         items: found,
         total_bytes,
         high_confidence_count,
+        unreadable_paths,
         scanned_at_ms,
         cancelled,
     }
@@ -1033,6 +1085,15 @@ pub fn validate_orphan_target_path(
     target_path: &str,
     roots: &FootprintRoots,
 ) -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    if let Some(library) = roots.mac_library.as_deref() {
+        return crate::mac_leftovers::validate_target(
+            target_path,
+            library,
+            &crate::mac_leftovers::system_app_presence,
+        );
+    }
+
     let norm =
         normalize_path(target_path).ok_or_else(|| "Chemin de résidu invalide.".to_string())?;
     if !is_safe_scannable_dir(&norm) {
@@ -1275,12 +1336,19 @@ pub fn send_orphan_to_recycle_bin(target_path: &str, roots: &FootprintRoots) -> 
     Ok(())
 }
 
-#[cfg(not(windows))]
+/// Met un reste validé à la Corbeille du Mac, puis vérifie qu'il s'y trouve (MOK-52).
+#[cfg(target_os = "macos")]
+pub fn send_orphan_to_recycle_bin(target_path: &str, roots: &FootprintRoots) -> Result<(), String> {
+    let canonical = validate_orphan_target_path(target_path, roots)?;
+    crate::mac_uninstall::move_to_trash(&canonical).map(drop)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn send_orphan_to_recycle_bin(
     _target_path: &str,
     _roots: &FootprintRoots,
 ) -> Result<(), String> {
-    Err("L'envoi vers la Corbeille Windows est uniquement pris en charge sous Windows.".to_string())
+    Err("L'envoi vers la Corbeille n'est pas pris en charge sur ce système.".to_string())
 }
 
 /// Dossier par défaut pour les archives `.zip` de sauvegarde avant nettoyage (`Documents\Mokuro-Backups`).
@@ -1396,7 +1464,19 @@ pub fn archive_orphan_to_zip(
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
 
-        let files_archived = write_dir_into_zip(&mut zip_writer, &canonical, "", options)?;
+        let files_archived = if canonical.is_file() {
+            // Fichier isolé (préférences macOS).
+            zip_writer
+                .start_file(raw_name, options)
+                .map_err(|e| format!("Erreur d'écriture dans l'archive .zip : {e}"))?;
+            let mut src = fs::File::open(&canonical)
+                .map_err(|e| format!("Impossible de lire le fichier à archiver : {e}"))?;
+            std::io::copy(&mut src, &mut zip_writer)
+                .map_err(|e| format!("Erreur de copie dans l'archive .zip : {e}"))?;
+            1
+        } else {
+            write_dir_into_zip(&mut zip_writer, &canonical, "", options)?
+        };
 
         let mut finished = zip_writer
             .finish()
@@ -1532,6 +1612,7 @@ mod tests {
             program_data: None,
             my_games: Some(my_games),
             steam_libraries: vec![steam_lib],
+            mac_library: None,
         };
 
         let game = InstalledItem {
@@ -1600,6 +1681,7 @@ mod tests {
             program_data: None,
             my_games: None,
             steam_libraries: Vec::new(),
+            mac_library: None,
         };
 
         let installed = vec![InstalledItem {
@@ -1717,6 +1799,7 @@ mod tests {
             program_data: None,
             my_games: Some(my_games),
             steam_libraries: Vec::new(),
+            mac_library: None,
         };
 
         let now_secs = SystemTime::now()

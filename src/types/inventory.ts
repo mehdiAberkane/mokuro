@@ -52,7 +52,16 @@ export type FootprintCategory =
   | "appdata_local"
   | "program_data"
   | "my_games"
-  | "steam_shadercache";
+  | "steam_shadercache"
+  | "mac_application_support"
+  | "mac_caches"
+  | "mac_preferences"
+  | "mac_containers"
+  | "mac_group_containers"
+  | "mac_saved_state"
+  | "mac_logs"
+  | "mac_http_storages"
+  | "mac_webkit";
 
 export interface CompanionDir {
   category: FootprintCategory;
@@ -130,6 +139,8 @@ export interface OrphanScanReport {
   items: OrphanLeftover[];
   totalBytes: number;
   highConfidenceCount: number;
+  /** Dossiers que le système a refusé de laisser lire (ni vides, ni comptés). */
+  unreadablePaths?: string[];
   scannedAtMs: number;
   cancelled?: boolean;
 }

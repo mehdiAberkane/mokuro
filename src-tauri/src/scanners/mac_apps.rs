@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::fs_guard::{safe_join_relative, should_skip_entry_metadata};
+use crate::mac_uninstall::TRASH_UNINSTALL_PREFIX;
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, extract_drive, normalize_path,
 };
@@ -133,14 +134,27 @@ pub fn has_app_store_receipt(bundle: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file())
 }
 
-/// Lit un bundle `.app` ; `None` si son `Info.plist` est absent ou illisible.
-pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
-    let plist_path = bundle.join("Contents").join("Info.plist");
-    let meta = fs::symlink_metadata(&plist_path).ok()?;
+/// `Info.plist` d'un bundle, s'il est lisible et de taille raisonnable.
+fn read_info_plist(bundle: &Path) -> Option<plist::Value> {
+    let path = bundle.join("Contents").join("Info.plist");
+    let meta = fs::symlink_metadata(&path).ok()?;
     if !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
         return None;
     }
-    let value = plist::Value::from_file(&plist_path).ok()?;
+    plist::Value::from_file(&path).ok()
+}
+
+/// Identifiant de bundle (`com.editeur.app`) d'un `.app`.
+pub fn read_bundle_id(bundle: &Path) -> Option<String> {
+    plist_string(
+        read_info_plist(bundle)?.as_dictionary()?,
+        "CFBundleIdentifier",
+    )
+}
+
+/// Lit un bundle `.app` ; `None` si son `Info.plist` est absent ou illisible.
+pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
+    let value = read_info_plist(bundle)?;
     let dict = value.as_dictionary()?;
 
     let stem = bundle
@@ -192,12 +206,12 @@ pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
         publisher: bundle_id.as_deref().and_then(publisher_from_bundle_id),
         version,
         drive: extract_drive(&location),
+        uninstall_string: Some(format!("{TRASH_UNINSTALL_PREFIX}{location}")),
         install_location: Some(location),
         size_bytes: None,
         size_source: SizeSource::Unknown,
         install_date,
         last_used_at: None,
-        uninstall_string: None,
         display_icon,
         icon_cache_path: None,
         steam_app_id: None,

@@ -318,6 +318,8 @@ fn merge_cask_and_app(existing: &mut InstalledItem, incoming: InstalledItem) {
         _ => return,
     };
     app.source = ItemSource::HomebrewCask;
+    // Homebrew doit désinstaller ce qu'il a installé, sinon il croirait l'application présente.
+    app.uninstall_string = cask.uninstall_string;
     if app.version.is_none() {
         app.version = cask.version;
     }

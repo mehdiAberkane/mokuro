@@ -52,7 +52,7 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     id: "leftovers",
     label: "Résidus",
     title: "Résidus orphelins",
-    subtitle: "Dossiers AppData, ProgramData et My Games d'anciennes installations (Corbeille réversible)",
+    subtitle: "Dossiers laissés par d'anciennes installations (Corbeille réversible)",
   },
   updates: {
     id: "updates",
