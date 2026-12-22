@@ -14,6 +14,8 @@ interface AppShellProps {
   sizeProgress: SizeScanProgress;
   privacyMode: boolean;
   onTogglePrivacyMode: () => void;
+  /** Absent là où la mini-fenêtre n'est pas proposée (MOK-70). */
+  miniWindow?: { open: boolean; onToggle: () => void };
   counts: {
     programs: number;
     games: number;
@@ -34,6 +36,7 @@ export function AppShell({
   sizeProgress,
   privacyMode,
   onTogglePrivacyMode,
+  miniWindow,
   counts,
   version,
   searchInputRef,
@@ -59,6 +62,7 @@ export function AppShell({
           isRefreshing={scanState === "scanning"}
           privacyMode={privacyMode}
           onTogglePrivacyMode={onTogglePrivacyMode}
+          miniWindow={miniWindow}
           searchInputRef={searchInputRef}
           onOpenPalette={onOpenPalette}
         />

@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Command, Eye, EyeOff, RefreshCw, Search, X } from "lucide-react";
+import { Command, Eye, EyeOff, PictureInPicture2, RefreshCw, Search, X } from "lucide-react";
 import { NAV_LIST_SELECTOR, focusNavEntry, modifierLabel } from "../../utils/shortcuts";
 import type { PageMeta } from "../../types/navigation";
 import { Button } from "../ui/Button";
@@ -12,6 +12,7 @@ interface TopBarProps {
   isRefreshing: boolean;
   privacyMode: boolean;
   onTogglePrivacyMode: () => void;
+  miniWindow?: { open: boolean; onToggle: () => void };
   searchInputRef: RefObject<HTMLInputElement | null>;
   onOpenPalette: () => void;
 }
@@ -24,6 +25,7 @@ export function TopBar({
   isRefreshing,
   privacyMode,
   onTogglePrivacyMode,
+  miniWindow,
   searchInputRef,
   onOpenPalette,
 }: TopBarProps) {
@@ -85,6 +87,24 @@ export function TopBar({
         >
           <Command className="h-4 w-4" />
         </Button>
+
+        {miniWindow ? (
+          <Button
+            variant={miniWindow.open ? "primary" : "secondary"}
+            size="md"
+            onClick={miniWindow.onToggle}
+            aria-pressed={miniWindow.open}
+            aria-label="Mini-fenêtre"
+            title={
+              miniWindow.open
+                ? "Fermer la mini-fenêtre"
+                : "Ouvrir la mini-fenêtre, toujours au premier plan"
+            }
+            className="px-2.5"
+          >
+            <PictureInPicture2 className="h-4 w-4" />
+          </Button>
+        ) : null}
 
         <Button
           variant={privacyMode ? "primary" : "secondary"}
