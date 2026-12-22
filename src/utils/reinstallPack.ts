@@ -1,4 +1,5 @@
 import type { InstalledItem, ItemKind } from "../types/inventory";
+import { looksLikeBrewfile, parseBrewfile } from "./brewfile";
 import { compareText } from "./collator";
 import { normalizeAnnotation, type ItemAnnotations } from "./itemAnnotations";
 import { anonymizePathText } from "./privacy";
@@ -54,13 +55,15 @@ export interface WingetImportManifest {
   Sources: WingetImportSourceBlock[];
 }
 
-export type ImportedManifestFormat = "mokuro-pack" | "mokuro-inventory" | "winget-import";
+export type ImportedManifestFormat = "mokuro-pack" | "mokuro-inventory" | "winget-import" | "brewfile";
 
 export interface ImportedManifest {
   format: ImportedManifestFormat;
   label: string;
   exportedAt: string | null;
   items: MokuroPackItem[];
+  /** Texte d'origine d'un Brewfile et lignes à relire avant de le lancer. */
+  brewfile?: { content: string; unknownLines: string[] };
 }
 
 export interface VersionDiffEntry {
@@ -318,6 +321,39 @@ function annotationFields(entry: Record<string, unknown>): Pick<MokuroPackItem, 
   };
 }
 
+function importBrewfile(content: string): ImportedManifest {
+  const { entries, unknownLines } = parseBrewfile(content);
+  assertImportItemCount(entries.length);
+  const items = entries
+    .filter((entry) => entry.kind !== "tap")
+    .map((entry): MokuroPackItem => {
+      // `utilisateur/tap/outil` est inventorié ici sous le nom `outil`.
+      const name = entry.kind === "mas" ? entry.name : (entry.name.split("/").pop() ?? entry.name);
+      return {
+        name,
+        publisher: null,
+        version: null,
+        kind: "program",
+        source: {
+          brew: "homebrew_formula",
+          cask: "homebrew_cask",
+          mas: "mac_app_store",
+          tap: null,
+        }[entry.kind],
+        wingetId: entry.kind !== "mas" && isValidWingetId(name) ? name : null,
+        steamAppId: null,
+      };
+    });
+  if (items.length === 0) throw new Error("Aucun paquet reconnu dans ce Brewfile.");
+  return {
+    format: "brewfile",
+    label: "Autre Mac (Brewfile)",
+    exportedAt: null,
+    items,
+    brewfile: { content, unknownLines },
+  };
+}
+
 export function parseImportedManifest(rawJson: string): ImportedManifest {
   assertImportSize(rawJson.length);
 
@@ -325,6 +361,8 @@ export function parseImportedManifest(rawJson: string): ImportedManifest {
   if (!cleaned) {
     throw new Error("Le fichier JSON est vide.");
   }
+
+  if (looksLikeBrewfile(cleaned)) return importBrewfile(cleaned);
 
   let parsed: unknown;
   try {

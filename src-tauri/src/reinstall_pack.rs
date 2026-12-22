@@ -32,6 +32,31 @@ pub struct DiscoveredPackage {
     pub matched_item_id: Option<String>,
 }
 
+/// Une ligne de `Brewfile` : `brew`, `cask` ou `mas` (avec son identifiant App Store).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrewfileEntry {
+    pub kind: &'static str,
+    pub name: String,
+    pub mas_id: Option<u64>,
+}
+
+/// Cask qui installe une application présente mais non gérée par Homebrew. Seulement proposé.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CaskSuggestion {
+    pub token: String,
+    pub homepage: Option<String>,
+}
+
+/// Contenu du `Brewfile`, par identifiant d'élément de l'inventaire.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrewfileHints {
+    pub entries: HashMap<String, BrewfileEntry>,
+    pub suggestions: HashMap<String, CaskSuggestion>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageDiscoveryReport {
@@ -40,6 +65,9 @@ pub struct PackageDiscoveryReport {
     pub manager_available: bool,
     pub packages: Vec<DiscoveredPackage>,
     pub matched_by_item_id: HashMap<String, String>,
+    /// De quoi écrire un `Brewfile` (macOS uniquement, MOK-57).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brewfile: Option<BrewfileHints>,
     pub checked_at_ms: u64,
     pub error: Option<String>,
 }
@@ -229,6 +257,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
             manager_available: false,
             packages: Vec::new(),
             matched_by_item_id: HashMap::new(),
+            brewfile: None,
             checked_at_ms,
             error: Some(
                 "winget introuvable dans %LOCALAPPDATA%\\Microsoft\\WindowsApps.".to_string(),
@@ -244,6 +273,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
                 manager_available: true,
                 packages: Vec::new(),
                 matched_by_item_id: HashMap::new(),
+                brewfile: None,
                 checked_at_ms,
                 error: Some(err),
             };
@@ -278,6 +308,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
                     manager_available: true,
                     packages: Vec::new(),
                     matched_by_item_id: HashMap::new(),
+                    brewfile: None,
                     checked_at_ms,
                     error: Some(detail),
                 };
@@ -290,6 +321,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
                         manager_available: true,
                         packages,
                         matched_by_item_id,
+                        brewfile: None,
                         checked_at_ms,
                         error: None,
                     },
@@ -298,6 +330,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
                         manager_available: true,
                         packages: Vec::new(),
                         matched_by_item_id: HashMap::new(),
+                        brewfile: None,
                         checked_at_ms,
                         error: Some(err),
                     },
@@ -307,6 +340,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
                     manager_available: true,
                     packages: Vec::new(),
                     matched_by_item_id: HashMap::new(),
+                    brewfile: None,
                     checked_at_ms,
                     error: Some(format!(
                         "Impossible de lire le manifeste temporaire : {err}"
@@ -319,6 +353,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
             manager_available: true,
             packages: Vec::new(),
             matched_by_item_id: HashMap::new(),
+            brewfile: None,
             checked_at_ms,
             error: Some(
                 "winget export a dépassé le délai maximal (90 s) et a été interrompu.".to_string(),
@@ -329,6 +364,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
             manager_available: true,
             packages: Vec::new(),
             matched_by_item_id: HashMap::new(),
+            brewfile: None,
             checked_at_ms,
             error: Some("Export winget annulé.".to_string()),
         },
@@ -337,6 +373,7 @@ pub fn run_winget_export_discovery(installed_items: &[InstalledItem]) -> Package
             manager_available: false,
             packages: Vec::new(),
             matched_by_item_id: HashMap::new(),
+            brewfile: None,
             checked_at_ms,
             error: Some(format!(
                 "winget introuvable ou inaccessible sur cette machine ({err})."
@@ -356,6 +393,7 @@ pub fn run_winget_export_discovery(_installed_items: &[InstalledItem]) -> Packag
         manager_available: false,
         packages: Vec::new(),
         matched_by_item_id: HashMap::new(),
+        brewfile: None,
         checked_at_ms,
         error: Some("winget est uniquement disponible sous Windows.".to_string()),
     }

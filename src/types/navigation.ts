@@ -71,7 +71,7 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     id: "reinstall",
     label: "Pack & Diff PC",
     title: "Pack de réinstallation & PC Diff",
-    subtitle: "Export winget import / JSON anonymisé et comparateur inter-machines",
+    subtitle: "Export winget ou Brewfile, JSON anonymisé et comparateur inter-machines",
   },
   uninstall: {
     id: "uninstall",

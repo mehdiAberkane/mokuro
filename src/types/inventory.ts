@@ -347,11 +347,32 @@ export interface DiscoveredPackage {
   matchedItemId: string | null;
 }
 
+/** Une ligne de `Brewfile` (macOS). */
+export interface BrewfileEntry {
+  kind: "brew" | "cask" | "mas";
+  name: string;
+  masId: number | null;
+}
+
+export interface CaskSuggestion {
+  token: string;
+  homepage: string | null;
+}
+
+export interface BrewfileHints {
+  /** Par identifiant d'élément de l'inventaire. */
+  entries: Record<string, BrewfileEntry>;
+  /** Casks qui installent une application posée à la main : proposés, jamais ajoutés d'office. */
+  suggestions: Record<string, CaskSuggestion>;
+}
+
 export interface PackageDiscoveryReport {
   manager: PackageManagerKind;
   managerAvailable: boolean;
   packages: DiscoveredPackage[];
   matchedByItemId: Record<string, string>;
+  /** Présent sur macOS seulement. */
+  brewfile?: BrewfileHints;
   checkedAtMs: number;
   error: string | null;
 }
