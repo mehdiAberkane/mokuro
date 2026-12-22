@@ -21,6 +21,7 @@ fn main() {
         "archive_orphan_leftover",
         "trash_orphan_leftover",
         "verify_item_signature",
+        "cancel_item_signature",
         "measure_item_size_full",
         "check_package_updates",
         "upgrade_package",

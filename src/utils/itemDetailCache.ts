@@ -38,3 +38,11 @@ export function storeItemDetail<T>(
   if (scanId === null || scanId !== currentScanId) return;
   results.set(`${kind}:${itemId}`, Promise.resolve(value));
 }
+
+/** Oublie un résultat dont le calcul vient d'être annulé : il sera refait à la prochaine demande. */
+export function forgetItemDetail(
+  kind: "footprint" | "signature" | "saves",
+  itemId: string,
+): void {
+  results.delete(`${kind}:${itemId}`);
+}

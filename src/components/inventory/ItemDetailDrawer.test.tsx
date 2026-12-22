@@ -31,6 +31,7 @@ const mockVerifyItemSignature = vi.fn().mockResolvedValue({
   viaCatalog: false,
 });
 
+const mockCancelItemSignature = vi.fn().mockResolvedValue(undefined);
 const mockMeasureItemSizeFull = vi.fn();
 
 vi.mock("../../services/inventoryService", () => ({
@@ -40,6 +41,7 @@ vi.mock("../../services/inventoryService", () => ({
   executeItemUninstall: (...args: unknown[]) => mockExecuteItemUninstall(...args),
   getItemFootprint: (...args: unknown[]) => mockGetItemFootprint(...args),
   verifyItemSignature: (...args: unknown[]) => mockVerifyItemSignature(...args),
+  cancelItemSignature: (...args: unknown[]) => mockCancelItemSignature(...args),
 }));
 
 const ITEM: InstalledItem = {
@@ -366,6 +368,49 @@ describe("ItemDetailDrawer secure quick actions", () => {
     rerender(<ItemDetailDrawer item={{ ...macItem, startupEntries: [] }} onClose={vi.fn()} />);
     expect(screen.getByText(/Aucun agent de démarrage trouvé/)).toBeTruthy();
     expect(screen.getByText(/mot de passe administrateur/)).toBeTruthy();
+    userAgent.mockRestore();
+  });
+
+  it("shows who signed a macOS app and cancels a check that is still running", async () => {
+    const userAgent = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2)");
+    const user = userEvent.setup();
+    const macItem: InstalledItem = {
+      ...ITEM,
+      id: "mac:io.nebula.editor",
+      source: "mac_app",
+      installLocation: "/Applications/Nebula Editor.app",
+    };
+    const result = {
+      itemId: macItem.id,
+      binaryPath: "/Applications/Nebula Editor.app",
+      status: "valid",
+      signer: "Nebula Inc.",
+      detail: "Application intacte.",
+      revocationChecked: false,
+      viaCatalog: false,
+      mac: { distribution: "developer_id", teamId: "ABCDE12345", notarized: false },
+    };
+    mockVerifyItemSignature.mockResolvedValueOnce(result);
+    const { rerender } = render(<ItemDetailDrawer item={macItem} onClose={vi.fn()} />);
+    expect(await screen.findByText("Developer ID, non notarisée")).toBeTruthy();
+    expect(screen.getByText("ABCDE12345")).toBeTruthy();
+    expect(screen.queryByText(/pas sur tout le programme/)).toBeNull();
+
+    mockVerifyItemSignature.mockResolvedValueOnce({
+      ...result,
+      mac: { ...result.mac, notarized: true },
+    });
+    await user.click(screen.getByRole("button", { name: "Demander à Apple" }));
+    expect(await screen.findByText("Developer ID, notarisée")).toBeTruthy();
+    expect(mockVerifyItemSignature).toHaveBeenLastCalledWith(macItem.id, true);
+
+    mockVerifyItemSignature.mockReturnValueOnce(new Promise(() => {}));
+    rerender(<ItemDetailDrawer item={{ ...macItem, id: "mac:io.lent" }} onClose={vi.fn()} />);
+    expect(mockCancelItemSignature).not.toHaveBeenCalled();
+    rerender(<ItemDetailDrawer item={null} onClose={vi.fn()} />);
+    expect(mockCancelItemSignature).toHaveBeenCalledExactlyOnceWith("mac:io.lent");
     userAgent.mockRestore();
   });
 });

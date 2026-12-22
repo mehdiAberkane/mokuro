@@ -104,12 +104,20 @@ export async function measureItemSizeFull(itemId: string): Promise<ItemSizeUpdat
   return invoke<ItemSizeUpdate>("measure_item_size_full", { itemId });
 }
 
-/** `online` autorise Windows à télécharger les listes de révocation (sinon cache seulement). */
+/**
+ * `online` autorise Windows à télécharger les listes de révocation, et macOS à demander à Apple si
+ * l'application est notarisée. Sinon, rien ne passe par le réseau.
+ */
 export async function verifyItemSignature(
   itemId: string,
   online = false,
 ): Promise<AuthenticodeInfo> {
   return invoke<AuthenticodeInfo>("verify_item_signature", { itemId, online });
+}
+
+/** Arrête la vérification de signature en cours pour cet élément (fiche fermée ou changée). */
+export async function cancelItemSignature(itemId: string): Promise<void> {
+  await invoke("cancel_item_signature", { itemId });
 }
 
 export async function checkPackageUpdates(): Promise<PackageUpdatesReport> {

@@ -168,6 +168,15 @@ export interface AuthenticodeInfo {
   /** Signature trouvée dans un catalogue de Windows plutôt que dans le fichier. */
   viaCatalog: boolean;
   detail: string;
+  /** Provenance de la signature, sur macOS seulement. */
+  mac?: MacSignature;
+}
+
+export interface MacSignature {
+  distribution: "apple" | "app_store" | "developer_id" | "ad_hoc" | "other";
+  teamId: string | null;
+  /** `null` quand la notarisation ne s'applique pas. */
+  notarized: boolean | null;
 }
 
 /** Gestionnaire de paquets qui a produit un rapport (MOK-45). */
