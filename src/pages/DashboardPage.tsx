@@ -7,7 +7,12 @@ import type {
   SizeScanProgress,
 } from "../types/inventory";
 import { computeInventoryStats } from "../utils/inventoryFilter";
-import { formatBytes, formatItemSize, formatRelativeTime } from "../utils/format";
+import {
+  formatBytes,
+  formatItemSize,
+  formatRelativeTime,
+  formatVolumeName,
+} from "../utils/format";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
@@ -151,7 +156,7 @@ export function DashboardPage({
                     <div key={vol.drive} className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2">
-                          <Badge tone="sky">{vol.drive}</Badge>
+                          <Badge tone="sky">{formatVolumeName(vol.drive)}</Badge>
                           <span className="font-medium text-emerald-300 tabular-nums">
                             {formatBytes(vol.freeBytes)} libres
                           </span>

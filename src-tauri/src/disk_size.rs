@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::fs_guard::{
-    allocated_file_size_bytes, is_safe_scannable_dir, should_skip_entry_metadata,
+    allocated_file_size_bytes, hard_link_id, is_safe_scannable_dir, should_skip_entry_metadata,
 };
 use crate::models::{DriveVolumeInfo, InstalledItem, SizeSource};
 
@@ -83,7 +83,8 @@ impl DirSizeOutcome {
 /// - vérifié par `fs_guard::is_safe_scannable_dir` (rejet racines / dossiers système) ;
 /// - ne suit jamais les liens symboliques ni les Reparse Points NTFS (anti-boucle) ;
 /// - lit uniquement les métadonnées sans ouvrir les fichiers (zéro rappel OneDrive/iCloud) ;
-/// - utilise `GetCompressedFileSizeW` pour les fichiers compressés NTFS / sparse ;
+/// - utilise `GetCompressedFileSizeW` pour les fichiers compressés NTFS / sparse, et les blocs
+///   alloués hors Windows (un fichier à plusieurs liens durs n'y est compté qu'une fois) ;
 /// - borné en profondeur (toujours), en nombre d'entrées et en durée (selon `limits`), annulable.
 ///
 /// Un parcours interrompu par un plafond rend `Partial` : le total n'est qu'un minimum.
@@ -109,6 +110,7 @@ pub fn measure_dir_size(root: &Path, cancel: &AtomicBool, limits: MeasureLimits)
     let mut total: u64 = 0;
     let mut visited: usize = 0;
     let mut truncated = false;
+    let mut seen_hard_links: HashSet<(u64, u64)> = HashSet::new();
     let mut stack: Vec<(PathBuf, usize)> = Vec::with_capacity(64);
     stack.push((root.to_path_buf(), 0));
 
@@ -154,6 +156,9 @@ pub fn measure_dir_size(root: &Path, cancel: &AtomicBool, limits: MeasureLimits)
 
             let entry_path = entry.path();
             if ft.is_file() {
+                if hard_link_id(&meta).is_some_and(|id| !seen_hard_links.insert(id)) {
+                    continue;
+                }
                 total = total.saturating_add(allocated_file_size_bytes(&entry_path, &meta));
             } else if ft.is_dir() {
                 if depth < MAX_SCAN_DEPTH {
@@ -387,7 +392,53 @@ pub fn collect_local_drive_volumes() -> Vec<DriveVolumeInfo> {
     drives
 }
 
-#[cfg(not(windows))]
+/// Volumes locaux visibles dans le Finder. `sysinfo` écarte déjà les volumes cachés
+/// (`nobrowse` : Preboot, VM, Data…) et réseau, et compte l'espace purgeable comme libre.
+#[cfg(target_os = "macos")]
+pub fn collect_local_drive_volumes() -> Vec<DriveVolumeInfo> {
+    use sysinfo::{DiskRefreshKind, Disks};
+
+    let Ok(disks) =
+        Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+    else {
+        return Vec::new();
+    };
+    let mut drives: Vec<DriveVolumeInfo> = disks
+        .iter()
+        .filter(|disk| disk.total_space() > 0)
+        .filter_map(|disk| {
+            let mount_point = disk.mount_point().to_str()?;
+            let file_system = disk.file_system().to_str().unwrap_or_default();
+            if !is_listed_mac_volume(mount_point, file_system, disk.is_read_only()) {
+                return None;
+            }
+            let total_bytes = disk.total_space();
+            let free_bytes = disk.available_space().min(total_bytes);
+            Some(DriveVolumeInfo {
+                drive: mount_point.to_string(),
+                total_bytes,
+                free_bytes,
+                used_bytes: total_bytes - free_bytes,
+            })
+        })
+        .collect();
+    // « / » passe devant « /Volumes/… » : le disque de démarrage est toujours le premier.
+    drives.sort_by(|a, b| a.drive.cmp(&b.drive));
+    drives
+}
+
+/// Garde le disque de démarrage et les volumes montés dans `/Volumes`. Un volume Apple en
+/// lecture seule est une image disque d'installation (`.dmg`), pas un disque ; un disque NTFS,
+/// que macOS monte aussi en lecture seule, reste affiché.
+#[cfg(target_os = "macos")]
+fn is_listed_mac_volume(mount_point: &str, file_system: &str, read_only: bool) -> bool {
+    if mount_point == "/" {
+        return true;
+    }
+    mount_point.starts_with("/Volumes/") && !(read_only && matches!(file_system, "apfs" | "hfs"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn collect_local_drive_volumes() -> Vec<DriveVolumeInfo> {
     Vec::new()
 }
@@ -396,6 +447,52 @@ pub fn collect_local_drive_volumes() -> Vec<DriveVolumeInfo> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Place occupée par un petit fichier de test : blocs entiers de 4 Kio hors Windows.
+    fn on_disk(len: u64) -> u64 {
+        if cfg!(windows) {
+            len
+        } else {
+            len.next_multiple_of(4096)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn lists_only_the_volumes_a_user_sees_as_disks() {
+        assert!(is_listed_mac_volume("/", "apfs", true));
+        assert!(is_listed_mac_volume("/Volumes/Externe", "apfs", false));
+        assert!(is_listed_mac_volume("/Volumes/Cle", "exfat", false));
+        assert!(is_listed_mac_volume("/Volumes/Windows", "ntfs", true));
+        assert!(!is_listed_mac_volume("/Volumes/Installeur", "hfs", true));
+        assert!(!is_listed_mac_volume("/System/Volumes/Data", "apfs", false));
+        assert!(!is_listed_mac_volume(
+            "/private/var/run/image",
+            "apfs",
+            true
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn startup_volume_comes_first_with_coherent_capacity() {
+        let drives = collect_local_drive_volumes();
+        let startup = drives.first().expect("volume de démarrage");
+        assert_eq!(startup.drive, "/");
+        assert!(startup.free_bytes > 0);
+        assert_eq!(startup.used_bytes + startup.free_bytes, startup.total_bytes);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn counts_hard_linked_content_once() {
+        let root = unique_root("hard_links");
+        fs::write(root.join("a.bin"), vec![1u8; 8192]).unwrap();
+        fs::hard_link(root.join("a.bin"), root.join("b.bin")).unwrap();
+        let outcome = measure_dir_size(&root, &AtomicBool::new(false), MeasureLimits::SCAN);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(outcome, DirSizeOutcome::Exact(8192));
+    }
 
     #[test]
     fn computes_real_directory_size_recursively() {
@@ -412,7 +509,7 @@ mod tests {
 
         let cancel = AtomicBool::new(false);
         let size = compute_dir_size_bytes(&root, &cancel);
-        assert_eq!(size, Some(3072));
+        assert_eq!(size, Some(on_disk(1024) + on_disk(2048)));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -453,7 +550,7 @@ mod tests {
         // Parcours complet : exact.
         assert_eq!(
             measure_dir_size(&root, &cancel, MeasureLimits::SCAN),
-            DirSizeOutcome::Exact(2048)
+            DirSizeOutcome::Exact(2 * on_disk(1024))
         );
 
         // Plafond d'entrées atteint : partiel, jamais exact.
@@ -462,7 +559,7 @@ mod tests {
             max_duration: None,
         };
         let outcome = measure_dir_size(&root, &cancel, capped);
-        assert!(matches!(outcome, DirSizeOutcome::Partial(bytes) if bytes <= 1024));
+        assert!(matches!(outcome, DirSizeOutcome::Partial(bytes) if bytes <= on_disk(1024)));
         assert_eq!(
             outcome.as_size().map(|(_, source)| source),
             Some(SizeSource::DiskPartial)
@@ -482,7 +579,7 @@ mod tests {
         // Mesure complète à la demande : exacte.
         assert_eq!(
             measure_dir_size(&root, &cancel, MeasureLimits::UNBOUNDED),
-            DirSizeOutcome::Exact(2048)
+            DirSizeOutcome::Exact(2 * on_disk(1024))
         );
 
         // Dossier introuvable : échec.

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::disk_size::MeasuredSize;
 use crate::models::{InstalledItem, InventorySnapshot, SizeSource};
 
-pub const CACHE_SCHEMA_VERSION: u32 = 1;
+/// 2 sur macOS : les tailles en cache sont des tailles allouées et non plus logiques (MOK-54).
+pub const CACHE_SCHEMA_VERSION: u32 = if cfg!(target_os = "macos") { 2 } else { 1 };
 /// Durée de validité maximale d'une mesure disque en cache (7 jours). Ce n'est qu'un filet :
 /// une mesure est invalidée dès que l'empreinte du dossier change (voir `tree_mtime_secs`).
 pub const DIR_SIZE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;

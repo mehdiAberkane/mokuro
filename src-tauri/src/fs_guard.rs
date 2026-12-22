@@ -263,6 +263,17 @@ fn is_forbidden_home_subpath(rest: &[&str]) -> bool {
     )
 }
 
+/// Fichier ou dossier dont le contenu est resté dans le nuage (`SF_DATALESS`, `<sys/stat.h>`) :
+/// le lire, ou lister un tel dossier, déclencherait son téléchargement.
+#[cfg(target_os = "macos")]
+const SF_DATALESS: u32 = 0x4000_0000;
+
+/// Indique si les drapeaux BSD (`st_flags`) désignent un élément iCloud non téléchargé.
+#[cfg(target_os = "macos")]
+const fn is_dataless_flags(flags: u32) -> bool {
+    (flags & SF_DATALESS) != 0
+}
+
 /// Vérifie via `Metadata` (sans jamais ouvrir le fichier) si une entrée doit être ignorée
 /// (Reparse Point / symlink ou placeholder Cloud OneDrive/iCloud).
 #[cfg(windows)]
@@ -274,7 +285,13 @@ pub fn should_skip_entry_metadata(meta: &fs::Metadata) -> bool {
         || is_cloud_placeholder_attr(attrs)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn should_skip_entry_metadata(meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    meta.file_type().is_symlink() || is_dataless_flags(meta.st_flags())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn should_skip_entry_metadata(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
@@ -282,7 +299,11 @@ pub fn should_skip_entry_metadata(meta: &fs::Metadata) -> bool {
 /// Retourne la taille réellement allouée sur disque pour un fichier :
 /// - pour un fichier standard non compressé, retourne `meta.len()` sans appel système additionnel ;
 /// - pour un fichier compressé NTFS ou sparse sous Windows, interroge `GetCompressedFileSizeW`
-///   (qui lit les métadonnées NTFS sans déclencher de rappel Cloud ni lire le contenu).
+///   (qui lit les métadonnées NTFS sans déclencher de rappel Cloud ni lire le contenu) ;
+/// - hors Windows, additionne les blocs alloués, comme « sur le disque » dans le Finder.
+///
+/// APFS compte chaque clone (copie instantanée) comme un fichier complet : une somme de tailles
+/// peut donc dépasser l'espace réellement occupé. Aucune API publique ne donne la part partagée.
 #[cfg(windows)]
 pub fn allocated_file_size_bytes(path: &Path, meta: &fs::Metadata) -> u64 {
     use std::os::windows::ffi::OsStrExt;
@@ -321,7 +342,23 @@ pub fn allocated_file_size_bytes(path: &Path, meta: &fs::Metadata) -> u64 {
 
 #[cfg(not(windows))]
 pub fn allocated_file_size_bytes(_path: &Path, meta: &fs::Metadata) -> u64 {
-    meta.len()
+    use std::os::unix::fs::MetadataExt;
+    /// Unité de `st_blocks`, indépendante de la taille de bloc du volume.
+    const STAT_BLOCK_BYTES: u64 = 512;
+    meta.blocks().saturating_mul(STAT_BLOCK_BYTES)
+}
+
+/// Identité d'un fichier à plusieurs liens durs, pour ne compter son contenu qu'une fois.
+#[cfg(not(windows))]
+pub fn hard_link_id(meta: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    (meta.nlink() > 1).then(|| (meta.dev(), meta.ino()))
+}
+
+/// Windows ne donne pas cette information sans ouvrir le fichier.
+#[cfg(windows)]
+pub fn hard_link_id(_meta: &fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 /// Lit un fichier local en plafonnant strictement sa taille à `max_bytes` et en refusant
@@ -432,6 +469,28 @@ pub fn safe_join_relative(base: &Path, rel: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detects_dataless_flag_among_others() {
+        // UF_COMPRESSED (0x20) et UF_HIDDEN (0x8000) ne désignent pas un fichier resté dans iCloud.
+        assert!(!is_dataless_flags(0));
+        assert!(!is_dataless_flags(0x8020));
+        assert!(is_dataless_flags(SF_DATALESS | 0x20));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn allocated_size_ignores_holes_of_sparse_files() {
+        let path = std::env::temp_dir().join(format!("mokuro_sparse_{}", std::process::id()));
+        let file = File::create(&path).unwrap();
+        file.set_len(64 * 1024 * 1024).unwrap();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        let allocated = allocated_file_size_bytes(&path, &meta);
+        let _ = fs::remove_file(&path);
+        assert_eq!(meta.len(), 64 * 1024 * 1024);
+        assert!(allocated < 1024 * 1024, "{allocated} octets alloués");
+    }
 
     #[test]
     fn rejects_macos_system_roots_and_shared_folders() {

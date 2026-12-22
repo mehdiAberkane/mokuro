@@ -15,7 +15,12 @@ import {
   computeStorageAnalytics,
   type DormantThresholdDays,
 } from "../utils/storageAnalytics";
-import { formatBytes, formatItemSize, formatSourceLabel } from "../utils/format";
+import {
+  formatBytes,
+  formatItemSize,
+  formatSourceLabel,
+  formatVolumeName,
+} from "../utils/format";
 import { buildStorageReport, downloadTextFile, fileDateStamp } from "../utils/exportFiles";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
@@ -26,7 +31,7 @@ import {
   CategoryDonutChart,
   DriveStackedBarChart,
 } from "../components/storage/StorageCharts";
-import { platformLabels } from "../utils/platform";
+import { isMacPlatform, platformLabels } from "../utils/platform";
 
 interface StoragePageProps {
   items: InstalledItem[];
@@ -127,7 +132,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
               <option value="all">Tous les volumes ({analytics.allDrives.length})</option>
               {analytics.allDrives.map((entry) => (
                 <option key={entry.drive} value={entry.drive}>
-                  Disque {entry.drive} ({formatBytes(entry.totalBytes)})
+                  {formatVolumeName(entry.drive)} ({formatBytes(entry.totalBytes)})
                 </option>
               ))}
             </select>
@@ -207,7 +212,9 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <HardDrive className="h-4 w-4 text-sky-400" />
-                    <span className="text-sm font-semibold text-white">Disque {vol.drive}</span>
+                    <span className="text-sm font-semibold text-white">
+                      {formatVolumeName(vol.drive)}
+                    </span>
                   </div>
                   <Badge tone={usedPct >= 90 ? "rose" : usedPct >= 80 ? "amber" : "sky"}>
                     {usedPct}% utilisé
@@ -244,6 +251,14 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
             );
           })}
         </section>
+      ) : null}
+
+      {isMacPlatform() ? (
+        <p className="text-xs text-zinc-500">
+          L&apos;espace libre inclut l&apos;espace que macOS peut récupérer, comme dans le Finder.
+          Les copies instantanées (clones APFS) partagent leurs données mais comptent chacune en
+          entier : la somme des tailles peut dépasser l&apos;espace réellement occupé.
+        </p>
       ) : null}
 
       {/* KPI Row */}
