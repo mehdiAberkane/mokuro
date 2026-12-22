@@ -8,6 +8,8 @@ pub mod history;
 pub mod homebrew;
 pub mod icon_cache;
 pub mod icons;
+#[cfg(target_os = "macos")]
+pub mod mac_bundle;
 pub mod mini_window;
 pub mod models;
 pub mod package_manager;

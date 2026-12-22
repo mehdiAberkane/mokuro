@@ -17,7 +17,9 @@ use crate::fs_guard::should_skip_entry_metadata;
 use crate::icons::{ExtractedIcon, IconTarget, icon_cache_stem};
 use crate::models::InstalledItem;
 
-const INDEX_SCHEMA_VERSION: u32 = 1;
+/// 2 sur macOS : oublie les échecs notés avant la prise en charge des `.app` (MOK-53), qui
+/// retarderaient sinon leurs icônes de plusieurs jours.
+const INDEX_SCHEMA_VERSION: u32 = if cfg!(target_os = "macos") { 2 } else { 1 };
 /// Délai avant de retenter un élément dont aucune icône n'a pu être extraite.
 const FAILURE_RETRY_MS: u64 = 3 * 24 * 60 * 60 * 1000;
 /// Taille maximale du dossier `icon-cache`.

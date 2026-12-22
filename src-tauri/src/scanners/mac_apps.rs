@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::fs_guard::should_skip_entry_metadata;
+use crate::fs_guard::{safe_join_relative, should_skip_entry_metadata};
 use crate::models::{
     InstalledItem, ItemKind, ItemSource, SizeSource, extract_drive, normalize_path,
 };
@@ -165,7 +165,8 @@ pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
         } else {
             format!("{icon}.icns")
         };
-        let path = bundle.join("Contents").join("Resources").join(file);
+        // Un nom absolu ou contenant `..` désignerait un fichier hors du bundle.
+        let path = safe_join_relative(&bundle.join("Contents").join("Resources"), &file)?;
         path.is_file().then(|| path.to_string_lossy().into_owned())
     });
 
@@ -315,6 +316,30 @@ mod tests {
                 .is_some_and(|p| p.ends_with("Nebula Studio/Nebula Drift.app"))
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn icon_name_cannot_point_outside_the_bundle() {
+        let root = temp_dir();
+        let outside = root.join("secret.icns");
+        fs::write(&outside, b"icns").unwrap();
+        for (i, icon) in ["../../../secret.icns", outside.to_str().unwrap()]
+            .into_iter()
+            .enumerate()
+        {
+            let bundle = make_app(
+                &root,
+                &format!("App{i}"),
+                &[("CFBundleName", "App"), ("CFBundleIconFile", icon)],
+                false,
+            );
+            assert_eq!(
+                read_app_bundle(&bundle).unwrap().display_icon,
+                None,
+                "{icon}"
+            );
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
