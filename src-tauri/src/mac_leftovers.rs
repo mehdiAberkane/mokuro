@@ -25,6 +25,7 @@ use crate::fs_guard::{
     allocated_file_size_bytes, is_safe_scannable_dir, should_skip_entry_metadata,
 };
 use crate::icons::icon_cache_stem;
+use crate::mac_bundle::app_of_item;
 use crate::mac_uninstall::is_in_trash;
 use crate::models::InstalledItem;
 use crate::scanners::mac_apps::read_bundle_id;
@@ -220,11 +221,7 @@ fn item_bundle_id(item: &InstalledItem) -> Option<String> {
         .map(ToString::to_string)
         .or_else(|| {
             let location = Path::new(item.install_location.as_deref()?);
-            location
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-                .then(|| read_bundle_id(location))
-                .flatten()
+            app_of_item(&item.id, location).and_then(|app| read_bundle_id(&app))
         })
         .map(|id| id.to_ascii_lowercase())
 }

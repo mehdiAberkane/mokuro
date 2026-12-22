@@ -25,6 +25,9 @@ interface SettingsPageProps {
 const MAC_ACTIVE_SOURCES = [
   { name: "Applications", detail: "/Applications, /Applications/Utilities & ~/Applications" },
   { name: "Mac App Store", detail: "Reçus _MASReceipt des applications" },
+  { name: "Homebrew", detail: "Casks et formules" },
+  { name: "Steam", detail: "Bibliothèques internes et sur disque externe" },
+  { name: "Autres launchers", detail: "Epic Games, GOG et Battle.net" },
 ];
 
 const WINDOWS_ACTIVE_SOURCES = [

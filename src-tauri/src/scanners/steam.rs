@@ -256,7 +256,19 @@ pub fn detect_steam_root_paths() -> Vec<PathBuf> {
     roots
 }
 
-#[cfg(not(windows))]
+/// Dossier de données de Steam sur macOS (MOK-50) ; ses autres bibliothèques, y compris sur un
+/// volume externe, sont listées dans `libraryfolders.vdf`.
+#[cfg(target_os = "macos")]
+pub fn detect_steam_root_paths() -> Vec<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join("Library/Application Support/Steam"))
+        .filter(|root| root.is_dir())
+        .into_iter()
+        .collect()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn detect_steam_root_paths() -> Vec<PathBuf> {
     Vec::new()
 }
@@ -382,6 +394,53 @@ mod tests {
             parse_library_folders_vdf(legacy),
             vec!["E:\\SteamGames".to_string()]
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn scans_mac_library_and_external_volume() {
+        let temp = std::env::temp_dir().join(format!("mokuro_mac_steam_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let root = temp.join("Library/Application Support/Steam");
+        let external = temp.join("Volumes/Jeux/SteamLibrary");
+        for (library, id, dir) in [(&root, 620, "Portal 2"), (&external, 730, "Orbit")] {
+            let steamapps = library.join("steamapps");
+            fs::create_dir_all(steamapps.join("common").join(dir)).unwrap();
+            fs::write(
+                steamapps.join(format!("appmanifest_{id}.acf")),
+                format!(
+                    "\"AppState\"\n{{\n\t\"appid\"\t\"{id}\"\n\t\"name\"\t\"{dir}\"\n\t\"installdir\"\t\"{dir}\"\n\t\"SizeOnDisk\"\t\"4096\"\n\t\"LastPlayed\"\t\"1732838400\"\n}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("steamapps/libraryfolders.vdf"),
+            format!(
+                "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\"{}\"\n\t}}\n}}\n",
+                root.display(),
+                external.display()
+            ),
+        )
+        .unwrap();
+
+        let mut games = scan_steam_from_roots(std::slice::from_ref(&root));
+        let _ = fs::remove_dir_all(&temp);
+        games.sort_by_key(|g| g.steam_app_id);
+        assert_eq!(games.len(), 2);
+        assert_eq!(
+            games[0].install_location.as_deref(),
+            root.join("steamapps/common/Portal 2").to_str()
+        );
+        assert_eq!(
+            games[1].install_location.as_deref(),
+            external.join("steamapps/common/Orbit").to_str()
+        );
+        for game in &games {
+            assert_eq!(game.size_bytes, Some(4096));
+            assert_eq!(game.size_source, SizeSource::SteamManifest);
+            assert_eq!(game.last_used_at.as_deref(), Some("2024-11-29"));
+        }
     }
 
     #[test]

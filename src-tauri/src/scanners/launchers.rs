@@ -19,7 +19,7 @@ use crate::scanners::steam::unix_secs_to_iso_date;
 
 /// Détecte les jeux installés via les launchers PC additionnels :
 /// Epic Games Store (`.item`), GOG Galaxy, Xbox / PC Game Pass (`XboxGames` / `.GamingRoot`),
-/// Ubisoft Connect, EA App, Riot Client et itch.io.
+/// Ubisoft Connect, EA App, Riot Client et itch.io. Sur macOS : Epic, GOG et Battle.net.
 pub fn scan_additional_launchers() -> Vec<InstalledItem> {
     let mut items = Vec::new();
     let mut seen_locations = HashSet::new();
@@ -52,6 +52,18 @@ pub fn scan_additional_launchers() -> Vec<InstalledItem> {
 
     for item in scan_itch_apps() {
         push_unique(item);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use crate::scanners::{mac_apps::default_application_roots, mac_launchers};
+        let roots = default_application_roots();
+        for item in mac_launchers::scan_gog_games(&roots)
+            .into_iter()
+            .chain(mac_launchers::scan_battlenet_games(&roots))
+        {
+            push_unique(item);
+        }
     }
 
     #[cfg(windows)]
@@ -180,6 +192,16 @@ pub fn scan_epic_manifests_dir(
     items
 }
 
+#[cfg(target_os = "macos")]
+fn scan_epic_games() -> Vec<InstalledItem> {
+    env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| crate::scanners::mac_launchers::epic_manifests_dir(Path::new(&home)))
+        .map(|dir| scan_epic_manifests_dir(&dir, true))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn scan_epic_games() -> Vec<InstalledItem> {
     let program_data = env::var("PROGRAMDATA").unwrap_or_else(|_| "C:\\ProgramData".to_string());
     let manifests_dir = PathBuf::from(program_data)
