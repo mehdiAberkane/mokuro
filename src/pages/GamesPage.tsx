@@ -10,6 +10,7 @@ interface GamesPageProps {
   selectedItemId: string | null;
   onSelectItem: (item: InstalledItem) => void;
   onRequestUninstall?: (item: InstalledItem) => void;
+  onBatchUninstall?: (items: InstalledItem[]) => void;
 }
 
 export function GamesPage({
@@ -20,6 +21,7 @@ export function GamesPage({
   selectedItemId,
   onSelectItem,
   onRequestUninstall,
+  onBatchUninstall,
 }: GamesPageProps) {
   return (
     <div className="mx-auto max-w-7xl">
@@ -32,6 +34,7 @@ export function GamesPage({
         selectedItemId={selectedItemId}
         onSelectItem={onSelectItem}
         onRequestUninstall={onRequestUninstall}
+        onBatchUninstall={onBatchUninstall}
         emptyTitle="Aucun jeu vidéo détecté"
         emptyDescription={`Les jeux installés dans ${platformLabels().gameSources} apparaissent ici sans doublons.`}
       />

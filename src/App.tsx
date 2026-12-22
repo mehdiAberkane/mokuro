@@ -70,6 +70,8 @@ import { UpdatesPage as UpdatesPageView } from "./pages/UpdatesPage";
 import { ReinstallPackPage as ReinstallPackPageView } from "./pages/ReinstallPackPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EvolutionPage } from "./pages/EvolutionPage";
+import { UninstallQueuePage } from "./pages/UninstallQueuePage";
+import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
 // Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
 // que si leurs propres données changent.
@@ -547,6 +549,20 @@ export default function App() {
     setSelectedItemId(item.id);
   }, []);
 
+  const uninstallQueue = useUninstallQueue({
+    onQueueCompleted: () => {
+      void runScan();
+    },
+  });
+
+  const handleBatchUninstall = useCallback(
+    (selectedItems: InstalledItem[]) => {
+      void uninstallQueue.prepareBatch(selectedItems);
+      setActivePage("uninstall");
+    },
+    [uninstallQueue],
+  );
+
   const handleItemSizeUpdated = useCallback((update: ItemSizeUpdate) => {
     setItems((prev) => applySizeUpdates(prev, new Map([[update.id, update]])));
   }, []);
@@ -717,6 +733,7 @@ export default function App() {
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
+            onBatchUninstall={handleBatchUninstall}
           />
         );
       case "games":
@@ -729,6 +746,7 @@ export default function App() {
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
+            onBatchUninstall={handleBatchUninstall}
           />
         );
       case "storage":
@@ -757,6 +775,16 @@ export default function App() {
           <ReinstallPackPage
             items={displayItems}
             onSelectItem={handleSelectItem}
+          />
+        );
+      case "uninstall":
+        return (
+          <UninstallQueuePage
+            queue={uninstallQueue}
+            privacyMode={privacyMode}
+            isScanning={isScanning}
+            onRefreshInventory={handleRefresh}
+            onOpenLeftovers={() => setActivePage("leftovers")}
           />
         );
       case "settings":

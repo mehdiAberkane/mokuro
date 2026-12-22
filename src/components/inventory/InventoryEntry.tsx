@@ -16,6 +16,7 @@ export interface InventoryItemActions {
   onOpenFolder: (item: InstalledItem) => void;
   onCopyPath: (item: InstalledItem) => void;
   onUninstall: (item: InstalledItem) => void;
+  onToggleChecked?: (item: InstalledItem) => void;
 }
 
 const NAV_FOCUS_CLASS =
@@ -25,6 +26,9 @@ interface InventoryEntryProps {
   item: InstalledItem;
   selected: boolean;
   copied: boolean;
+  batchEnabled?: boolean;
+  checked?: boolean;
+  canUninstall?: boolean;
   actions: InventoryItemActions;
 }
 
@@ -89,6 +93,9 @@ export const InventoryTableRow = memo(function InventoryTableRow({
   item,
   selected,
   copied,
+  batchEnabled = false,
+  checked = false,
+  canUninstall = false,
   actions,
   index,
   rowRef,
@@ -104,11 +111,31 @@ export const InventoryTableRow = memo(function InventoryTableRow({
       onClick={() => actions.onSelect(item)}
       onKeyDown={(event) => handleNavEntryKeyDown(event, index, 1, () => actions.onSelect(item))}
       className={`cursor-pointer transition-colors ${NAV_FOCUS_CLASS} ${
-        selected
+        selected || checked
           ? "bg-indigo-500/15"
           : "hover:bg-surface-850/90"
       }`}
     >
+      {batchEnabled ? (
+        <td
+          className="px-3 py-3 text-center"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={!canUninstall}
+            aria-label={`Sélectionner ${item.name} pour désinstallation`}
+            title={
+              canUninstall
+                ? `Sélectionner ${item.name}`
+                : "Aucun désinstalleur détecté pour cet élément"
+            }
+            onChange={() => actions.onToggleChecked?.(item)}
+            className="h-4 w-4 rounded border-zinc-700 bg-surface-900 text-indigo-500 accent-indigo-500 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+          />
+        </td>
+      ) : null}
       <td className="px-3 py-3">
         <div className="flex items-center gap-3 min-w-0">
           <ItemIcon item={item} size="md" />
@@ -231,6 +258,9 @@ export const InventoryGridCard = memo(function InventoryGridCard({
   item,
   selected,
   copied,
+  batchEnabled = false,
+  checked = false,
+  canUninstall = false,
   actions,
   index,
   columns,
@@ -246,11 +276,23 @@ export const InventoryGridCard = memo(function InventoryGridCard({
         handleNavEntryKeyDown(event, index, columns, () => actions.onSelect(item))
       }
       className={`cursor-pointer p-4 space-y-3 ${NAV_FOCUS_CLASS} ${
-        selected ? "border-indigo-500/60 bg-indigo-500/10" : ""
+        selected || checked ? "border-indigo-500/60 bg-indigo-500/10" : ""
       }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
+          {batchEnabled ? (
+            <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={!canUninstall}
+                aria-label={`Sélectionner ${item.name} pour désinstallation`}
+                onChange={() => actions.onToggleChecked?.(item)}
+                className="h-4 w-4 rounded border-zinc-700 bg-surface-900 text-indigo-500 accent-indigo-500 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+              />
+            </div>
+          ) : null}
           <ItemIcon item={item} size="md" />
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-zinc-100" title={item.name}>
