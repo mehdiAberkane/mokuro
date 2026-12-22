@@ -71,6 +71,7 @@ import { ReinstallPackPage as ReinstallPackPageView } from "./pages/ReinstallPac
 import { SettingsPage } from "./pages/SettingsPage";
 import { EvolutionPage } from "./pages/EvolutionPage";
 import { UninstallQueuePage } from "./pages/UninstallQueuePage";
+import { SpaceAdvisorPage } from "./pages/SpaceAdvisorPage";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
 // Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
@@ -755,6 +756,16 @@ export default function App() {
             items={displayItems}
             drives={drives}
             onSelectItem={handleSelectItem}
+          />
+        );
+      case "cleanup":
+        return (
+          <SpaceAdvisorPage
+            items={displayItems}
+            drives={drives}
+            privacyMode={privacyMode}
+            onSelectItem={handleSelectItem}
+            onBatchUninstall={handleBatchUninstall}
           />
         );
       case "evolution":
