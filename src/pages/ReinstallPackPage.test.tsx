@@ -131,4 +131,48 @@ describe("ReinstallPackPage", () => {
     await user.click(copyButtons[0]);
     expect((await screen.findByRole("alert")).textContent).toMatch(/presse-papiers/);
   });
+
+  it("prépare un Brewfile sur Mac et n'ajoute un cask proposé que sur demande", async () => {
+    const userAgent = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2)");
+    const macItems = [
+      { ...ITEMS[0], id: "brew:formula:wget", name: "wget", source: "homebrew_formula" as const },
+      { ...ITEMS[0], id: "mac:io.comet", name: "Comet", source: "mac_app" as const },
+    ];
+    mockDiscoverWinget.mockResolvedValue({
+      manager: "homebrew",
+      managerAvailable: true,
+      packages: [
+        { packageIdentifier: "wget", source: "homebrew/core", matchedItemId: "brew:formula:wget" },
+      ],
+      matchedByItemId: { "brew:formula:wget": "wget" },
+      brewfile: {
+        entries: { "brew:formula:wget": { kind: "brew", name: "wget", masId: null } },
+        suggestions: { "mac:io.comet": { token: "comet", homepage: null } },
+      },
+      checkedAtMs: 1_700_000_000_000,
+      error: null,
+    });
+
+    const user = userEvent.setup();
+    render(<ReinstallPackPage items={macItems} onSelectItem={vi.fn()} />);
+    expect(screen.queryByText(/winget import/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Détecter les paquets Homebrew" }));
+    expect(await screen.findByText(/retirer le premier # pour les installer # cask "comet" # Comet/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Ajouter le cask comet au Brewfile" }));
+    expect(screen.getByText(/# Applications cask "comet"/)).toBeTruthy();
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox").every((box) => box.checked)).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: /Comparateur PC Diff/i }));
+    fireEvent.change(screen.getByLabelText(/Coller un manifeste JSON/i), {
+      target: { value: 'brew "wget"\nbrew "nmap"\nsystem "id"\n' },
+    });
+    await user.click(screen.getByRole("button", { name: /Comparer avec ce PC/i }));
+    expect(screen.getByText("Brewfile importé")).toBeTruthy();
+    expect(screen.getByText(/1 ligne\(s\) non reconnue/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Exporter les manquants \(1 Homebrew\)/ })).toBeTruthy();
+    userAgent.mockRestore();
+  });
 });

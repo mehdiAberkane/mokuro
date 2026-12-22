@@ -17,6 +17,7 @@ import { discoverInstalledPackages } from "../services/inventoryService";
 import { useSessionState } from "../hooks/useSessionState";
 import { useWindowedList } from "../hooks/useWindowedList";
 import { compareText } from "../utils/collator";
+import { buildBrewfile, isValidBrewName } from "../utils/brewfile";
 import { downloadTextFile } from "../utils/exportFiles";
 import { useItemAnnotations } from "../utils/itemAnnotations";
 import {
@@ -30,6 +31,8 @@ import {
   type MokuroPackItem,
   type WingetPackageRef,
 } from "../utils/reinstallPack";
+import { isMacPlatform } from "../utils/platform";
+import { BrewfileCard, ImportedBrewfile } from "../components/BrewfileCard";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -48,9 +51,26 @@ function downloadJsonFile(filename: string, payload: unknown) {
   downloadTextFile(filename, `${JSON.stringify(payload, null, 2)}\n`, "application/json");
 }
 
+const BREW_KINDS: Record<string, "brew" | "cask" | undefined> = {
+  homebrew_formula: "brew",
+  homebrew_cask: "cask",
+};
+
+function brewfileOfMissing(items: MokuroPackItem[]): string {
+  const lines = items.flatMap((item) => {
+    const kind = BREW_KINDS[item.source ?? ""];
+    return kind && item.wingetId && isValidBrewName(item.wingetId)
+      ? [`${kind} "${item.wingetId}"`]
+      : [];
+  });
+  return `# Paquets manquants sur ce Mac (Mokuro)\n${lines.join("\n")}\n`;
+}
+
 export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProps) {
   const [activeTab, setActiveTab] = useSessionState<ActiveTab>("reinstall.activeTab", "pack");
   const annotations = useItemAnnotations();
+  const mac = isMacPlatform();
+  const managerName = mac ? "Homebrew" : "winget";
 
   // Découverte winget (commune aux deux onglets)
   const [discovery, setDiscovery] = useSessionState<PackageDiscoveryReport | null>("reinstall.discovery", null);
@@ -63,9 +83,10 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   const [packFilter, setPackFilter] = useSessionState<PackFilter>("reinstall.packFilter", "all");
   const [selectedIds, setSelectedIds] = useSessionState<Set<string>>("reinstall.selectedIds", () => new Set());
   const [hasCustomizedSelection, setHasCustomizedSelection] = useSessionState("reinstall.hasCustomizedSelection", false);
+  const [acceptedCasks, setAcceptedCasks] = useSessionState<Set<string>>("reinstall.acceptedCasks", () => new Set());
   const [feedback, setFeedback] = useSessionState<string | null>("reinstall.feedback", null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [copiedKind, setCopiedKind] = useState<"winget" | "mokuro" | null>(null);
+  const [copiedKind, setCopiedKind] = useState<"winget" | "mokuro" | "brewfile" | null>(null);
 
   // Onglet Comparateur PC Diff
   const [remoteManifest, setRemoteManifest] = useSessionState<ImportedManifest | null>("reinstall.remoteManifest", null);
@@ -84,6 +105,19 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     () => discovery?.matchedByItemId ?? {},
     [discovery],
   );
+
+  const brewfileHints = discovery?.brewfile ?? null;
+
+  /** Paquet affiché sur la ligne : identifiant winget, ou nom Homebrew / App Store sur Mac. */
+  const packageByItemId = useMemo<Record<string, string>>(() => {
+    if (!brewfileHints) return wingetByItemId;
+    return Object.fromEntries(
+      Object.entries(brewfileHints.entries).map(([id, entry]) => [
+        id,
+        entry.kind === "mas" ? "App Store" : entry.name,
+      ]),
+    );
+  }, [brewfileHints, wingetByItemId]);
 
   const wingetSourceById = useMemo(() => {
     const map = new Map<string, string>();
@@ -105,11 +139,11 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     const q = packSearch.trim().toLowerCase();
     return items
       .filter((item) => {
-        if (packFilter === "winget" && !wingetByItemId[item.id]) return false;
+        if (packFilter === "winget" && !packageByItemId[item.id]) return false;
         if (packFilter === "program" && item.kind !== "program") return false;
         if (packFilter === "game" && item.kind !== "game") return false;
         if (!q) return true;
-        const wid = wingetByItemId[item.id]?.toLowerCase() ?? "";
+        const wid = packageByItemId[item.id]?.toLowerCase() ?? "";
         return (
           item.name.toLowerCase().includes(q) ||
           (item.publisher?.toLowerCase().includes(q) ?? false) ||
@@ -117,7 +151,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
         );
       })
       .sort((a, b) => compareText(a.name, b.name));
-  }, [items, packFilter, packSearch, wingetByItemId]);
+  }, [items, packFilter, packSearch, packageByItemId]);
 
   const selectedItems = useMemo(
     () => items.filter((item) => effectiveSelectedIds.has(item.id)),
@@ -138,8 +172,13 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   }, [selectedItems, wingetByItemId, wingetSourceById]);
 
   const matchedWingetCount = useMemo(
-    () => items.filter((item) => Boolean(wingetByItemId[item.id])).length,
-    [items, wingetByItemId],
+    () => items.filter((item) => Boolean(packageByItemId[item.id])).length,
+    [items, packageByItemId],
+  );
+
+  const brewfile = useMemo(
+    () => (brewfileHints ? buildBrewfile(selectedItems, brewfileHints, acceptedCasks) : null),
+    [acceptedCasks, brewfileHints, selectedItems],
   );
 
   const diffReport = useMemo(() => {
@@ -151,11 +190,18 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     if (!diffReport) return [];
     return diffReport.missingLocally
       .filter((item): item is typeof item & { wingetId: string } => Boolean(item.wingetId))
+      // Un pack venu d'un PC Windows porte des identifiants winget, inutilisables par Homebrew.
+      .filter((item) => !mac || BREW_KINDS[item.source ?? ""] !== undefined)
       .map((item) => ({
         packageIdentifier: item.wingetId,
         source: item.source === "msstore" ? "msstore" : "winget",
       }));
-  }, [diffReport]);
+  }, [diffReport, mac]);
+
+  const missingBrewfile = useMemo(
+    () => (mac ? brewfileOfMissing(diffReport?.missingLocally ?? []) : ""),
+    [diffReport, mac],
+  );
 
   const runWingetDiscovery = async () => {
     setDiscovering(true);
@@ -166,17 +212,21 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
       setDiscovery(report);
       if (report.error) {
         setDiscoveryError(report.error);
+      } else if (mac && !report.managerAvailable) {
+        setDiscoveryError(
+          "Homebrew n'est pas installé sur ce Mac : seules les applications du Mac App Store peuvent entrer dans le Brewfile.",
+        );
       } else {
         const matched = Object.keys(report.matchedByItemId).length;
         setFeedback(
-          `${report.packages.length} paquet(s) winget détecté(s) dont ${matched} associé(s) à votre inventaire Mokuro.`,
+          `${report.packages.length} paquet(s) ${managerName} détecté(s) dont ${matched} associé(s) à votre inventaire Mokuro.`,
         );
       }
     } catch (err) {
       setDiscoveryError(
         err instanceof Error
           ? err.message
-          : "Impossible d'interroger winget export sur cette machine.",
+          : `Impossible d'interroger ${managerName} sur cette machine.`,
       );
     } finally {
       setDiscovering(false);
@@ -206,7 +256,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   const selectOnlyWinget = () => {
     const next = new Set<string>();
     for (const item of items) {
-      if (wingetByItemId[item.id]) {
+      if (packageByItemId[item.id]) {
         next.add(item.id);
       }
     }
@@ -227,10 +277,27 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
     );
   };
 
-  const copyManifest = async (kind: "winget" | "mokuro", manifest: unknown) => {
+  const toggleSuggestedCask = (id: string) => {
+    const next = new Set(acceptedCasks);
+    if (!next.delete(id)) next.add(id);
+    setAcceptedCasks(next);
+  };
+
+  const handleDownloadBrewfile = () => {
+    if (!brewfile) return;
+    downloadTextFile("Brewfile", brewfile.content, "text/plain");
+    setFeedback(
+      `Brewfile exporté (${brewfile.packageCount} paquet(s)). Dans le Terminal, depuis son dossier : brew bundle --file=Brewfile`,
+    );
+  };
+
+  const copyManifest = (kind: "winget" | "mokuro", manifest: unknown) =>
+    copyText(kind, `${JSON.stringify(manifest, null, 2)}\n`);
+
+  const copyText = async (kind: "winget" | "mokuro" | "brewfile", text: string) => {
     setCopyError(null);
     try {
-      await navigator.clipboard.writeText(`${JSON.stringify(manifest, null, 2)}\n`);
+      await navigator.clipboard.writeText(text);
       setCopiedKind(kind);
       window.setTimeout(() => setCopiedKind(null), 2000);
     } catch {
@@ -267,7 +334,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
       setRemoteManifest(parsed);
       setDiffFilter("missing");
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Impossible d'importer ce fichier JSON.");
+      setImportError(err instanceof Error ? err.message : "Impossible d'importer ce fichier.");
     }
   };
 
@@ -293,6 +360,13 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
 
   const handleExportMissingWinget = () => {
     if (missingWingetRefs.length === 0) return;
+    if (mac) {
+      downloadTextFile("Brewfile-manquants", missingBrewfile, "text/plain");
+      setFeedback(
+        `Brewfile des logiciels manquants exporté (${missingWingetRefs.length} paquet(s)).`,
+      );
+      return;
+    }
     const manifest = buildWingetImportManifest(missingWingetRefs);
     downloadJsonFile("mokuro-diff-manquants-winget.json", manifest);
     setFeedback(
@@ -368,7 +442,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
             <p className="text-sm text-zinc-400">
               Exportez votre sélection au format officiel{" "}
               <code className="rounded bg-surface-950 px-1.5 py-0.5 text-xs text-indigo-300">
-                winget import
+                {mac ? "Brewfile" : "winget import"}
               </code>{" "}
               ou Pack Mokuro JSON, puis comparez deux machines pour repérer les logiciels manquants
               et les écarts de versions.
@@ -381,10 +455,10 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
           >
             <RefreshCw className={`h-4 w-4 ${discovering ? "animate-spin" : ""}`} />
             {discovering
-              ? "Analyse winget…"
+              ? `Analyse ${managerName}…`
               : discovery
-                ? `Rafraîchir IDs winget (${matchedWingetCount})`
-                : "Détecter les IDs winget"}
+                ? `Rafraîchir ${mac ? "les paquets Homebrew" : "IDs winget"} (${matchedWingetCount})`
+                : mac ? "Détecter les paquets Homebrew" : "Détecter les IDs winget"}
           </Button>
         </div>
 
@@ -447,57 +521,66 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
         <div className="space-y-6">
           {/* Panneau d'export */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-white">
-                    Manifeste officiel <code className="text-indigo-300">winget import</code>
-                  </h3>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    Prêt à réinstaller automatiquement vos logiciels sur un nouvel ordinateur Windows.
-                  </p>
+            {mac ? (
+              <BrewfileCard
+                brewfile={brewfile}
+                copied={copiedKind === "brewfile"}
+                onDownload={handleDownloadBrewfile}
+                onCopy={() => void copyText("brewfile", brewfile?.content ?? "")}
+              />
+            ) : (
+              <Card className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Manifeste officiel <code className="text-indigo-300">winget import</code>
+                    </h3>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Prêt à réinstaller automatiquement vos logiciels sur un nouvel ordinateur Windows.
+                    </p>
+                  </div>
+                  <Badge tone={selectedWingetPackages.length > 0 ? "indigo" : "neutral"}>
+                    {selectedWingetPackages.length} paquet(s)
+                  </Badge>
                 </div>
-                <Badge tone={selectedWingetPackages.length > 0 ? "indigo" : "neutral"}>
-                  {selectedWingetPackages.length} paquet(s)
-                </Badge>
-              </div>
 
-              <div className="rounded-lg border border-zinc-800 bg-surface-950/90 px-3 py-2 font-mono text-xs text-zinc-300">
-                winget import -i mokuro-winget-pack.json --accept-package-agreements
-                --accept-source-agreements
-              </div>
+                <div className="rounded-lg border border-zinc-800 bg-surface-950/90 px-3 py-2 font-mono text-xs text-zinc-300">
+                  winget import -i mokuro-winget-pack.json --accept-package-agreements
+                  --accept-source-agreements
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={handleDownloadWingetPack}
-                  disabled={selectedWingetPackages.length === 0}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Exporter winget import (.json)
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void handleCopyWingetPack()}
-                  disabled={selectedWingetPackages.length === 0}
-                >
-                  {copiedKind === "winget" ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copiedKind === "winget" ? "Copié" : "Copier JSON"}
-                </Button>
-              </div>
-              {!discovery ? (
-                <p className="text-xs text-amber-300/90">
-                  Cliquez d&apos;abord sur « Détecter les IDs winget » pour associer vos logiciels
-                  aux paquets officiels winget.
-                </p>
-              ) : null}
-            </Card>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={handleDownloadWingetPack}
+                    disabled={selectedWingetPackages.length === 0}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Exporter winget import (.json)
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCopyWingetPack()}
+                    disabled={selectedWingetPackages.length === 0}
+                  >
+                    {copiedKind === "winget" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedKind === "winget" ? "Copié" : "Copier JSON"}
+                  </Button>
+                </div>
+                {!discovery ? (
+                  <p className="text-xs text-amber-300/90">
+                    Cliquez d&apos;abord sur « Détecter les IDs winget » pour associer vos logiciels
+                    aux paquets officiels winget.
+                  </p>
+                ) : null}
+              </Card>
+            )}
 
             <Card className="space-y-4">
               <div className="flex items-start justify-between gap-3">
@@ -506,7 +589,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                     Pack Mokuro JSON anonymisé
                   </h3>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Inclut tous les logiciels et jeux sélectionnés (noms, versions, IDs winget/Steam)
+                    Inclut tous les logiciels et jeux sélectionnés (noms, versions, identifiants de paquets et Steam)
                     sans aucun chemin disque personnel, idéal pour le comparateur PC Diff.
                   </p>
                 </div>
@@ -564,7 +647,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                   type="search"
                   value={packSearch}
                   onChange={(e) => setPackSearch(e.target.value)}
-                  placeholder="Filtrer les logiciels ou IDs winget…"
+                  placeholder={mac ? "Filtrer les logiciels ou paquets…" : "Filtrer les logiciels ou IDs winget…"}
                   aria-label="Filtrer les logiciels du pack"
                   className="h-9 w-full rounded-lg border border-zinc-800 bg-surface-950 pl-9 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500/60 focus:outline-none"
                 />
@@ -574,7 +657,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                 {(
                   [
                     ["all", "Tous"],
-                    ["winget", "Avec ID winget"],
+                    ["winget", mac ? "Avec paquet" : "Avec ID winget"],
                     ["program", "Logiciels"],
                     ["game", "Jeux"],
                   ] as const
@@ -600,7 +683,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                 </Button>
                 {matchedWingetCount > 0 ? (
                   <Button variant="ghost" size="sm" onClick={selectOnlyWinget}>
-                    Seulement winget ({matchedWingetCount})
+                    {mac ? "Seulement avec paquet" : "Seulement winget"} ({matchedWingetCount})
                   </Button>
                 ) : null}
                 <Button variant="ghost" size="sm" onClick={clearSelection}>
@@ -613,7 +696,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
               <EmptyState
                 icon={PackageCheck}
                 title="Aucun logiciel dans cette vue"
-                description="Ajustez le filtre ou lancez la détection winget pour voir les paquets compatibles."
+                description={`Ajustez le filtre ou lancez la détection ${managerName} pour voir les paquets compatibles.`}
               />
             ) : (
               <div
@@ -631,7 +714,9 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                   {packRows.indexes.map((index) => {
                     const item = filteredPackItems[index];
                     const checked = effectiveSelectedIds.has(item.id);
-                    const wingetId = wingetByItemId[item.id] ?? null;
+                    const packageId = packageByItemId[item.id] ?? null;
+                    const suggestion = packageId ? undefined : brewfileHints?.suggestions[item.id];
+                    const accepted = acceptedCasks.has(item.id);
                     return (
                       <label
                         key={item.id}
@@ -663,12 +748,35 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                          {wingetId ? (
+                          {packageId ? (
                             <Badge tone="indigo" className="font-mono text-[11px]">
-                              {wingetId}
+                              {packageId}
                             </Badge>
+                          ) : suggestion ? (
+                            <>
+                              <Badge
+                                tone={accepted ? "indigo" : "amber"}
+                                className="font-mono text-[11px]"
+                              >
+                                {suggestion.token}
+                              </Badge>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={
+                                  accepted
+                                    ? `Retirer le cask ${suggestion.token} du Brewfile`
+                                    : `Ajouter le cask ${suggestion.token} au Brewfile`
+                                }
+                                onClick={() => toggleSuggestedCask(item.id)}
+                              >
+                                {accepted ? "Retirer" : "Ajouter"}
+                              </Button>
+                            </>
                           ) : (
-                            <Badge tone="neutral">JSON uniquement</Badge>
+                            <Badge tone="neutral">
+                              {brewfileHints ? "À la main" : "JSON uniquement"}
+                            </Badge>
                           )}
                         </div>
                       </label>
@@ -690,15 +798,16 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                 </h3>
                 <p className="mt-1 text-xs text-zinc-400">
                   Accepte un Pack Mokuro (<code className="text-zinc-300">.json</code>), un export
-                  anonymisé Mokuro ou un manifeste officiel{" "}
-                  <code className="text-zinc-300">winget export</code>.
+                  anonymisé Mokuro, un manifeste officiel{" "}
+                  <code className="text-zinc-300">winget export</code> ou un{" "}
+                  <code className="text-zinc-300">Brewfile</code>.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".json,application/json"
+                  accept={mac ? undefined : ".json,application/json"}
                   onChange={(e) => void handleFileChange(e)}
                   className="hidden"
                   aria-label="Importer un manifeste JSON"
@@ -709,7 +818,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  Importer un fichier JSON
+                  {mac ? "Importer un fichier" : "Importer un fichier JSON"}
                 </Button>
               </div>
             </div>
@@ -748,6 +857,8 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
               </div>
             ) : null}
           </Card>
+
+          {remoteManifest?.brewfile ? <ImportedBrewfile {...remoteManifest.brewfile} /> : null}
 
           {/* Résultats du PC Diff */}
           {diffReport ? (
@@ -821,7 +932,7 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                     {missingWingetRefs.length > 0 ? (
                       <Button variant="primary" size="sm" onClick={handleExportMissingWinget}>
                         <Download className="h-3.5 w-3.5" />
-                        Exporter les manquants ({missingWingetRefs.length} winget)
+                        Exporter les manquants ({missingWingetRefs.length} {managerName})
                       </Button>
                     ) : null}
                   </div>

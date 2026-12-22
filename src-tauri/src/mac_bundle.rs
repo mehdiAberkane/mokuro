@@ -54,6 +54,22 @@ pub fn last_used_unix_secs(bundle: &Path) -> Option<u64> {
     })
 }
 
+/// Identifiant App Store connu de Spotlight, pour les applications du Mac App Store.
+pub fn app_store_id(bundle: &Path) -> Option<u64> {
+    if !is_app_bundle(bundle) {
+        return None;
+    }
+    let path = bundle.to_str()?;
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let id = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?
+            .valueForAttribute(&NSString::from_str("kMDItemAppStoreAdamID"))?
+            .downcast::<NSNumber>()
+            .ok()?;
+        u64::try_from(id.longLongValue()).ok().filter(|id| *id > 0)
+    })
+}
+
 /// Le `.app` d'un élément de l'inventaire. Un jeu de launcher est un dossier qui contient son
 /// `.app` (`steamapps/common/<jeu>/<jeu>.app`) ; les autres éléments sont eux-mêmes le `.app`.
 pub fn app_of_item(item_id: &str, location: &Path) -> Option<PathBuf> {
