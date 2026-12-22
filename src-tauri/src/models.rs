@@ -88,7 +88,8 @@ pub struct InstalledItem {
     pub startup_entries: Vec<StartupEntry>,
 }
 
-/// Capacité et espace libre réels d'un volume local Windows (via `GetDiskFreeSpaceExW`).
+/// Capacité et espace libre réels d'un volume local : `drive` est une lettre (`"C:"`) sous
+/// Windows, un point de montage (`"/"`, `"/Volumes/…"`) sous macOS.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DriveVolumeInfo {

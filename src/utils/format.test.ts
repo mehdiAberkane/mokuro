@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatItemSize, formatSizeSourceLabel, formatSourceLabel } from "./format";
+import {
+  formatBytes,
+  formatItemSize,
+  formatSizeSourceLabel,
+  formatSourceLabel,
+  formatVolumeName,
+} from "./format";
 
 describe("format utilities", () => {
   it("formats byte sizes cleanly in French", () => {
@@ -10,6 +16,18 @@ describe("format utilities", () => {
     expect(formatBytes(1536)).toBe("1,5 Ko");
     expect(formatBytes(250 * 1024 * 1024)).toBe("250 Mo");
     expect(formatBytes(42.5 * 1024 * 1024 * 1024)).toBe("42,5 Go");
+  });
+
+  it("counts in base 1000 on macOS, like the Finder", () => {
+    expect(formatBytes(999, 1000)).toBe("999 o");
+    expect(formatBytes(1500, 1000)).toBe("1,5 Ko");
+    expect(formatBytes(994_700_000_000, 1000)).toBe("995 Go");
+  });
+
+  it("names volumes in words a user recognises", () => {
+    expect(formatVolumeName("C:")).toBe("Disque C:");
+    expect(formatVolumeName("/")).toBe("Disque de démarrage");
+    expect(formatVolumeName("/Volumes/Sauvegarde")).toBe("Sauvegarde");
   });
 
   it("maps sources and size sources to readable labels", () => {

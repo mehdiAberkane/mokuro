@@ -77,4 +77,26 @@ describe("StoragePage", () => {
     await user.click(screen.getAllByText("Creative Suite")[0]);
     expect(onSelectItem).toHaveBeenCalledWith(ITEMS[1]);
   });
+
+  it("explique l'espace libre et les clones APFS sur Mac seulement", () => {
+    const note = /clones APFS/;
+    const { unmount } = render(<StoragePage items={ITEMS} onSelectItem={vi.fn()} />);
+    expect(screen.queryByText(note)).toBeNull();
+    unmount();
+
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" });
+    try {
+      const drives = [
+        { drive: "/", totalBytes: 1000e9, freeBytes: 400e9, usedBytes: 600e9 },
+        { drive: "/Volumes/Externe", totalBytes: 500e9, freeBytes: 100e9, usedBytes: 400e9 },
+      ];
+      render(<StoragePage items={ITEMS} drives={drives} onSelectItem={vi.fn()} />);
+      expect(screen.getByText(note)).toBeTruthy();
+      expect(screen.getByText("Disque de démarrage")).toBeTruthy();
+      expect(screen.getByText("Externe")).toBeTruthy();
+      expect(screen.getByText("400 Go libres")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

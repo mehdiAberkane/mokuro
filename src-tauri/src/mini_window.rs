@@ -7,9 +7,9 @@
 use std::path::Path;
 
 use serde::Serialize;
-use sysinfo::{DiskRefreshKind, Disks};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 
+use crate::disk_size::collect_local_drive_volumes;
 use crate::widget_summary::{self, WidgetSummary};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -57,24 +57,16 @@ impl From<WidgetSummary> for MiniScan {
     }
 }
 
-/// Point de montage du volume de démarrage.
-fn startup_mount_point() -> &'static Path {
-    Path::new(if cfg!(windows) { "C:\\" } else { "/" })
-}
-
-/// Capacité et espace libre du volume de démarrage. Sur macOS, l'espace libre inclut
-/// l'espace purgeable, comme dans le Finder et dans le widget natif.
+/// Capacité et espace libre du volume de démarrage, comme sur la page Stockage.
 fn startup_disk() -> Option<MiniDisk> {
-    let disks =
-        Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage()).ok()?;
-    disks
-        .iter()
-        .find(|disk| disk.mount_point() == startup_mount_point())
-        .map(|disk| MiniDisk {
-            total_bytes: disk.total_space(),
-            free_bytes: disk.available_space(),
+    let startup = if cfg!(windows) { "C:" } else { "/" };
+    collect_local_drive_volumes()
+        .into_iter()
+        .find(|volume| volume.drive == startup)
+        .map(|volume| MiniDisk {
+            total_bytes: volume.total_bytes,
+            free_bytes: volume.free_bytes,
         })
-        .filter(|disk| disk.total_bytes > 0)
 }
 
 pub fn load_summary(widget_dir: Option<&Path>) -> MiniSummary {
