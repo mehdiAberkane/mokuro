@@ -74,6 +74,8 @@ pub struct ItemFootprint {
     pub companion_dirs: Vec<CompanionDir>,
     pub companion_total_bytes: u64,
     pub combined_total_bytes: u64,
+    /// Des dossiers de l'application n'ont pas pu être lus : les totaux sont des minimums.
+    pub partial: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -606,8 +608,19 @@ pub fn compute_item_footprint(
     }
 
     #[cfg(target_os = "macos")]
+    let mut partial = false;
+    #[cfg(not(target_os = "macos"))]
+    let partial = false;
+    #[cfg(target_os = "macos")]
     if let Some(library) = roots.mac_library.as_deref() {
-        companion_dirs.extend(crate::mac_leftovers::companion_dirs(library, item, cancel));
+        let mac = crate::mac_leftovers::companion_dirs(
+            library,
+            item,
+            cancel,
+            crate::full_disk_access::detect().can_read_protected(),
+        );
+        companion_dirs.extend(mac.dirs);
+        partial = mac.partial;
     }
 
     companion_dirs.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
@@ -623,6 +636,7 @@ pub fn compute_item_footprint(
         companion_dirs,
         companion_total_bytes,
         combined_total_bytes,
+        partial,
     }
 }
 
@@ -1041,6 +1055,7 @@ pub fn scan_orphan_leftovers(
             now_secs,
             cancel,
             &crate::mac_leftovers::system_app_presence,
+            crate::full_disk_access::detect().can_read_protected(),
         );
         found.extend(mac.items);
         unreadable_paths.extend(mac.unreadable);

@@ -3,6 +3,7 @@ pub mod cache;
 pub mod disk_size;
 pub mod footprint;
 pub mod fs_guard;
+pub mod full_disk_access;
 pub mod history;
 #[cfg(target_os = "macos")]
 pub mod homebrew;
@@ -1304,6 +1305,20 @@ async fn toggle_mini_window(app: AppHandle) -> Result<bool, String> {
     mini_window::toggle(&app)
 }
 
+/// État de l'accès complet au disque de macOS (MOK-55), sans jamais rien demander.
+#[tauri::command]
+fn get_full_disk_access() -> full_disk_access::FullDiskAccess {
+    full_disk_access::detect()
+}
+
+/// Ouvre la page de Réglages Système où l'utilisateur accorde lui-même cet accès.
+#[tauri::command]
+async fn open_full_disk_access_settings() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(full_disk_access::open_settings)
+        .await
+        .map_err(|e| format!("Impossible d'ouvrir Réglages Système : {e}"))?
+}
+
 #[tauri::command]
 fn is_mini_window_open(app: AppHandle) -> bool {
     mini_window::is_open(&app)
@@ -1392,7 +1407,9 @@ pub fn run() {
             toggle_mini_window,
             is_mini_window_open,
             get_mini_summary,
-            show_main_window
+            show_main_window,
+            get_full_disk_access,
+            open_full_disk_access_settings
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

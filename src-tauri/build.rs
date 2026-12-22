@@ -34,6 +34,8 @@ fn main() {
         "is_mini_window_open",
         "get_mini_summary",
         "show_main_window",
+        "get_full_disk_access",
+        "open_full_disk_access_settings",
     ]);
 
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app_manifest))

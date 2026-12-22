@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,7 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::fs_guard::{
-    allocated_file_size_bytes, hard_link_id, is_safe_scannable_dir, should_skip_entry_metadata,
+    allocated_file_size_bytes, hard_link_id, is_safe_scannable_dir, prompts_for_access,
+    should_skip_entry_metadata,
 };
 use crate::models::{DriveVolumeInfo, InstalledItem, SizeSource};
 
@@ -62,7 +64,8 @@ impl MeasureLimits {
 pub enum DirSizeOutcome {
     /// Tout le dossier a été parcouru.
     Exact(u64),
-    /// Parcours interrompu par un plafond (délai, entrées ou profondeur) : la valeur est un minimum.
+    /// Parcours interrompu par un plafond (délai, entrées ou profondeur) ou, sur macOS, dossier
+    /// illisible : la valeur est un minimum.
     Partial(u64),
     /// Dossier refusé, introuvable, illisible, ou mesure annulée.
     Failed,
@@ -126,8 +129,13 @@ pub fn measure_dir_size(root: &Path, cancel: &AtomicBool, limits: MeasureLimits)
             break;
         }
 
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                // macOS : un dossier refusé manque au total, qui n'est plus qu'un minimum (MOK-55).
+                truncated |= cfg!(target_os = "macos") && e.kind() == ErrorKind::PermissionDenied;
+                continue;
+            }
         };
 
         for entry in entries.flatten() {
@@ -161,7 +169,9 @@ pub fn measure_dir_size(root: &Path, cancel: &AtomicBool, limits: MeasureLimits)
                 }
                 total = total.saturating_add(allocated_file_size_bytes(&entry_path, &meta));
             } else if ft.is_dir() {
-                if depth < MAX_SCAN_DEPTH {
+                if prompts_for_access(&entry_path) {
+                    truncated = true;
+                } else if depth < MAX_SCAN_DEPTH {
                     stack.push((entry_path, depth + 1));
                 } else {
                     // Sous-dossier au-delà de la profondeur maximale : non compté.
@@ -481,6 +491,21 @@ mod tests {
         assert_eq!(startup.drive, "/");
         assert!(startup.free_bytes > 0);
         assert_eq!(startup.used_bytes + startup.free_bytes, startup.total_bytes);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unreadable_subfolder_makes_the_size_partial() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = unique_root("unreadable");
+        fs::write(root.join("a.bin"), vec![1u8; 8192]).unwrap();
+        let locked = root.join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let outcome = measure_dir_size(&root, &AtomicBool::new(false), MeasureLimits::SCAN);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(outcome, DirSizeOutcome::Partial(8192));
     }
 
     #[cfg(not(windows))]

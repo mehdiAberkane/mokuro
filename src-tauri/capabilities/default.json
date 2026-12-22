@@ -39,6 +39,8 @@
     "allow-list-scan-history",
     "allow-get-scan-history-snapshot",
     "allow-toggle-mini-window",
-    "allow-is-mini-window-open"
+    "allow-is-mini-window-open",
+    "allow-get-full-disk-access",
+    "allow-open-full-disk-access-settings"
   ]
 }

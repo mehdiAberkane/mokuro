@@ -583,8 +583,9 @@ export function ItemDetailDrawer({
                 {item.sizeSource === "disk_partial" ? (
                   <div className="mt-2 space-y-1.5">
                     <p className="text-[11px] text-amber-300/90">
-                      Mesure arrêtée par la limite de temps ou de fichiers : la taille réelle est
-                      plus grande.
+                      {isMacPlatform()
+                        ? "Mesure arrêtée par la limite de temps ou de fichiers, ou dossier illisible : la taille réelle est plus grande."
+                        : "Mesure arrêtée par la limite de temps ou de fichiers : la taille réelle est plus grande."}
                     </p>
                     <Button
                       variant="secondary"
@@ -611,7 +612,7 @@ export function ItemDetailDrawer({
                   {footprintLoading
                     ? "Analyse…"
                     : footprint
-                      ? formatBytes(footprint.companionTotalBytes)
+                      ? `${footprint.partial ? "≥ " : ""}${formatBytes(footprint.companionTotalBytes)}`
                       : "—"}
                 </p>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
@@ -619,6 +620,11 @@ export function ItemDetailDrawer({
                     ? `${footprint.companionDirs.length} dossier(s) · Total ${formatBytes((item.sizeBytes ?? 0) + footprint.companionTotalBytes)}`
                     : isMacPlatform() ? "Bibliothèque de l'utilisateur" : "AppData / Shaders"}
                 </p>
+                {footprint?.partial ? (
+                  <p className="mt-1 text-[11px] text-amber-300/90">
+                    Taille partielle : macOS protège une partie des données de cette application.
+                  </p>
+                ) : null}
               </div>
             </div>
 

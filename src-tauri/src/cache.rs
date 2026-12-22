@@ -7,10 +7,12 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 
 use crate::disk_size::MeasuredSize;
+use crate::full_disk_access;
 use crate::models::{InstalledItem, InventorySnapshot, SizeSource};
 
-/// 2 sur macOS : les tailles en cache sont des tailles allouées et non plus logiques (MOK-54).
-pub const CACHE_SCHEMA_VERSION: u32 = if cfg!(target_os = "macos") { 2 } else { 1 };
+/// macOS : 2, tailles allouées et non plus logiques (MOK-54) ; 3, dossiers illisibles signalés
+/// par une taille partielle (MOK-55).
+pub const CACHE_SCHEMA_VERSION: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
 /// Durée de validité maximale d'une mesure disque en cache (7 jours). Ce n'est qu'un filet :
 /// une mesure est invalidée dès que l'empreinte du dossier change (voir `tree_mtime_secs`).
 pub const DIR_SIZE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -32,6 +34,16 @@ pub struct CachedDirSize {
     /// Absente des caches antérieurs : ces entrées sont alors considérées comme périmées.
     #[serde(default)]
     pub tree_mtime_secs: Option<u64>,
+    /// Mesure partielle faite sans l'accès complet au disque de macOS (MOK-55) : à refaire
+    /// dès que l'utilisateur l'a accordé.
+    #[serde(default)]
+    pub without_disk_access: bool,
+}
+
+impl CachedDirSize {
+    fn is_outdated_by_access(&self, can_read_protected: impl FnOnce() -> bool) -> bool {
+        self.partial && self.without_disk_access && can_read_protected()
+    }
 }
 
 /// Clé de cache d'un dossier : insensible à la casse sous Windows seulement
@@ -109,6 +121,9 @@ impl InventoryCache {
         if now_ms.saturating_sub(entry.measured_at_ms) > DIR_SIZE_TTL_MS {
             return None;
         }
+        if entry.is_outdated_by_access(|| full_disk_access::detect().can_read_protected()) {
+            return None;
+        }
         let path = Path::new(dir_path);
         if dir_mtime_secs(path)? != entry.dir_mtime_secs {
             return None;
@@ -134,14 +149,16 @@ impl InventoryCache {
         now_ms: u64,
     ) {
         let path = Path::new(dir_path);
+        let partial = size_source == SizeSource::DiskPartial;
         self.dir_sizes.insert(
             cache_key(dir_path),
             CachedDirSize {
                 size_bytes,
                 dir_mtime_secs: dir_mtime_secs(path).unwrap_or(0),
                 measured_at_ms: now_ms,
-                partial: size_source == SizeSource::DiskPartial,
+                partial,
                 tree_mtime_secs: tree_mtime_secs(path),
+                without_disk_access: partial && !full_disk_access::detect().can_read_protected(),
             },
         );
     }
@@ -339,6 +356,22 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn partial_size_is_outdated_once_disk_access_is_granted() {
+        let entry = |partial, without_disk_access| CachedDirSize {
+            size_bytes: 1,
+            dir_mtime_secs: 0,
+            measured_at_ms: 0,
+            partial,
+            tree_mtime_secs: None,
+            without_disk_access,
+        };
+        assert!(entry(true, true).is_outdated_by_access(|| true));
+        assert!(!entry(true, true).is_outdated_by_access(|| false));
+        assert!(!entry(true, false).is_outdated_by_access(|| true));
+        assert!(!entry(false, false).is_outdated_by_access(|| true));
     }
 
     #[test]

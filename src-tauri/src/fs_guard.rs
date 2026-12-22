@@ -38,6 +38,44 @@ pub const fn is_compressed_or_sparse_attr(attrs: u32) -> bool {
     (attrs & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE)) != 0
 }
 
+/// Dossiers personnels dont la première lecture fait apparaître une demande de macOS.
+#[cfg(target_os = "macos")]
+const PROMPTING_FOLDERS: [&str; 10] = [
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Library/CloudStorage",
+    "Library/Containers",
+    "Library/Group Containers",
+    "Library/Mobile Documents",
+];
+
+#[cfg(target_os = "macos")]
+fn is_prompting_folder(path: &Path, home: &Path) -> bool {
+    path.strip_prefix(home).is_ok_and(|relative| {
+        PROMPTING_FOLDERS
+            .iter()
+            .any(|folder| relative == Path::new(folder))
+    })
+}
+
+/// Vrai si descendre dans ce sous-dossier ferait surgir une demande d'autorisation de macOS
+/// (MOK-55). Un dossier choisi par l'utilisateur, lui, est lu directement : seul un parcours
+/// qui tombe dessus par hasard passe par ici.
+#[cfg(target_os = "macos")]
+pub fn prompts_for_access(path: &Path) -> bool {
+    std::env::var_os("HOME").is_some_and(|home| is_prompting_folder(path, Path::new(&home)))
+        && !crate::full_disk_access::detect().can_read_protected()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn prompts_for_access(_path: &Path) -> bool {
+    false
+}
+
 /// Vérifie qu'un chemin de dossier d'installation est suffisamment spécifique et sûr
 /// pour être parcouru récursivement ou configuré comme dossier portable.
 pub fn is_safe_scannable_dir(raw_path: &str) -> bool {
@@ -469,6 +507,25 @@ pub fn safe_join_relative(base: &Path, rel: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn personal_folders_are_flagged_only_at_their_root() {
+        let home = Path::new("/Users/test");
+        for name in ["Documents", "Desktop", "Library/Containers"] {
+            assert!(is_prompting_folder(&home.join(name), home), "{name}");
+        }
+        for name in [
+            "",
+            "Applications",
+            "Library",
+            "Documents/Outils",
+            "Library/Caches",
+        ] {
+            assert!(!is_prompting_folder(&home.join(name), home), "{name}");
+        }
+        assert!(!is_prompting_folder(Path::new("/Documents"), home));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
