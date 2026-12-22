@@ -32,6 +32,7 @@ import { isMacPlatform } from "../utils/platform";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
+import { openFullDiskAccessSettings } from "../services/fullDiskAccessService";
 import { EmptyState } from "../components/ui/EmptyState";
 
 interface LeftoversPageProps {
@@ -284,7 +285,7 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
               <div className="min-w-0 space-y-1">
                 <p>
-                  {unreadable.length} dossier(s) illisible(s) : leur taille est inconnue et ils ne
+                  Liste partielle. {unreadable.length} dossier(s) illisible(s) : leur taille est inconnue et ils ne
                   sont pas dans la liste.
                   {mac
                     ? " Pour les analyser, autorisez Mokuro dans Réglages Système > Confidentialité et sécurité > Accès complet au disque."
@@ -298,6 +299,19 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                     ))}
                   </ul>
                 </details>
+                {mac ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void openFullDiskAccessSettings().catch((err: unknown) =>
+                        setError(err instanceof Error ? err.message : String(err)),
+                      )
+                    }
+                  >
+                    Ouvrir Réglages Système
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}

@@ -42,6 +42,7 @@ import {
   anonymizePathText,
 } from "./utils/privacy";
 import { isMacPlatform } from "./utils/platform";
+import { FullDiskAccessBanner } from "./components/FullDiskAccessBanner";
 import { useMiniWindow } from "./hooks/useMiniWindow";
 import { createUpdateBatcher } from "./utils/updateBatcher";
 import { newItemIds, previousScan } from "./utils/scanHistory";
@@ -850,6 +851,8 @@ export default function App() {
             </div>
           </div>
         ) : null}
+
+        {isMacPlatform() ? <FullDiskAccessBanner /> : null}
 
         {uninstallBanner ? (
           <div

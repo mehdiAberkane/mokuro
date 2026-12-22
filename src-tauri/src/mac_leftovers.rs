@@ -338,6 +338,8 @@ pub struct MacLeftovers {
 
 /// Cherche les restes d'applications absentes du Mac. Sous `min_size_bytes`, un élément n'est
 /// gardé que s'il accompagne un reste plus gros, ou si son application est dans la Corbeille.
+/// Sans `can_read_containers`, les conteneurs sont signalés sans être ouverts : les lire ferait
+/// apparaître une demande de macOS (MOK-55).
 pub fn scan(
     library: &Path,
     installed: &[InstalledItem],
@@ -345,6 +347,7 @@ pub fn scan(
     now_secs: u64,
     cancel: &AtomicBool,
     lookup: &dyn Fn(&str) -> AppPresence,
+    can_read_containers: bool,
 ) -> MacLeftovers {
     let ids = installed_bundle_ids(installed);
     let names = InstalledIndex::from_items(installed);
@@ -412,6 +415,11 @@ pub fn scan(
                     AppPresence::Unknown
                 }
             };
+
+            if is_container(category) && !can_read_containers {
+                out.unreadable.push(path.to_string_lossy().into_owned());
+                continue;
+            }
 
             let stats = if meta.is_dir() {
                 match inspect_orphan_dir(&path, cancel) {
@@ -486,25 +494,39 @@ pub fn scan(
     out
 }
 
-/// Données d'une application installée. Les conteneurs sont laissés de côté : les lire ferait
-/// apparaître une demande d'autorisation de macOS à la simple ouverture d'une fiche.
+/// Conteneurs des applications : leur contenu est protégé par macOS.
+fn is_container(category: FootprintCategory) -> bool {
+    matches!(
+        category,
+        FootprintCategory::MacContainers | FootprintCategory::MacGroupContainers
+    )
+}
+
+/// Données d'une application ; `partial` si une partie n'a pas pu être lue.
+#[derive(Debug, Default)]
+pub struct MacCompanions {
+    pub dirs: Vec<CompanionDir>,
+    pub partial: bool,
+}
+
+/// Données d'une application installée. Sans `can_read_containers`, ses conteneurs ne sont pas
+/// ouverts : ouvrir une simple fiche ferait apparaître une demande d'autorisation de macOS.
 pub fn companion_dirs(
     library: &Path,
     item: &InstalledItem,
     cancel: &AtomicBool,
-) -> Vec<CompanionDir> {
+    can_read_containers: bool,
+) -> MacCompanions {
     let id = item_bundle_id(item);
     let keys = extract_item_match_keys(item);
-    let mut out = Vec::new();
+    let mut out = MacCompanions::default();
     for (category, folder) in ZONES {
-        if matches!(
-            category,
-            FootprintCategory::MacContainers | FootprintCategory::MacGroupContainers
-        ) {
-            continue;
-        }
-        let Ok(entries) = fs::read_dir(library.join(folder)) else {
-            continue;
+        let entries = match fs::read_dir(library.join(folder)) {
+            Ok(entries) => entries,
+            Err(e) => {
+                out.partial |= e.kind() == ErrorKind::PermissionDenied;
+                continue;
+            }
         };
         for entry in entries.flatten() {
             let Ok(name) = entry.file_name().into_string() else {
@@ -533,13 +555,20 @@ pub fn companion_dirs(
             if should_skip_entry_metadata(&meta) {
                 continue;
             }
+            if is_container(category) && !can_read_containers {
+                out.partial = true;
+                continue;
+            }
             let size_bytes = if meta.is_dir() {
-                inspect_orphan_dir(&path, cancel).map_or(0, |stats| stats.size_bytes)
+                inspect_orphan_dir(&path, cancel).map_or(0, |stats| {
+                    out.partial |= stats.unreadable;
+                    stats.size_bytes
+                })
             } else {
                 allocated_file_size_bytes(&path, &meta)
             };
             if size_bytes > 0 {
-                out.push(CompanionDir {
+                out.dirs.push(CompanionDir {
                     category,
                     label: format!("~/Library/{folder}"),
                     path: path.to_string_lossy().into_owned(),
@@ -691,7 +720,15 @@ mod tests {
 
         let installed = [app("io.nebula.editor", "Nebula Editor")];
         let cancel = AtomicBool::new(false);
-        let result = scan(&lib, &installed, 16 * KB as u64, later(), &cancel, &lookup);
+        let result = scan(
+            &lib,
+            &installed,
+            16 * KB as u64,
+            later(),
+            &cancel,
+            &lookup,
+            true,
+        );
         assert_eq!(
             names(&result),
             HashSet::from(["org.gone.player", "org.gone.player.plist", "VieuxLogiciel"])
@@ -708,8 +745,19 @@ mod tests {
             assert!(validate_target(&item.path, &lib, &absent).is_ok());
         }
 
-        let dirs = companion_dirs(&lib, &installed[0], &cancel);
-        assert_eq!(dirs.len(), 2, "{dirs:?}");
+        // Caches, Application Support, conteneur du composant et conteneur de groupe.
+        let all = companion_dirs(&lib, &installed[0], &cancel, true);
+        assert_eq!(all.dirs.len(), 4, "{all:?}");
+        assert!(!all.partial);
+        let limited = companion_dirs(&lib, &installed[0], &cancel, false);
+        assert_eq!(limited.dirs.len(), 2, "{limited:?}");
+        assert!(limited.partial);
+
+        // Sans l'accès complet : le conteneur est signalé, pas ouvert ni listé.
+        let limited = scan(&lib, &installed, 0, later(), &cancel, &lookup, false);
+        assert!(!limited.items.iter().any(|i| i.path.contains("Containers")));
+        assert_eq!(limited.unreadable.len(), 1, "{:?}", limited.unreadable);
+        assert!(limited.unreadable[0].ends_with("Containers/org.gone.player"));
         let _ = fs::remove_dir_all(&lib);
     }
 
@@ -719,7 +767,15 @@ mod tests {
         put(&lib, "Containers/org.gone.vault/Data", "data", 64 * KB);
         let locked = lib.join("Containers/org.gone.vault/Data");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-        let result = scan(&lib, &[], 0, later(), &AtomicBool::new(false), &absent);
+        let result = scan(
+            &lib,
+            &[],
+            0,
+            later(),
+            &AtomicBool::new(false),
+            &absent,
+            true,
+        );
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 
         assert!(result.items.is_empty());

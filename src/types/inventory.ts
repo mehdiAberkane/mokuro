@@ -76,7 +76,12 @@ export interface ItemFootprint {
   companionDirs: CompanionDir[];
   companionTotalBytes: number;
   combinedTotalBytes: number;
+  /** Des dossiers n'ont pas pu être lus : les totaux sont des minimums. */
+  partial?: boolean;
 }
+
+/** Accès complet au disque de macOS (MOK-55). */
+export type FullDiskAccess = "not_applicable" | "granted" | "denied" | "unknown";
 
 export type OrphanConfidence = "high" | "medium" | "low";
 

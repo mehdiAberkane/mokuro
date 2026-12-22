@@ -243,6 +243,12 @@
           "markdownDescription": "Enables the get_cached_inventory command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_full_disk_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-full-disk-access",
+          "markdownDescription": "Enables the get_full_disk_access command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_game_saves command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-game-saves",
@@ -295,6 +301,12 @@
           "type": "string",
           "const": "allow-measure-item-size-full",
           "markdownDescription": "Enables the measure_item_size_full command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_full_disk_access_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-full-disk-access-settings",
+          "markdownDescription": "Enables the open_full_disk_access_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the open_item_location command without any pre-configured scope.",
@@ -447,6 +459,12 @@
           "markdownDescription": "Denies the get_cached_inventory command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_full_disk_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-full-disk-access",
+          "markdownDescription": "Denies the get_full_disk_access command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_game_saves command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-game-saves",
@@ -499,6 +517,12 @@
           "type": "string",
           "const": "deny-measure-item-size-full",
           "markdownDescription": "Denies the measure_item_size_full command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_full_disk_access_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-full-disk-access-settings",
+          "markdownDescription": "Denies the open_full_disk_access_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the open_item_location command without any pre-configured scope.",
