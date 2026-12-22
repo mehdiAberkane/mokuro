@@ -230,6 +230,10 @@ export interface StartupEntry {
   source: string;
   command: string;
   enabled: boolean;
+  /** Lancé à la demande ou à heure fixe, pas à l'ouverture de session (macOS). */
+  onDemand?: boolean;
+  /** Commun à plusieurs applications du même éditeur (macOS). */
+  shared?: boolean;
 }
 
 export interface InstalledItem {

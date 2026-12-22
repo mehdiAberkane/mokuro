@@ -197,13 +197,13 @@ fn is_protected_name(name: &str) -> bool {
         || PROTECTED_NAMES.contains(&stem)
 }
 
-fn is_same_or_child(id: &str, parent: &str) -> bool {
+pub(crate) fn is_same_or_child(id: &str, parent: &str) -> bool {
     id.strip_prefix(parent)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 /// Les deux premières parties de l'identifiant (`com.editeur`), sauf hébergeur partagé.
-fn vendor_prefix(id: &str) -> Option<&str> {
+pub(crate) fn vendor_prefix(id: &str) -> Option<&str> {
     let end = id.match_indices('.').nth(1).map_or(id.len(), |(i, _)| i);
     let vendor = &id[..end];
     (vendor.contains('.') && !SHARED_PREFIXES.contains(&vendor)).then_some(vendor)
@@ -214,7 +214,7 @@ fn installed_bundle_ids(items: &[InstalledItem]) -> HashSet<String> {
     items.iter().filter_map(item_bundle_id).collect()
 }
 
-fn item_bundle_id(item: &InstalledItem) -> Option<String> {
+pub(crate) fn item_bundle_id(item: &InstalledItem) -> Option<String> {
     item.id
         .strip_prefix("mac:")
         .filter(|id| !id.starts_with("path:"))

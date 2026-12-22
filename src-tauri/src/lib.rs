@@ -14,6 +14,8 @@ pub mod mac_bundle;
 #[cfg(target_os = "macos")]
 pub mod mac_leftovers;
 #[cfg(target_os = "macos")]
+pub mod mac_startup;
+#[cfg(target_os = "macos")]
 pub mod mac_uninstall;
 pub mod mini_window;
 pub mod models;
@@ -1084,6 +1086,9 @@ async fn scan_installed_programs(
 
             let enrich_started = Instant::now();
             usage::enrich_items_with_usage(&mut items, &usage_signals, true);
+            #[cfg(target_os = "macos")]
+            mac_startup::enrich_items(&mut items, &startup_signals);
+            #[cfg(not(target_os = "macos"))]
             startup::enrich_items_with_startup(&mut items, &startup_signals);
             cache.apply_cached_sizes(&mut items, now_ms);
             if let Some((dir, index)) = icon_cache_paths {

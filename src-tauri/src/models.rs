@@ -60,6 +60,12 @@ pub struct StartupEntry {
     pub source: String,
     pub command: String,
     pub enabled: bool,
+    /// Lancé à la demande ou à heure fixe, pas à l'ouverture de session (macOS).
+    #[serde(default)]
+    pub on_demand: bool,
+    /// Commun à plusieurs applications du même éditeur (macOS).
+    #[serde(default)]
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

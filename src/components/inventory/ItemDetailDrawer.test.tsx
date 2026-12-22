@@ -333,4 +333,39 @@ describe("ItemDetailDrawer secure quick actions", () => {
     expect(mockExecuteItemUninstall).toHaveBeenCalledWith("mac:io.nebula.editor", "jeton-mac-1");
     expect(await screen.findByText(/Application mise à la Corbeille/)).toBeTruthy();
   });
+
+  it("shows macOS agents with their state and what cannot be read without an administrator", () => {
+    const userAgent = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2)");
+    const macItem: InstalledItem = {
+      ...ITEM,
+      id: "mac:io.nebula.editor",
+      source: "mac_app",
+      installLocation: "/Applications/Nebula Editor.app",
+      startupImpact: "none",
+      startupEntries: [
+        {
+          name: "io.nebula.updater",
+          source: "launch_daemon",
+          command: "/Library/PrivilegedHelperTools/io.nebula.updater",
+          enabled: true,
+          onDemand: true,
+          shared: true,
+        },
+      ],
+    };
+
+    const { rerender } = render(<ItemDetailDrawer item={macItem} onClose={vi.fn()} />);
+    expect(screen.getByText("io.nebula.updater")).toBeTruthy();
+    expect(screen.getByText("Démon système")).toBeTruthy();
+    expect(screen.getByText("À la demande")).toBeTruthy();
+    expect(screen.getByText("Commun à l'éditeur")).toBeTruthy();
+    expect(screen.getByText("Pas à l'ouverture de session")).toBeTruthy();
+
+    rerender(<ItemDetailDrawer item={{ ...macItem, startupEntries: [] }} onClose={vi.fn()} />);
+    expect(screen.getByText(/Aucun agent de démarrage trouvé/)).toBeTruthy();
+    expect(screen.getByText(/mot de passe administrateur/)).toBeTruthy();
+    userAgent.mockRestore();
+  });
 });
