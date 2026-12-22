@@ -270,6 +270,15 @@ jobs:
             cat SHA256SUMS.txt
           )
 
+      - name: Attester la provenance de build des installateurs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-assets/*.exe
+            ${{ runner.temp }}/release-assets/*.msi
+            ${{ runner.temp }}/release-assets/*.dmg
+            ${{ runner.temp }}/release-assets/*.app.tar.gz
+
       - name: Attester le SBOM Rust sur les installateurs
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:

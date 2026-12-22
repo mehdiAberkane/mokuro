@@ -1325,6 +1325,15 @@ fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
 
 pub fn run() {
     tauri::Builder::default()
+        // Instance unique (MOK-38) : enregistré en premier afin qu'une seconde ouverture
+        // ramène la fenêtre existante au premier plan sans concurrence sur le cache ni les actions.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Err(err) = mini_window::show_main_window(app)
+                && cfg!(debug_assertions)
+            {
+                eprintln!("[mokuro] single-instance: {err}");
+            }
+        }))
         .manage(ScanCoordinator::default())
         .manage(OrphanScanCoordinator::default())
         .manage(FootprintScanCoordinator::default())

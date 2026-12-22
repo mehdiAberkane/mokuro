@@ -42,11 +42,25 @@ cargo audit
 
 ### Sécurité & CI GitHub (`main` + auto-merge)
 
-- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `build-test` sur `windows-latest` et `macos-latest` (build TS/Vite, ESLint, Vitest, `cargo fmt/clippy/test` ; `npm audit` et `cargo audit` une seule fois, sous Windows ; couverture Vitest et `cargo-llvm-cov` mesurée sous Windows et affichée dans le résumé du workflow, sans seuil), `checks` (vert si toutes les plateformes le sont), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
+- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)** : `build-test` sur `windows-latest` et `macos-latest` (build TS/Vite, ESLint, Vitest, `cargo fmt/clippy/test` ; `npm audit`, `cargo audit --deny yanked` et génération/validation des SBOM CycloneDX 1.5 une seule fois, sous Windows ; couverture Vitest et `cargo-llvm-cov` mesurée sous Windows et affichée dans le résumé du workflow, sans seuil), `checks` (vert si toutes les plateformes le sont), `gitleaks` (anti-secrets), `workflows` (Zizmor) et `dependency-review`.
 - **[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)** : analyse SAST CodeQL (`javascript-typescript`, `rust` sur `windows-latest` et `macos-latest`, `actions`).
-- **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`) et macOS Apple Silicon (`.dmg` + archive `.app.tar.gz` de l'updater, signature ad hoc sans notarisation), génération d'un seul `latest.json` pour les deux plateformes (updater intégré) et de `SHA256SUMS.txt`, publication sur GitHub Releases à chaque tag `vX.Y.Z`.
+- **[`.github/workflows/release.yml`](.github/workflows/release.yml)** : build et signature Minisign des installeurs Windows (`.exe` NSIS & `.msi`) et macOS Apple Silicon (`.dmg` + archive `.app.tar.gz` de l'updater, signature ad hoc sans notarisation), génération d'un seul `latest.json` pour les deux plateformes (updater intégré), de `SHA256SUMS.txt` et des SBOM CycloneDX 1.5 (npm + Rust), attestations GitHub de provenance (`actions/attest-build-provenance`) et de SBOM (`actions/attest-sbom`), publication sur GitHub Releases à chaque tag `vX.Y.Z`.
 - **[`.github/dependabot.yml`](.github/dependabot.yml)** : mises à jour hebdomadaires groupées avec cooldown de 7 jours (`github-actions`, `npm`, `cargo`).
 - **GitHub Security** : *Secret Scanning*, *Push Protection*, *Vulnerability Alerts* et *Dependabot Security Updates* activés.
+
+### Vérification des installeurs (SmartScreen, SHA-256 et provenance)
+
+Les installeurs Windows (`.exe` / `.msi`) ne portent pas encore de signature **Authenticode** (une demande gratuite open-source comme SignPath ou Azure Trusted Signing est envisagée ; la signature Minisign sécurise déjà les mises à jour internes). Au premier téléchargement, Windows SmartScreen peut donc afficher un avertissement.
+
+Pour vérifier l'intégrité et la provenance exacte d'un installeur téléchargé depuis GitHub Releases :
+
+```powershell
+# 1. Vérifier l'empreinte SHA-256 par rapport à SHA256SUMS.txt
+Get-FileHash .\Mokuro_0.5.0_x64-setup.exe -Algorithm SHA256
+
+# 2. Vérifier l'attestation de provenance GitHub (build reproductible depuis ce dépôt)
+gh attestation verify .\Mokuro_0.5.0_x64-setup.exe --repo mehdiAberkane/mokuro
+```
 
 ## Publier une nouvelle release (Windows et macOS)
 
