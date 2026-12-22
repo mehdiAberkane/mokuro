@@ -95,6 +95,33 @@ jobs:
           cp src-tauri/target/release/bundle/msi/*.msi.sig "$OUT_DIR/"
           ls -l "$OUT_DIR"
 
+      - name: Installer cargo-cyclonedx (version épinglée)
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-cyclonedx@0.5.10
+
+      - name: Générer et valider les SBOM (CycloneDX 1.5)
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          OUT_DIR="$RUNNER_TEMP/windows-assets"
+          npm sbom --sbom-format cyclonedx --omit dev > "$RUNNER_TEMP/sbom-npm.raw.cdx.json"
+          node scripts/sanitize-and-validate-sbom.mjs \
+            "$RUNNER_TEMP/sbom-npm.raw.cdx.json" \
+            "$OUT_DIR/Mokuro_${VERSION}_sbom-npm.cdx.json"
+          (
+            cd src-tauri
+            cargo cyclonedx --format json --spec-version 1.5 --override-filename sbom-rust
+          )
+          node scripts/sanitize-and-validate-sbom.mjs \
+            src-tauri/sbom-rust.cdx.json \
+            "$OUT_DIR/Mokuro_${VERSION}_sbom-rust.cdx.json"
+          rm -f src-tauri/sbom-rust.cdx.json
+          ls -l "$OUT_DIR"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-assets
@@ -193,6 +220,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,9 +266,29 @@ jobs:
           node scripts/build-updater-manifest.mjs "$TAG_NAME" "$REPO" "$OUT_DIR" "$RUNNER_TEMP/notes.md"
           (
             cd "$OUT_DIR"
-            sha256sum *.exe *.msi *.dmg *.app.tar.gz > SHA256SUMS.txt
+            sha256sum *.exe *.msi *.dmg *.app.tar.gz *.cdx.json > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
+
+      - name: Attester le SBOM Rust sur les installateurs
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-assets/*.exe
+            ${{ runner.temp }}/release-assets/*.msi
+            ${{ runner.temp }}/release-assets/*.dmg
+            ${{ runner.temp }}/release-assets/*.app.tar.gz
+          sbom-path: ${{ runner.temp }}/release-assets/*_sbom-rust.cdx.json
+
+      - name: Attester le SBOM npm sur les installateurs
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-assets/*.exe
+            ${{ runner.temp }}/release-assets/*.msi
+            ${{ runner.temp }}/release-assets/*.dmg
+            ${{ runner.temp }}/release-assets/*.app.tar.gz
+          sbom-path: ${{ runner.temp }}/release-assets/*_sbom-npm.cdx.json
 
       - name: Publier la GitHub Release
         env:
@@ -256,6 +305,7 @@ jobs:
             "$OUT_DIR"/*.dmg \
             "$OUT_DIR"/*.app.tar.gz \
             "$OUT_DIR"/*.app.tar.gz.sig \
+            "$OUT_DIR"/*.cdx.json \
             "$OUT_DIR/latest.json" \
             "$OUT_DIR/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" \

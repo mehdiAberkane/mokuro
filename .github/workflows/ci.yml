@@ -94,11 +94,11 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: sh macos-widget/build.sh
 
-      - name: Installer cargo-audit et cargo-llvm-cov (binaires précompilés)
+      - name: Installer cargo-audit, cargo-llvm-cov et cargo-cyclonedx (binaires précompilés)
         if: matrix.os == 'windows-latest'
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-audit,cargo-llvm-cov
+          tool: cargo-audit,cargo-llvm-cov,cargo-cyclonedx@0.5.10
 
       - name: Tests Rust avec couverture (cargo-llvm-cov)
         if: matrix.os == 'windows-latest'
@@ -118,6 +118,20 @@ jobs:
         if: matrix.os == 'windows-latest'
         working-directory: src-tauri
         run: cargo audit
+
+      - name: Générer et valider les SBOM (CycloneDX 1.5)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm sbom --sbom-format cyclonedx --omit dev > "$RUNNER_TEMP/sbom-npm.cdx.json"
+          node scripts/sanitize-and-validate-sbom.mjs "$RUNNER_TEMP/sbom-npm.cdx.json"
+          (
+            cd src-tauri
+            cargo cyclonedx --format json --spec-version 1.5 --override-filename sbom-rust
+          )
+          node scripts/sanitize-and-validate-sbom.mjs src-tauri/sbom-rust.cdx.json "$RUNNER_TEMP/sbom-rust.cdx.json"
+          rm -f src-tauri/sbom-rust.cdx.json
 
   # Check obligatoire de la branche main : vert seulement si toutes les plateformes le sont.
   # `always()` est nécessaire, car GitHub considère un job obligatoire ignoré comme réussi.
