@@ -206,7 +206,10 @@ pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
         } else {
             ItemSource::MacApp
         },
-        publisher: bundle_id.as_deref().and_then(publisher_from_bundle_id),
+        publisher: bundle_id
+            .as_deref()
+            .and_then(publisher_from_bundle_id)
+            .or_else(|| crate::mac_signature::developer_name(bundle)),
         version,
         drive: extract_drive(&location),
         uninstall_string: Some(format!("{TRASH_UNINSTALL_PREFIX}{location}")),

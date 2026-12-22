@@ -36,16 +36,19 @@ import {
   inspectItemUninstall,
   measureItemSizeFull,
   openItemLocation,
+  cancelItemSignature,
   verifyItemSignature,
 } from "../../services/inventoryService";
 import { isItemObsolete } from "../../utils/inventoryFilter";
-import { loadItemDetail, storeItemDetail } from "../../utils/itemDetailCache";
+import { forgetItemDetail, loadItemDetail, storeItemDetail } from "../../utils/itemDetailCache";
 import { isMacPlatform } from "../../utils/platform";
+import { isWeakMacSignature } from "../../utils/macSignature";
 import { anonymizePathText } from "../../utils/privacy";
 import { formatItemSummary } from "../../utils/itemClipboard";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ItemIcon } from "./ItemIcon";
+import { MacSignatureBadge, MacSignatureDetails } from "./MacSignature";
 import {
   formatBytes,
   formatItemSize,
@@ -130,7 +133,8 @@ export function ItemDetailDrawer({
   const [signatureLoading, setSignatureLoading] = useState(false);
   const [onlineCheckBusy, setOnlineCheckBusy] = useState(false);
 
-  // Vérification en ligne demandée explicitement : Windows peut télécharger les listes de révocation.
+  // Vérification en ligne demandée explicitement : Windows peut télécharger les listes de révocation,
+  // macOS demander à Apple si l'application est notarisée.
   const checkSignatureOnline = async (targetItemId: string) => {
     setOnlineCheckBusy(true);
     try {
@@ -201,6 +205,7 @@ export function ItemDetailDrawer({
 
   useEffect(() => {
     let active = true;
+    let signaturePending = false;
     setFootprint(null);
     setSignature(null);
 
@@ -218,6 +223,7 @@ export function ItemDetailDrawer({
         });
 
       setSignatureLoading(true);
+      signaturePending = true;
       loadItemDetail("signature", scanId, itemId, verifyItemSignature)
         .then((sig) => {
           if (active) setSignature(sig);
@@ -226,6 +232,7 @@ export function ItemDetailDrawer({
           // Hors contexte Tauri ou indisponible
         })
         .finally(() => {
+          signaturePending = false;
           if (active) setSignatureLoading(false);
         });
     } else {
@@ -235,6 +242,11 @@ export function ItemDetailDrawer({
 
     return () => {
       active = false;
+      // Une grosse application Mac prend jusqu'à plusieurs minutes : inutile de continuer.
+      if (signaturePending && itemId && isMacPlatform()) {
+        forgetItemDetail("signature", itemId);
+        void cancelItemSignature(itemId).catch(() => {});
+      }
     };
   }, [itemId, scanId]);
 
@@ -705,21 +717,23 @@ export function ItemDetailDrawer({
             </div>
           </section>
 
-          {/* Authenticode signature & obsolescence */}
+          {/* Signature & obsolescence */}
           <section className="rounded-xl border border-zinc-800/80 bg-surface-950/60 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                {signature?.status === "valid" ? (
+                {signature?.status === "valid" && !isWeakMacSignature(signature.mac) ? (
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                 ) : signature?.status === "invalid" ? (
                   <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
                 ) : (
                   <ShieldQuestion className="h-3.5 w-3.5 text-amber-400" />
                 )}
-                Signature du fichier
+                {isMacPlatform() ? "Signature de l'application" : "Signature du fichier"}
               </span>
               {signatureLoading ? (
                 <Badge tone="neutral">Vérification…</Badge>
+              ) : signature?.mac ? (
+                <MacSignatureBadge mac={signature.mac} />
               ) : signature?.status === "valid" && signature.revocationChecked ? (
                 <Badge tone="emerald">Signé &amp; vérifié</Badge>
               ) : signature?.status === "valid" ? (
@@ -744,7 +758,7 @@ export function ItemDetailDrawer({
                 {signature.viaCatalog ? (
                   <p className="text-zinc-400">Signé par un catalogue de Windows.</p>
                 ) : null}
-                {signature.binaryPath ? (
+                {signature.binaryPath && !isMacPlatform() ? (
                   <p className="text-zinc-500">
                     Fichier vérifié :{" "}
                     <span className="break-all font-mono text-[11px]">
@@ -755,7 +769,13 @@ export function ItemDetailDrawer({
                     </span>
                   </p>
                 ) : null}
-                {signature.status === "valid" && !signature.revocationChecked ? (
+                {signature.mac ? (
+                  <MacSignatureDetails
+                    mac={signature.mac}
+                    busy={onlineCheckBusy}
+                    onCheckOnline={() => void checkSignatureOnline(signature.itemId)}
+                  />
+                ) : signature.status === "valid" && !signature.revocationChecked ? (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <span className="text-amber-200/90">
                       La liste de révocation n&apos;était pas en cache : un certificat révoqué ne

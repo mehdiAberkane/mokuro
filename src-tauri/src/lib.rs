@@ -14,6 +14,8 @@ pub mod mac_bundle;
 #[cfg(target_os = "macos")]
 pub mod mac_leftovers;
 #[cfg(target_os = "macos")]
+pub mod mac_signature;
+#[cfg(target_os = "macos")]
 pub mod mac_startup;
 #[cfg(target_os = "macos")]
 pub mod mac_uninstall;
@@ -62,7 +64,6 @@ use reinstall_pack::PackageDiscoveryReport;
 use scanners::PhaseTiming;
 use security_updates::{
     AuthenticodeInfo, PackageUpdateStore, PackageUpdatesReport, PackageUpgradeResult,
-    verify_item_authenticode,
 };
 use serde::Serialize;
 use settings::MokuroSettings;
@@ -687,9 +688,24 @@ async fn verify_item_signature(
     let item = store
         .get(&item_id)
         .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || verify_item_authenticode(&item, online))
-        .await
-        .map_err(|err| format!("Échec de vérification de la signature Authenticode : {err}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        return mac_signature::verify_item(&item, online);
+        #[cfg(not(target_os = "macos"))]
+        Ok(security_updates::verify_item_authenticode(&item, online))
+    })
+    .await
+    .map_err(|err| format!("Échec de vérification de la signature : {err}"))?
+}
+
+/// Arrête la vérification de signature d'une fiche qu'on vient de fermer. Sous Windows, elle ne
+/// porte que sur un fichier et n'a pas besoin d'être interrompue.
+#[tauri::command]
+fn cancel_item_signature(item_id: String) {
+    #[cfg(target_os = "macos")]
+    mac_signature::cancel(&item_id);
+    #[cfg(not(target_os = "macos"))]
+    let _ = item_id;
 }
 
 #[tauri::command]
@@ -1399,6 +1415,7 @@ pub fn run() {
             archive_orphan_leftover,
             trash_orphan_leftover,
             verify_item_signature,
+            cancel_item_signature,
             measure_item_size_full,
             check_package_updates,
             upgrade_package,

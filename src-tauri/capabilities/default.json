@@ -29,6 +29,7 @@
     "allow-archive-orphan-leftover",
     "allow-trash-orphan-leftover",
     "allow-verify-item-signature",
+    "allow-cancel-item-signature",
     "allow-measure-item-size-full",
     "allow-check-package-updates",
     "allow-upgrade-package",

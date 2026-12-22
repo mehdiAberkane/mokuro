@@ -46,6 +46,29 @@ pub struct AuthenticodeInfo {
     pub revocation_checked: bool,
     /// Signature trouvée dans un catalogue de Windows plutôt que dans le fichier.
     pub via_catalog: bool,
+    /// Provenance et notarisation (macOS uniquement, MOK-59).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac: Option<MacSignature>,
+}
+
+/// Qui a signé une application Mac, d'après la chaîne de certificats d'Apple.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MacDistribution {
+    Apple,
+    AppStore,
+    DeveloperId,
+    AdHoc,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MacSignature {
+    pub distribution: MacDistribution,
+    pub team_id: Option<String>,
+    /// `None` quand la notarisation ne s'applique pas (Apple, Mac App Store, sans identité).
+    pub notarized: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -590,6 +613,7 @@ pub fn verify_item_authenticode(item: &InstalledItem, online: bool) -> Authentic
                 .to_string(),
             revocation_checked: false,
             via_catalog: false,
+            mac: None,
         };
     };
 
@@ -602,6 +626,7 @@ pub fn verify_item_authenticode(item: &InstalledItem, online: bool) -> Authentic
         detail: signature.detail.to_string(),
         revocation_checked: signature.revocation_checked,
         via_catalog: signature.via_catalog,
+        mac: None,
     }
 }
 
@@ -615,6 +640,7 @@ pub fn verify_item_authenticode(item: &InstalledItem, _online: bool) -> Authenti
         detail: "Vérification Authenticode disponible uniquement sous Windows.".to_string(),
         revocation_checked: false,
         via_catalog: false,
+        mac: None,
     }
 }
 
