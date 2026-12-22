@@ -7,6 +7,7 @@ import {
   type MiniSummary,
 } from "../../services/miniWindowService";
 import { formatBytes, formatRelativeTime } from "../../utils/format";
+import { isMacPlatform } from "../../utils/platform";
 
 /** L'espace libre change sans scan : relu régulièrement. */
 export const MINI_REFRESH_MS = 60_000;
@@ -86,11 +87,21 @@ export function MiniWindow() {
   }, []);
 
   const scan = summary?.scan ?? null;
+  const mac = isMacPlatform();
 
   return (
     <div data-tauri-drag-region="deep" className="flex h-screen flex-col bg-surface-900">
-      {/* Place laissée au bouton de fermeture natif, à gauche. */}
-      <header className="flex h-8 shrink-0 items-center justify-end px-2 pl-20">
+      {/* Sur macOS, pl-20 laisse la place aux feux tricolores natifs à gauche. */}
+      <header
+        className={`flex h-8 shrink-0 items-center ${
+          mac ? "justify-end px-2 pl-20" : "justify-between px-3"
+        }`}
+      >
+        {!mac ? (
+          <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            Widget
+          </span>
+        ) : null}
         <button
           type="button"
           onClick={() => void showMainWindow().catch(() => {})}
