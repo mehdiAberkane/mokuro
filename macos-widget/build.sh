@@ -19,14 +19,22 @@ esac
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS"
 
+# Une extension démarre par NSExtensionMain, pas par `main` : sans ce point d'entrée, que Xcode
+# ajoute de lui-même, le widget plante au lancement et n'apparaît pas dans la galerie (MOK-72).
 xcrun swiftc \
   -parse-as-library \
   -application-extension \
   -O \
   -target "$ARCH-apple-macos14.0" \
   -sdk "$SDK" \
+  -Xlinker -e -Xlinker _NSExtensionMain \
   "$WIDGET_DIR"/Sources/*.swift \
   -o "$OUT/Contents/MacOS/MokuroWidget"
+
+nm -u "$OUT/Contents/MacOS/MokuroWidget" | grep -q '_NSExtensionMain$' || {
+  echo "Point d'entrée NSExtensionMain absent du widget" >&2
+  exit 1
+}
 
 sed "s/__VERSION__/$VERSION/g" "$WIDGET_DIR/Info.plist" > "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null

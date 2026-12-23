@@ -129,7 +129,7 @@ pub fn toggle(app: &AppHandle) -> Result<bool, String> {
     // La position est restaurée par le plugin window-state ; la taille, elle, est imposée.
     let _ = window.set_size(MINI_WINDOW_SIZE);
     #[cfg(target_os = "macos")]
-    allow_in_full_screen_spaces(&window);
+    keep_out_of_full_screen_spaces(&window);
 
     let handle = app.clone();
     window.on_window_event(move |event| {
@@ -141,9 +141,10 @@ pub fn toggle(app: &AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Tauri place la fenêtre sur tous les bureaux, mais pas dans les espaces plein écran.
+/// La mini-fenêtre suit l'utilisateur sur tous ses bureaux, mais ne couvre pas une application en
+/// plein écran (MOK-72). Écrit explicitement : sans cela, AppKit choisit selon la fenêtre.
 #[cfg(target_os = "macos")]
-fn allow_in_full_screen_spaces(window: &tauri::WebviewWindow) {
+fn keep_out_of_full_screen_spaces(window: &tauri::WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
 
     let target = window.clone();
@@ -156,9 +157,11 @@ fn allow_in_full_screen_spaces(window: &tauri::WebviewWindow) {
         let Some(ns_window) = (unsafe { pointer.cast::<NSWindow>().as_ref() }) else {
             return;
         };
-        ns_window.setCollectionBehavior(
-            ns_window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenAuxiliary,
-        );
+        // AppKit n'accepte qu'un seul des trois réglages de plein écran à la fois.
+        let others = ns_window.collectionBehavior()
+            & !(NSWindowCollectionBehavior::FullScreenPrimary
+                | NSWindowCollectionBehavior::FullScreenAuxiliary);
+        ns_window.setCollectionBehavior(others | NSWindowCollectionBehavior::FullScreenNone);
     });
 }
 
