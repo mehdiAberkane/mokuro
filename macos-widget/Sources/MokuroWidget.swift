@@ -3,7 +3,7 @@
 // L'application écrit un résumé de son dernier scan dans
 // ~/Library/Application Support/com.mokuro.app/widget/summary.json ; le widget, isolé par le bac à
 // sable, ne lit que ce dossier (exception en lecture seule déclarée dans MokuroWidget.entitlements).
-// L'espace disque est lu en direct sur le volume de démarrage.
+// L'espace disque et la température de la puce sont lus en direct par le widget.
 import SwiftUI
 import WidgetKit
 
@@ -81,30 +81,40 @@ struct MokuroEntry: TimelineEntry {
   let date: Date
   let summary: WidgetSummary?
   let disk: DiskSpace?
+  /// Lue seulement pour le widget moyen, le seul à l'afficher.
+  let chipCelsius: Double?
 }
 
 struct MokuroProvider: TimelineProvider {
   static let refreshInterval: TimeInterval = 30 * 60
+  /// Une température vieillit vite, mais macOS limite les actualisations à quelques dizaines par jour.
+  static let temperatureRefreshInterval: TimeInterval = 20 * 60
 
   func placeholder(in context: Context) -> MokuroEntry {
-    MokuroEntry(date: .now, summary: .sample, disk: DiskSpace(totalBytes: 1_000_000_000_000, freeBytes: 420_000_000_000))
+    MokuroEntry(
+      date: .now, summary: .sample, disk: DiskSpace(totalBytes: 1_000_000_000_000, freeBytes: 420_000_000_000),
+      chipCelsius: 46)
   }
 
   func getSnapshot(in context: Context, completion: @escaping (MokuroEntry) -> Void) {
     if context.isPreview {
       completion(placeholder(in: context))
     } else {
-      completion(currentEntry())
+      completion(currentEntry(in: context))
     }
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<MokuroEntry>) -> Void) {
-    let entry = currentEntry()
-    completion(Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(Self.refreshInterval))))
+    let entry = currentEntry(in: context)
+    let interval =
+      context.family == .systemMedium ? Self.temperatureRefreshInterval : Self.refreshInterval
+    completion(Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(interval))))
   }
 
-  private func currentEntry() -> MokuroEntry {
-    MokuroEntry(date: .now, summary: SummaryStore.load(), disk: SummaryStore.diskSpace())
+  private func currentEntry(in context: Context) -> MokuroEntry {
+    MokuroEntry(
+      date: .now, summary: SummaryStore.load(), disk: SummaryStore.diskSpace(),
+      chipCelsius: context.family == .systemMedium ? ChipTemperature.hottest() : nil)
   }
 }
 
@@ -232,6 +242,71 @@ struct LargestList: View {
   }
 }
 
+struct TemperatureView: View {
+  let celsius: Double?
+  let measuredAt: Date
+
+  private var status: (label: String, color: Color) {
+    switch celsius.map(ChipTemperature.level) {
+    case .critical: ("Critique", .red)
+    case .warm: ("Chaud", .orange)
+    default: ("Normal", .green)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Label("Puce", systemImage: "thermometer.medium")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      if let celsius {
+        Text("\(Int(celsius.rounded())) °C")
+          .font(.title2.weight(.semibold))
+          .monospacedDigit()
+        Text(status.label).font(.caption.weight(.medium)).foregroundStyle(status.color)
+        // Le widget n'est pas en temps réel : l'heure de la mesure évite de le croire.
+        Text("à \(measuredAt.formatted(date: .omitted, time: .shortened))")
+          .font(.caption2)
+          .foregroundStyle(.tertiary)
+      } else {
+        Text("Température indisponible").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .lineLimit(1)
+  }
+}
+
+/// Le contenu du petit widget, plus la température de la puce.
+struct MediumView: View {
+  let entry: MokuroEntry
+
+  var body: some View {
+    HStack(spacing: 16) {
+      SmallView(entry: entry).frame(maxWidth: .infinity, alignment: .leading)
+      Divider()
+      TemperatureView(celsius: entry.chipCelsius, measuredAt: entry.date)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+struct SmallView: View {
+  let entry: MokuroEntry
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Header()
+      Spacer(minLength: 0)
+      DiskGauge(disk: entry.disk)
+      Spacer(minLength: 0)
+      if let summary = entry.summary {
+        Text("\(summary.itemCount) éléments").font(.caption).lineLimit(1)
+      }
+      ScanFooter(summary: entry.summary)
+    }
+  }
+}
+
 struct MokuroWidgetView: View {
   @Environment(\.widgetFamily) private var family
   let entry: MokuroEntry
@@ -239,16 +314,7 @@ struct MokuroWidgetView: View {
   var body: some View {
     switch family {
     case .systemSmall:
-      VStack(alignment: .leading, spacing: 6) {
-        Header()
-        Spacer(minLength: 0)
-        DiskGauge(disk: entry.disk)
-        Spacer(minLength: 0)
-        if let summary = entry.summary {
-          Text("\(summary.itemCount) éléments").font(.caption).lineLimit(1)
-        }
-        ScanFooter(summary: entry.summary)
-      }
+      SmallView(entry: entry)
     case .systemLarge:
       VStack(alignment: .leading, spacing: 10) {
         Header()
@@ -264,17 +330,7 @@ struct MokuroWidgetView: View {
         ScanFooter(summary: entry.summary)
       }
     default:
-      VStack(alignment: .leading, spacing: 8) {
-        Header()
-        HStack(alignment: .top, spacing: 16) {
-          DiskGauge(disk: entry.disk).frame(maxWidth: .infinity, alignment: .leading)
-          if let summary = entry.summary {
-            StatsList(summary: summary).frame(maxWidth: .infinity)
-          }
-        }
-        Spacer(minLength: 0)
-        ScanFooter(summary: entry.summary)
-      }
+      MediumView(entry: entry)
     }
   }
 }
@@ -288,7 +344,7 @@ struct MokuroSummaryWidget: Widget {
         .containerBackground(.fill.tertiary, for: .widget)
     }
     .configurationDisplayName("Mokuro")
-    .description("Espace disque, applications et jeux installés, mises à jour disponibles.")
+    .description("Espace disque, température de la puce, applications et jeux installés.")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
   }
 }
