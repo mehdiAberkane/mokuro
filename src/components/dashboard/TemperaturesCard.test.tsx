@@ -22,6 +22,7 @@ describe("TemperaturesCard", () => {
         { id: "disk:0", label: "Samsung 990 Pro", kind: "disk", celsius: 54.0, level: "warm" },
         { id: "cpu:0", label: "Apple M3", kind: "cpu", celsius: 88.4, level: "critical" },
       ],
+      details: [],
       sampledAtMs: 1_700_000_000_000,
       note: null,
     });
@@ -40,9 +41,33 @@ describe("TemperaturesCard", () => {
     expect(clearSpy).toHaveBeenCalled();
   });
 
+  it("summarizes the sensors of a Mac and keeps them all in the details", async () => {
+    mockReadTemperatures.mockResolvedValueOnce({
+      sensors: [
+        { id: "mac:Puce", label: "Puce", kind: "cpu", celsius: 74.7, level: "warm" },
+        { id: "mac:Disque", label: "Disque", kind: "disk", celsius: 43, level: "normal" },
+      ],
+      details: [
+        { id: "a", label: "PMU tdie1", kind: "cpu", celsius: 74.7, level: "warm" },
+        { id: "b", label: "PMU tdie2", kind: "cpu", celsius: 66.8, level: "normal" },
+        { id: "c", label: "NAND CH0 temp", kind: "disk", celsius: 43, level: "normal" },
+      ],
+      sampledAtMs: 1,
+      note: null,
+    });
+
+    render(<TemperaturesCard />);
+    expect(await screen.findByText("Puce")).toBeTruthy();
+    expect(screen.getByText("Le plus chaud de 2 capteurs")).toBeTruthy();
+    expect(screen.getByText("1 capteur")).toBeTruthy();
+    expect(screen.getByText(/^3 capteur\(s\)/)).toBeTruthy();
+    expect(screen.getByText("PMU tdie2").closest("details")?.open).toBe(false);
+  });
+
   it("shows an honest unavailable note when no sensor can be read", async () => {
     mockReadTemperatures.mockResolvedValueOnce({
       sensors: [],
+      details: [],
       sampledAtMs: 1,
       note: "Aucun capteur thermique n'est lisible sans droits administrateur.",
     });

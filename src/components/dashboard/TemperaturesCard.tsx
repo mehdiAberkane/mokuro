@@ -76,6 +76,7 @@ export function TemperaturesCard() {
   }, []);
 
   const sensors = report?.sensors ?? [];
+  const details = report?.details ?? [];
 
   return (
     <Card className="p-5 space-y-3" aria-label="Températures des composants">
@@ -86,7 +87,7 @@ export function TemperaturesCard() {
         </div>
         <span className="text-xs text-zinc-500">
           {sensors.length > 0
-            ? `${sensors.length} capteur(s) · actualisation 4 s`
+            ? `${details.length || sensors.length} capteur(s) · actualisation 4 s`
             : unavailable
               ? "Capteurs non disponibles"
               : report
@@ -100,6 +101,7 @@ export function TemperaturesCard() {
           {sensors.map((sensor) => {
             const meta = LEVEL_META[sensor.level];
             const Icon = sensorIcon(sensor.kind);
+            const grouped = details.filter((detail) => detail.kind === sensor.kind).length;
             return (
               <div
                 key={sensor.id}
@@ -111,7 +113,13 @@ export function TemperaturesCard() {
                     <p className="truncate text-xs font-medium text-zinc-100" title={sensor.label}>
                       {sensor.label}
                     </p>
-                    <p className="text-[11px] text-zinc-500">{KIND_LABELS[sensor.kind]}</p>
+                    <p className="text-[11px] text-zinc-500">
+                      {grouped > 1
+                        ? `Le plus chaud de ${grouped} capteurs`
+                        : grouped === 1
+                          ? "1 capteur"
+                          : KIND_LABELS[sensor.kind]}
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -131,6 +139,22 @@ export function TemperaturesCard() {
             : report?.note ?? "Lecture des capteurs thermiques en cours…"}
         </p>
       )}
+
+      {details.length > 0 ? (
+        <details className="text-xs text-zinc-400">
+          <summary className="cursor-pointer text-zinc-300">Voir tous les capteurs</summary>
+          <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-4">
+            {details.map((sensor) => (
+              <li key={sensor.id} className="flex justify-between gap-2">
+                <span className="truncate" title={sensor.label}>
+                  {sensor.label}
+                </span>
+                <span className="shrink-0 tabular-nums">{Math.round(sensor.celsius)} °C</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {sensors.length > 0 && report?.note ? (
         <p className="text-[11px] text-zinc-500">{report.note}</p>
