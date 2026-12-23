@@ -40,6 +40,8 @@ pub struct TemperatureSensor {
 #[serde(rename_all = "camelCase")]
 pub struct TemperaturesReport {
     pub sensors: Vec<TemperatureSensor>,
+    /// Tous les capteurs, quand `sensors` n'en garde qu'un résumé (macOS). Vide sinon.
+    pub details: Vec<TemperatureSensor>,
     pub sampled_at_ms: u64,
     /// Explication neutre si certains capteurs (ex. CPU Windows sans pilote noyau) sont indisponibles.
     pub note: Option<String>,
@@ -130,6 +132,41 @@ fn kind_sort_rank(kind: SensorKind) -> u8 {
     }
 }
 
+/// Résume les dizaines de capteurs d'un Mac : une ligne par composant, avec la valeur la plus chaude.
+/// Rend `(résumé, tous les capteurs)`, ou les capteurs tels quels si aucun composant n'est reconnu.
+fn summarize_mac_sensors(
+    mut sensors: Vec<TemperatureSensor>,
+) -> (Vec<TemperatureSensor>, Vec<TemperatureSensor>) {
+    // Un capteur non relié répond une valeur fixe, légèrement négative.
+    sensors.retain(|s| s.celsius > 0.0);
+    let has_gpu = sensors.iter().any(|s| s.kind == SensorKind::Gpu);
+    let summary: Vec<TemperatureSensor> = [
+        // Sans capteur graphique distinct, processeur et graphique partagent la même puce.
+        (SensorKind::Cpu, if has_gpu { "Processeur" } else { "Puce" }),
+        (SensorKind::Gpu, "Carte graphique"),
+        (SensorKind::Disk, "Disque"),
+        (SensorKind::Battery, "Batterie"),
+    ]
+    .into_iter()
+    .filter_map(|(kind, label)| {
+        let hottest = sensors
+            .iter()
+            .filter(|s| s.kind == kind)
+            .max_by(|a, b| a.celsius.total_cmp(&b.celsius))?;
+        Some(TemperatureSensor {
+            id: format!("mac:{label}"),
+            label: label.to_string(),
+            ..hottest.clone()
+        })
+    })
+    .collect();
+    if summary.is_empty() {
+        (sensors, Vec::new())
+    } else {
+        (summary, sensors)
+    }
+}
+
 /// Construit un rapport trié et dédupliqué à partir d'un fournisseur de capteurs.
 pub fn build_temperatures_report(
     provider: &dyn TemperatureProvider,
@@ -156,6 +193,12 @@ pub fn build_temperatures_report(
             })
     });
 
+    let (sensors, details) = if cfg!(target_os = "macos") {
+        summarize_mac_sensors(sensors)
+    } else {
+        (sensors, Vec::new())
+    };
+
     let has_cpu = sensors.iter().any(|s| s.kind == SensorKind::Cpu);
     let note = if sensors.is_empty() {
         Some(
@@ -173,6 +216,7 @@ pub fn build_temperatures_report(
 
     TemperaturesReport {
         sensors,
+        details,
         sampled_at_ms,
         note,
     }
@@ -555,6 +599,53 @@ mod tests {
         assert_eq!(report.sensors[2].celsius, 54.2);
         assert_eq!(report.sensors[2].level, ThermalLevel::Warm);
         assert!(report.note.is_none());
+    }
+
+    #[test]
+    fn a_mac_shows_its_hottest_value_per_component_and_drops_unconnected_sensors() {
+        let sensor = |label: &str, celsius: f32| {
+            let kind = classify_sensor_kind(label);
+            TemperatureSensor {
+                id: label.into(),
+                label: label.into(),
+                kind,
+                celsius,
+                level: classify_thermal_level(kind, celsius),
+            }
+        };
+        let mut sensors = vec![
+            sensor("PMU tdie1", 66.8),
+            sensor("PMU tdie2", 74.7),
+            sensor("NAND CH0 temp", 43.0),
+            sensor("gas gauge battery", 29.3),
+            sensor("PMU tdev1", -1.5),
+            sensor("PMU tdev2", 49.9),
+        ];
+        let lines = |list: &[TemperatureSensor]| {
+            list.iter()
+                .map(|s| (s.label.clone(), s.celsius, s.level))
+                .collect::<Vec<_>>()
+        };
+        let (summary, details) = summarize_mac_sensors(sensors.clone());
+        assert_eq!(
+            lines(&summary),
+            [
+                ("Puce".to_string(), 74.7, ThermalLevel::Warm),
+                ("Disque".to_string(), 43.0, ThermalLevel::Normal),
+                ("Batterie".to_string(), 29.3, ThermalLevel::Normal),
+            ]
+        );
+        assert_eq!(details.len(), 5);
+
+        // Mac Intel avec une carte graphique : elle a sa propre ligne.
+        sensors.push(sensor("GPU", 60.0));
+        let (summary, _) = summarize_mac_sensors(sensors);
+        assert_eq!(summary[0].label, "Processeur");
+        assert_eq!(summary[1].label, "Carte graphique");
+
+        // Aucun composant reconnu : les capteurs restent affichés tels quels.
+        let (summary, details) = summarize_mac_sensors(vec![sensor("PMU tdev2", 49.9)]);
+        assert_eq!((summary.len(), details.len()), (1, 0));
     }
 
     #[test]

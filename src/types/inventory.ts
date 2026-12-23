@@ -221,6 +221,8 @@ export interface TemperatureSensor {
 
 export interface TemperaturesReport {
   sensors: TemperatureSensor[];
+  /** Tous les capteurs, quand `sensors` n'en est qu'un résumé (macOS). Vide sinon. */
+  details: TemperatureSensor[];
   sampledAtMs: number;
   note: string | null;
 }
