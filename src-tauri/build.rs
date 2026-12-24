@@ -29,6 +29,8 @@ fn main() {
         "open_package_upgrade_log",
         "scan_system_clean",
         "execute_system_clean",
+        "scan_browser_clean",
+        "execute_browser_clean",
         "read_temperatures",
         "discover_installed_packages",
         "list_scan_history",

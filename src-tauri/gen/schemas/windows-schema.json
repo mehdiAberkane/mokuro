@@ -225,6 +225,12 @@
           "markdownDescription": "Enables the discover_installed_packages command without any pre-configured scope."
         },
         {
+          "description": "Enables the execute_browser_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-execute-browser-clean",
+          "markdownDescription": "Enables the execute_browser_clean command without any pre-configured scope."
+        },
+        {
           "description": "Enables the execute_item_uninstall command without any pre-configured scope.",
           "type": "string",
           "const": "allow-execute-item-uninstall",
@@ -357,6 +363,12 @@
           "markdownDescription": "Enables the restore_game_saves command without any pre-configured scope."
         },
         {
+          "description": "Enables the scan_browser_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-browser-clean",
+          "markdownDescription": "Enables the scan_browser_clean command without any pre-configured scope."
+        },
+        {
           "description": "Enables the scan_installed_programs command without any pre-configured scope.",
           "type": "string",
           "const": "allow-scan-installed-programs",
@@ -457,6 +469,12 @@
           "type": "string",
           "const": "deny-discover-installed-packages",
           "markdownDescription": "Denies the discover_installed_packages command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the execute_browser_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-execute-browser-clean",
+          "markdownDescription": "Denies the execute_browser_clean command without any pre-configured scope."
         },
         {
           "description": "Denies the execute_item_uninstall command without any pre-configured scope.",
@@ -589,6 +607,12 @@
           "type": "string",
           "const": "deny-restore-game-saves",
           "markdownDescription": "Denies the restore_game_saves command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_browser_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-browser-clean",
+          "markdownDescription": "Denies the scan_browser_clean command without any pre-configured scope."
         },
         {
           "description": "Denies the scan_installed_programs command without any pre-configured scope.",

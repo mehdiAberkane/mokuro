@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-browser-clean"
+description = "Enables the scan_browser_clean command without any pre-configured scope."
+commands.allow = ["scan_browser_clean"]
+
+[[permission]]
+identifier = "deny-scan-browser-clean"
+description = "Denies the scan_browser_clean command without any pre-configured scope."
+commands.deny = ["scan_browser_clean"]

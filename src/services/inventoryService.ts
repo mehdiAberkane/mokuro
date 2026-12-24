@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
   AuthenticodeInfo,
+  BrowserCleanExecutionReport,
+  BrowserCleanReport,
   HistorySnapshot,
   HistorySummary,
   IconUpdateBatch,
@@ -152,6 +154,20 @@ export async function executeSystemClean(
   categoryIds: string[],
 ): Promise<SystemCleanExecutionReport> {
   return invoke<SystemCleanExecutionReport>("execute_system_clean", { categoryIds });
+}
+
+export async function scanBrowserClean(): Promise<BrowserCleanReport> {
+  return invoke<BrowserCleanReport>("scan_browser_clean");
+}
+
+export async function executeBrowserClean(
+  categoryIds: string[],
+  keepCookieDomains: string[],
+): Promise<BrowserCleanExecutionReport> {
+  return invoke<BrowserCleanExecutionReport>("execute_browser_clean", {
+    categoryIds,
+    keepCookieDomains,
+  });
 }
 
 export async function readTemperatures(): Promise<TemperaturesReport> {

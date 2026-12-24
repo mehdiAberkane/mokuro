@@ -37,6 +37,8 @@
     "allow-open-package-upgrade-log",
     "allow-scan-system-clean",
     "allow-execute-system-clean",
+    "allow-scan-browser-clean",
+    "allow-execute-browser-clean",
     "allow-read-temperatures",
     "allow-discover-installed-packages",
     "allow-list-scan-history",

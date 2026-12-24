@@ -1,0 +1,1048 @@
+//! Nettoyage sécurisé des navigateurs (caches, historique, cookies avec protection de domaines) — MOK-74.
+//!
+//! Architecture zéro-confiance :
+//! - le frontend ne transmet jamais de chemins : uniquement des identifiants `"{browser}:{category}"`
+//!   validés contre les navigateurs détectés localement ;
+//! - **jamais** de modification des mots de passe (`Login Data`, `key4.db`, `logins.json`), favoris
+//!   (`Bookmarks`, `places.sqlite`) ni extensions ;
+//! - détection des navigateurs en cours d'exécution pour avertir des verrous SQLite ;
+//! - liste d'exceptions de domaines (`keep_cookie_domains`) : tout profil dont la base de cookies
+//!   contient l'un des domaines protégés est préservé automatiquement.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+const MAX_WALK_DEPTH: usize = 12;
+const MAX_WALK_FILES: usize = 60_000;
+/// Limite de lecture d'une base de cookies pour la détection des domaines protégés (32 Mo).
+const MAX_COOKIE_SCAN_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserCleanCategoryKind {
+    Cache,
+    History,
+    Cookies,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCategorySummary {
+    pub id: String,
+    pub browser_id: String,
+    pub kind: BrowserCleanCategoryKind,
+    pub label: String,
+    pub description: String,
+    pub size_bytes: u64,
+    pub file_count: usize,
+    pub default_selected: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserSummary {
+    pub id: String,
+    pub name: String,
+    pub is_running: bool,
+    pub access_limited: bool,
+    pub access_note: Option<String>,
+    pub profile_count: usize,
+    pub total_bytes: u64,
+    pub categories: Vec<BrowserCategorySummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCleanReport {
+    pub browsers: Vec<BrowserSummary>,
+    pub total_bytes: u64,
+    pub scanned_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCleanCategoryResult {
+    pub id: String,
+    pub label: String,
+    pub freed_bytes: u64,
+    pub removed_count: usize,
+    pub skipped_count: usize,
+    pub protected_domains: Vec<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCleanExecutionReport {
+    pub results: Vec<BrowserCleanCategoryResult>,
+    pub total_freed_bytes: u64,
+    pub total_removed_count: usize,
+    pub total_skipped_count: usize,
+}
+
+#[derive(Debug, Clone)]
+enum TargetEntry {
+    /// Supprime le contenu du dossier (préserve la racine).
+    DirContents(PathBuf),
+    /// Supprime le fichier ciblé (avec vérification éventuelle des domaines protégés si cookie).
+    File(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+struct BrowserCategorySpec {
+    id: String,
+    browser_id: String,
+    kind: BrowserCleanCategoryKind,
+    label: String,
+    description: String,
+    default_selected: bool,
+    note: Option<String>,
+    entries: Vec<TargetEntry>,
+}
+
+#[derive(Debug, Clone)]
+struct BrowserSpec {
+    id: String,
+    name: String,
+    process_names: &'static [&'static str],
+    access_limited: bool,
+    access_note: Option<String>,
+    profile_count: usize,
+    categories: Vec<BrowserCategorySpec>,
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_type().is_symlink() || crate::fs_guard::is_reparse_point_attr(meta.file_attributes())
+}
+
+#[cfg(not(windows))]
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+/// Détecte les noms de processus actifs en minuscules (sans alourdir les dépendances).
+#[cfg(windows)]
+fn running_process_names() -> HashSet<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let system_root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    let tasklist = system_root.join("System32").join("tasklist.exe");
+    let Ok(output) = Command::new(tasklist)
+        .args(["/FO", "CSV", "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return HashSet::new();
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut names = HashSet::new();
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix('"')
+            && let Some((name, _)) = rest.split_once('"')
+        {
+            names.insert(name.to_ascii_lowercase());
+        }
+    }
+    names
+}
+
+#[cfg(target_os = "macos")]
+fn running_process_names() -> HashSet<String> {
+    let Ok(output) = Command::new("/bin/ps").args(["-axo", "comm="]).output() else {
+        return HashSet::new();
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut names = HashSet::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(base) = Path::new(trimmed).file_name().and_then(|s| s.to_str()) {
+            names.insert(base.to_ascii_lowercase());
+        }
+    }
+    names
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn running_process_names() -> HashSet<String> {
+    HashSet::new()
+}
+
+fn is_browser_running(running: &HashSet<String>, process_names: &[&str]) -> bool {
+    process_names
+        .iter()
+        .any(|p| running.contains(&p.to_ascii_lowercase()))
+}
+
+fn discover_chromium_profiles(user_data_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(user_data_dir) else {
+        return Vec::new();
+    };
+    let mut profiles = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() || is_symlink_or_reparse(&meta) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == "Default" || name.starts_with("Profile ") || name == "Guest Profile" {
+            profiles.push(path);
+        }
+    }
+    // Certains navigateurs comme Opera placent directement les fichiers dans le dossier racine.
+    if profiles.is_empty()
+        && (user_data_dir.join("Cache").is_dir() || user_data_dir.join("History").is_file())
+    {
+        profiles.push(user_data_dir.to_path_buf());
+    }
+    profiles.sort();
+    profiles
+}
+
+fn build_chromium_spec(
+    id: &str,
+    name: &str,
+    process_names: &'static [&'static str],
+    user_data_dir: &Path,
+    extra_cache_dirs: Vec<PathBuf>,
+) -> Option<BrowserSpec> {
+    if !user_data_dir.is_dir() {
+        return None;
+    }
+    let profiles = discover_chromium_profiles(user_data_dir);
+    if profiles.is_empty() {
+        return None;
+    }
+
+    let mut cache_entries: Vec<TargetEntry> = extra_cache_dirs
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .map(TargetEntry::DirContents)
+        .collect();
+    let mut history_entries = Vec::new();
+    let mut cookie_entries = Vec::new();
+
+    for profile in &profiles {
+        for rel in [
+            "Cache",
+            "Code Cache",
+            "GPUCache",
+            "DawnCache",
+            "GrShaderCache",
+            "Service Worker/CacheStorage",
+        ] {
+            let candidate = profile.join(rel);
+            if candidate.is_dir() {
+                cache_entries.push(TargetEntry::DirContents(candidate));
+            }
+        }
+
+        for rel in [
+            "History",
+            "History-journal",
+            "Visited Links",
+            "Top Sites",
+            "Top Sites-journal",
+        ] {
+            let candidate = profile.join(rel);
+            if candidate.is_file() {
+                history_entries.push(TargetEntry::File(candidate));
+            }
+        }
+
+        for rel in [
+            "Network/Cookies",
+            "Network/Cookies-journal",
+            "Cookies",
+            "Cookies-journal",
+        ] {
+            let candidate = profile.join(rel);
+            if candidate.is_file() {
+                cookie_entries.push(TargetEntry::File(candidate));
+            }
+        }
+    }
+
+    let categories = vec![
+        BrowserCategorySpec {
+            id: format!("{id}:cache"),
+            browser_id: id.to_string(),
+            kind: BrowserCleanCategoryKind::Cache,
+            label: "Caches HTTP, GPU et Code Cache".to_string(),
+            description: "Fichiers temporaires reconstructibles (images, scripts, shaders web).".to_string(),
+            default_selected: true,
+            note: None,
+            entries: cache_entries,
+        },
+        BrowserCategorySpec {
+            id: format!("{id}:history"),
+            browser_id: id.to_string(),
+            kind: BrowserCleanCategoryKind::History,
+            label: "Historique de navigation".to_string(),
+            description: "Sites visités et liens récents (ne touche jamais aux favoris ni aux mots de passe).".to_string(),
+            default_selected: false,
+            note: None,
+            entries: history_entries,
+        },
+        BrowserCategorySpec {
+            id: format!("{id}:cookies"),
+            browser_id: id.to_string(),
+            kind: BrowserCleanCategoryKind::Cookies,
+            label: "Cookies et sessions".to_string(),
+            description: "Déconnecte les sites web sauf les profils contenant un domaine protégé ci-dessous.".to_string(),
+            default_selected: false,
+            note: None,
+            entries: cookie_entries,
+        },
+    ];
+
+    Some(BrowserSpec {
+        id: id.to_string(),
+        name: name.to_string(),
+        process_names,
+        access_limited: false,
+        access_note: None,
+        profile_count: profiles.len(),
+        categories,
+    })
+}
+
+fn build_firefox_spec(
+    roaming_profiles_dir: &Path,
+    local_cache_profiles_dir: Option<&Path>,
+) -> Option<BrowserSpec> {
+    if !roaming_profiles_dir.is_dir() {
+        return None;
+    }
+    let Ok(entries) = fs::read_dir(roaming_profiles_dir) else {
+        return None;
+    };
+    let mut profiles = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            profiles.push(p);
+        }
+    }
+    if profiles.is_empty() {
+        return None;
+    }
+
+    let mut cache_entries = Vec::new();
+    let mut cookie_entries = Vec::new();
+
+    for profile in &profiles {
+        for rel in ["cache2", "startupCache", "shader-cache"] {
+            let candidate = profile.join(rel);
+            if candidate.is_dir() {
+                cache_entries.push(TargetEntry::DirContents(candidate));
+            }
+        }
+        for rel in ["cookies.sqlite", "cookies.sqlite-shm", "cookies.sqlite-wal"] {
+            let candidate = profile.join(rel);
+            if candidate.is_file() {
+                cookie_entries.push(TargetEntry::File(candidate));
+            }
+        }
+    }
+
+    if let Some(cache_root) = local_cache_profiles_dir
+        && let Ok(local_entries) = fs::read_dir(cache_root)
+    {
+        for entry in local_entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                for rel in ["cache2", "startupCache"] {
+                    let candidate = p.join(rel);
+                    if candidate.is_dir() {
+                        cache_entries.push(TargetEntry::DirContents(candidate));
+                    }
+                }
+            }
+        }
+    }
+
+    let categories = vec![
+        BrowserCategorySpec {
+            id: "firefox:cache".to_string(),
+            browser_id: "firefox".to_string(),
+            kind: BrowserCleanCategoryKind::Cache,
+            label: "Cache Firefox (cache2 & startupCache)".to_string(),
+            description: "Cache web reconstructible. Ne touche ni aux mots de passe (key4.db) ni aux favoris (places.sqlite).".to_string(),
+            default_selected: true,
+            note: Some("L'historique Firefox partage places.sqlite avec les favoris : il n'est pas supprimé ici pour protéger vos marque-pages.".to_string()),
+            entries: cache_entries,
+        },
+        BrowserCategorySpec {
+            id: "firefox:cookies".to_string(),
+            browser_id: "firefox".to_string(),
+            kind: BrowserCleanCategoryKind::Cookies,
+            label: "Cookies et sessions".to_string(),
+            description: "Base cookies.sqlite (préservée automatiquement si un domaine d'exception y est détecté).".to_string(),
+            default_selected: false,
+            note: None,
+            entries: cookie_entries,
+        },
+    ];
+
+    Some(BrowserSpec {
+        id: "firefox".to_string(),
+        name: "Mozilla Firefox".to_string(),
+        process_names: &["firefox.exe", "firefox"],
+        access_limited: false,
+        access_note: None,
+        profile_count: profiles.len(),
+        categories,
+    })
+}
+
+#[cfg(windows)]
+fn discover_browsers() -> Vec<BrowserSpec> {
+    let mut browsers = Vec::new();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
+
+    if let Some(ref local_dir) = local {
+        let chromium_defs: [(&str, &str, &[&str], &[&str]); 3] = [
+            (
+                "chrome",
+                "Google Chrome",
+                &["chrome.exe"],
+                &["Google", "Chrome", "User Data"],
+            ),
+            (
+                "edge",
+                "Microsoft Edge",
+                &["msedge.exe"],
+                &["Microsoft", "Edge", "User Data"],
+            ),
+            (
+                "brave",
+                "Brave",
+                &["brave.exe"],
+                &["BraveSoftware", "Brave-Browser", "User Data"],
+            ),
+        ];
+        for (id, name, procs, rel) in chromium_defs {
+            let mut dir = local_dir.clone();
+            for seg in rel {
+                dir.push(seg);
+            }
+            if let Some(spec) = build_chromium_spec(id, name, procs, &dir, Vec::new()) {
+                browsers.push(spec);
+            }
+        }
+    }
+
+    if let Some(ref roaming_dir) = roaming {
+        let opera_dir = roaming_dir.join("Opera Software").join("Opera Stable");
+        let opera_local_cache = local
+            .as_ref()
+            .map(|l| vec![l.join("Opera Software").join("Opera Stable").join("Cache")])
+            .unwrap_or_default();
+        if let Some(spec) = build_chromium_spec(
+            "opera",
+            "Opera",
+            &["opera.exe"],
+            &opera_dir,
+            opera_local_cache,
+        ) {
+            browsers.push(spec);
+        }
+
+        let ff_roaming = roaming_dir.join("Mozilla").join("Firefox").join("Profiles");
+        let ff_local = local
+            .as_ref()
+            .map(|l| l.join("Mozilla").join("Firefox").join("Profiles"));
+        if let Some(spec) = build_firefox_spec(&ff_roaming, ff_local.as_deref()) {
+            browsers.push(spec);
+        }
+    }
+
+    browsers
+}
+
+#[cfg(target_os = "macos")]
+fn discover_browsers() -> Vec<BrowserSpec> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let app_support = home.join("Library").join("Application Support");
+    let caches = home.join("Library").join("Caches");
+    let mut browsers = Vec::new();
+
+    let chromium_defs: [(&str, &str, &[&str], &[&str], &[&str]); 4] = [
+        (
+            "chrome",
+            "Google Chrome",
+            &["Google Chrome"],
+            &["Google", "Chrome"],
+            &["Google", "Chrome"],
+        ),
+        (
+            "edge",
+            "Microsoft Edge",
+            &["Microsoft Edge"],
+            &["Microsoft Edge"],
+            &["Microsoft Edge"],
+        ),
+        (
+            "brave",
+            "Brave",
+            &["Brave Browser"],
+            &["BraveSoftware", "Brave-Browser"],
+            &["BraveSoftware", "Brave-Browser"],
+        ),
+        (
+            "opera",
+            "Opera",
+            &["Opera"],
+            &["com.operasoftware.Opera"],
+            &["com.operasoftware.Opera"],
+        ),
+    ];
+
+    for (id, name, procs, data_rel, cache_rel) in chromium_defs {
+        let mut data_dir = app_support.clone();
+        for seg in data_rel {
+            data_dir.push(seg);
+        }
+        let mut cache_dir = caches.clone();
+        for seg in cache_rel {
+            cache_dir.push(seg);
+        }
+        if let Some(spec) = build_chromium_spec(id, name, procs, &data_dir, vec![cache_dir]) {
+            browsers.push(spec);
+        }
+    }
+
+    let ff_data = app_support.join("Firefox").join("Profiles");
+    let ff_cache = caches.join("Firefox").join("Profiles");
+    if let Some(spec) = build_firefox_spec(&ff_data, Some(&ff_cache)) {
+        browsers.push(spec);
+    }
+
+    // Safari (macOS) : peut être restreint sans Accès complet au disque.
+    let safari_dir = home.join("Library").join("Safari");
+    let safari_cache = caches.join("com.apple.Safari");
+    let safari_cookies = home
+        .join("Library")
+        .join("Cookies")
+        .join("Cookies.binarycookies");
+    if safari_dir.exists() || safari_cache.exists() {
+        let readable = fs::read_dir(&safari_dir).is_ok();
+        let mut cache_entries = Vec::new();
+        if safari_cache.is_dir() {
+            cache_entries.push(TargetEntry::DirContents(safari_cache));
+        }
+        let mut history_entries = Vec::new();
+        if readable {
+            for rel in ["History.db", "History.db-shm", "History.db-wal"] {
+                let p = safari_dir.join(rel);
+                if p.is_file() {
+                    history_entries.push(TargetEntry::File(p));
+                }
+            }
+        }
+        let mut cookie_entries = Vec::new();
+        if safari_cookies.is_file() {
+            cookie_entries.push(TargetEntry::File(safari_cookies));
+        }
+
+        browsers.push(BrowserSpec {
+            id: "safari".to_string(),
+            name: "Safari".to_string(),
+            process_names: &["Safari"],
+            access_limited: !readable,
+            access_note: (!readable).then(|| {
+                "Accès complet au disque requis pour lire l'historique Safari dans ~/Library/Safari.".to_string()
+            }),
+            profile_count: 1,
+            categories: vec![
+                BrowserCategorySpec {
+                    id: "safari:cache".to_string(),
+                    browser_id: "safari".to_string(),
+                    kind: BrowserCleanCategoryKind::Cache,
+                    label: "Cache Safari".to_string(),
+                    description: "Cache reconstructible dans ~/Library/Caches/com.apple.Safari.".to_string(),
+                    default_selected: true,
+                    note: None,
+                    entries: cache_entries,
+                },
+                BrowserCategorySpec {
+                    id: "safari:history".to_string(),
+                    browser_id: "safari".to_string(),
+                    kind: BrowserCleanCategoryKind::History,
+                    label: "Historique Safari".to_string(),
+                    description: "Historique de navigation (sans toucher aux signets ni au Trousseau).".to_string(),
+                    default_selected: false,
+                    note: (!readable).then(|| "Nécessite l'Accès complet au disque.".to_string()),
+                    entries: history_entries,
+                },
+                BrowserCategorySpec {
+                    id: "safari:cookies".to_string(),
+                    browser_id: "safari".to_string(),
+                    kind: BrowserCleanCategoryKind::Cookies,
+                    label: "Cookies Safari".to_string(),
+                    description: "Cookies.binarycookies (préservé si un domaine d'exception y est détecté).".to_string(),
+                    default_selected: false,
+                    note: None,
+                    entries: cookie_entries,
+                },
+            ],
+        });
+    }
+
+    browsers
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn discover_browsers() -> Vec<BrowserSpec> {
+    Vec::new()
+}
+
+#[derive(Default)]
+struct MeasureStats {
+    bytes: u64,
+    files: usize,
+    visited: usize,
+}
+
+fn measure_path(path: &Path, depth: usize, stats: &mut MeasureStats) {
+    if depth > MAX_WALK_DEPTH || stats.visited >= MAX_WALK_FILES {
+        return;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if is_symlink_or_reparse(&meta) {
+        return;
+    }
+    stats.visited += 1;
+    if meta.is_file() {
+        stats.bytes = stats.bytes.saturating_add(meta.len());
+        stats.files += 1;
+        return;
+    }
+    if !meta.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if stats.visited >= MAX_WALK_FILES {
+            break;
+        }
+        measure_path(&entry.path(), depth + 1, stats);
+    }
+}
+
+fn measure_entries(entries: &[TargetEntry]) -> (u64, usize) {
+    let mut stats = MeasureStats::default();
+    for entry in entries {
+        match entry {
+            TargetEntry::File(p) => measure_path(p, 0, &mut stats),
+            TargetEntry::DirContents(dir) => {
+                if let Ok(children) = fs::read_dir(dir) {
+                    for child in children.flatten() {
+                        measure_path(&child.path(), 0, &mut stats);
+                    }
+                }
+            }
+        }
+    }
+    (stats.bytes, stats.files)
+}
+
+#[derive(Default)]
+struct RemoveStats {
+    freed_bytes: u64,
+    removed_count: usize,
+    skipped_count: usize,
+}
+
+fn remove_tree(path: &Path, depth: usize, stats: &mut RemoveStats) {
+    if depth > MAX_WALK_DEPTH {
+        stats.skipped_count += 1;
+        return;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if is_symlink_or_reparse(&meta) {
+        stats.skipped_count += 1;
+        return;
+    }
+    if meta.is_file() {
+        let len = meta.len();
+        match fs::remove_file(path) {
+            Ok(()) => {
+                stats.freed_bytes = stats.freed_bytes.saturating_add(len);
+                stats.removed_count += 1;
+            }
+            Err(_) => {
+                stats.skipped_count += 1;
+            }
+        }
+        return;
+    }
+    if meta.is_dir() {
+        if let Ok(children) = fs::read_dir(path) {
+            for child in children.flatten() {
+                remove_tree(&child.path(), depth + 1, stats);
+            }
+        } else {
+            stats.skipped_count += 1;
+            return;
+        }
+        let _ = fs::remove_dir(path);
+    }
+}
+
+fn normalize_domains(domains: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in domains {
+        let cleaned = raw
+            .trim()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_start_matches("*.")
+            .trim_start_matches('.')
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if cleaned.len() >= 3 && cleaned.contains('.') && seen.insert(cleaned.clone()) {
+            out.push(cleaned);
+        }
+    }
+    out
+}
+
+/// Vérifie si une base de cookies contient un ou plusieurs domaines protégés par l'utilisateur.
+/// Les `host_key` / `host` dans Chromium, Firefox et Safari sont stockés en ASCII clair.
+fn find_protected_domains_in_file(path: &Path, domains: &[String]) -> Vec<String> {
+    if domains.is_empty() {
+        return Vec::new();
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Vec::new();
+    };
+    if !meta.is_file() || is_symlink_or_reparse(&meta) || meta.len() > MAX_COOKIE_SCAN_BYTES {
+        return Vec::new();
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    let lower_bytes: Vec<u8> = bytes.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let mut matched = Vec::new();
+    for domain in domains {
+        let needle = domain.as_bytes();
+        if lower_bytes.windows(needle.len()).any(|w| w == needle) {
+            matched.push(domain.clone());
+        }
+    }
+    matched
+}
+
+fn scan_with_specs(specs: &[BrowserSpec], running: &HashSet<String>) -> BrowserCleanReport {
+    let mut browsers = Vec::with_capacity(specs.len());
+    let mut grand_total = 0u64;
+
+    for spec in specs {
+        let mut categories = Vec::with_capacity(spec.categories.len());
+        let mut browser_total = 0u64;
+
+        for cat in &spec.categories {
+            let (bytes, files) = measure_entries(&cat.entries);
+            browser_total = browser_total.saturating_add(bytes);
+            categories.push(BrowserCategorySummary {
+                id: cat.id.clone(),
+                browser_id: cat.browser_id.clone(),
+                kind: cat.kind,
+                label: cat.label.clone(),
+                description: cat.description.clone(),
+                size_bytes: bytes,
+                file_count: files,
+                default_selected: cat.default_selected,
+                note: cat.note.clone(),
+            });
+        }
+
+        grand_total = grand_total.saturating_add(browser_total);
+        browsers.push(BrowserSummary {
+            id: spec.id.clone(),
+            name: spec.name.clone(),
+            is_running: is_browser_running(running, spec.process_names),
+            access_limited: spec.access_limited,
+            access_note: spec.access_note.clone(),
+            profile_count: spec.profile_count,
+            total_bytes: browser_total,
+            categories,
+        });
+    }
+
+    BrowserCleanReport {
+        browsers,
+        total_bytes: grand_total,
+        scanned_at_ms: now_epoch_ms(),
+    }
+}
+
+fn execute_with_specs(
+    specs: &[BrowserSpec],
+    category_ids: &[String],
+    keep_cookie_domains: &[String],
+) -> Result<BrowserCleanExecutionReport, String> {
+    if category_ids.is_empty() {
+        return Err("Aucune catégorie navigateur sélectionnée.".to_string());
+    }
+
+    let normalized_domains = normalize_domains(keep_cookie_domains);
+    let mut all_categories: Vec<(&BrowserSpec, &BrowserCategorySpec)> = Vec::new();
+    for spec in specs {
+        for cat in &spec.categories {
+            all_categories.push((spec, cat));
+        }
+    }
+
+    for id in category_ids {
+        if !all_categories.iter().any(|(_, cat)| cat.id == *id) {
+            return Err(format!("Catégorie navigateur inconnue ou refusée : {id}"));
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut results = Vec::new();
+    let mut total_freed_bytes = 0u64;
+    let mut total_removed_count = 0usize;
+    let mut total_skipped_count = 0usize;
+
+    for id in category_ids {
+        if !seen.insert(id.as_str()) {
+            continue;
+        }
+        let Some((browser, cat)) = all_categories.iter().find(|(_, c)| c.id == *id) else {
+            continue;
+        };
+
+        let mut stats = RemoveStats::default();
+        let mut protected_set: HashSet<String> = HashSet::new();
+
+        for entry in &cat.entries {
+            match entry {
+                TargetEntry::DirContents(dir) => {
+                    if let Ok(children) = fs::read_dir(dir) {
+                        for child in children.flatten() {
+                            remove_tree(&child.path(), 0, &mut stats);
+                        }
+                    }
+                }
+                TargetEntry::File(file) => {
+                    if cat.kind == BrowserCleanCategoryKind::Cookies
+                        && !normalized_domains.is_empty()
+                    {
+                        let matched = find_protected_domains_in_file(file, &normalized_domains);
+                        if !matched.is_empty() {
+                            for d in matched {
+                                protected_set.insert(d);
+                            }
+                            stats.skipped_count += 1;
+                            continue;
+                        }
+                    }
+                    remove_tree(file, 0, &mut stats);
+                }
+            }
+        }
+
+        let mut protected_domains: Vec<String> = protected_set.into_iter().collect();
+        protected_domains.sort();
+        let note = if !protected_domains.is_empty() {
+            Some(format!(
+                "Base de cookies préservée car des sessions protégées y ont été détectées ({}).",
+                protected_domains.join(", ")
+            ))
+        } else {
+            None
+        };
+
+        total_freed_bytes = total_freed_bytes.saturating_add(stats.freed_bytes);
+        total_removed_count = total_removed_count.saturating_add(stats.removed_count);
+        total_skipped_count = total_skipped_count.saturating_add(stats.skipped_count);
+
+        results.push(BrowserCleanCategoryResult {
+            id: cat.id.clone(),
+            label: format!("{} — {}", browser.name, cat.label),
+            freed_bytes: stats.freed_bytes,
+            removed_count: stats.removed_count,
+            skipped_count: stats.skipped_count,
+            protected_domains,
+            note,
+        });
+    }
+
+    Ok(BrowserCleanExecutionReport {
+        results,
+        total_freed_bytes,
+        total_removed_count,
+        total_skipped_count,
+    })
+}
+
+pub fn scan_browser_clean() -> BrowserCleanReport {
+    let specs = discover_browsers();
+    let running = running_process_names();
+    scan_with_specs(&specs, &running)
+}
+
+pub fn execute_browser_clean(
+    category_ids: &[String],
+    keep_cookie_domains: &[String],
+) -> Result<BrowserCleanExecutionReport, String> {
+    let specs = discover_browsers();
+    execute_with_specs(&specs, category_ids, keep_cookie_domains)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mokuro-browserclean-{tag}-{}-{}",
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn cleans_chromium_caches_and_history_without_ever_touching_passwords_or_bookmarks() {
+        let root = temp_test_dir("chromium");
+        let default_profile = root.join("Default");
+        fs::create_dir_all(default_profile.join("Cache")).unwrap();
+        fs::write(
+            default_profile.join("Cache").join("f_0001"),
+            vec![b'a'; 2048],
+        )
+        .unwrap();
+        fs::write(default_profile.join("History"), vec![b'h'; 512]).unwrap();
+        fs::write(default_profile.join("Login Data"), vec![b'p'; 1024]).unwrap();
+        fs::write(default_profile.join("Bookmarks"), vec![b'b'; 256]).unwrap();
+
+        let spec = build_chromium_spec(
+            "chrome",
+            "Google Chrome",
+            &["chrome.exe"],
+            &root,
+            Vec::new(),
+        )
+        .expect("chrome spec");
+        let specs = vec![spec];
+
+        let report = scan_with_specs(&specs, &HashSet::new());
+        assert_eq!(report.browsers.len(), 1);
+        assert_eq!(report.browsers[0].profile_count, 1);
+        let cache = report.browsers[0]
+            .categories
+            .iter()
+            .find(|c| c.kind == BrowserCleanCategoryKind::Cache)
+            .unwrap();
+        assert_eq!(cache.size_bytes, 2048);
+        assert!(cache.default_selected);
+
+        let exec = execute_with_specs(
+            &specs,
+            &["chrome:cache".to_string(), "chrome:history".to_string()],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(exec.total_freed_bytes, 2560);
+        assert!(!default_profile.join("Cache").join("f_0001").exists());
+        assert!(!default_profile.join("History").exists());
+        // Garde-fou strict : mots de passe et favoris intacts !
+        assert!(default_profile.join("Login Data").exists());
+        assert!(default_profile.join("Bookmarks").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn protects_cookie_database_when_exception_domain_is_present() {
+        let root = temp_test_dir("cookies");
+        let p1 = root.join("Default");
+        let p2 = root.join("Profile 1");
+        fs::create_dir_all(p1.join("Network")).unwrap();
+        fs::create_dir_all(p2.join("Network")).unwrap();
+        fs::write(
+            p1.join("Network").join("Cookies"),
+            b"SQLite format 3... .github.com ...",
+        )
+        .unwrap();
+        fs::write(
+            p2.join("Network").join("Cookies"),
+            b"SQLite format 3... .tracker.example ...",
+        )
+        .unwrap();
+
+        let spec = build_chromium_spec(
+            "chrome",
+            "Google Chrome",
+            &["chrome.exe"],
+            &root,
+            Vec::new(),
+        )
+        .expect("chrome spec");
+        let specs = vec![spec];
+
+        let exec = execute_with_specs(
+            &specs,
+            &["chrome:cookies".to_string()],
+            &["https://github.com/".to_string()],
+        )
+        .unwrap();
+
+        assert_eq!(exec.results.len(), 1);
+        assert_eq!(
+            exec.results[0].protected_domains,
+            vec!["github.com".to_string()]
+        );
+        // Profil Default protégé, Profile 1 nettoyé !
+        assert!(p1.join("Network").join("Cookies").exists());
+        assert!(!p2.join("Network").join("Cookies").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_unknown_browser_category_ids() {
+        let specs = Vec::new();
+        assert!(execute_with_specs(&specs, &[], &[]).is_err());
+        assert!(execute_with_specs(&specs, &["../evil:cache".to_string()], &[]).is_err());
+    }
+}

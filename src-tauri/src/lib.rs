@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod browser_clean;
 pub mod cache;
 pub mod disk_size;
 pub mod footprint;
@@ -790,6 +791,25 @@ async fn execute_system_clean(
 }
 
 #[tauri::command]
+async fn scan_browser_clean() -> Result<browser_clean::BrowserCleanReport, String> {
+    tauri::async_runtime::spawn_blocking(browser_clean::scan_browser_clean)
+        .await
+        .map_err(|err| format!("Échec de l'analyse des navigateurs : {err}"))
+}
+
+#[tauri::command]
+async fn execute_browser_clean(
+    category_ids: Vec<String>,
+    keep_cookie_domains: Vec<String>,
+) -> Result<browser_clean::BrowserCleanExecutionReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        browser_clean::execute_browser_clean(&category_ids, &keep_cookie_domains)
+    })
+    .await
+    .map_err(|err| format!("Échec du nettoyage des navigateurs : {err}"))?
+}
+
+#[tauri::command]
 async fn read_temperatures() -> Result<temperatures::TemperaturesReport, String> {
     tauri::async_runtime::spawn_blocking(|| {
         temperatures::build_temperatures_report(
@@ -1440,6 +1460,8 @@ pub fn run() {
             open_package_upgrade_log,
             scan_system_clean,
             execute_system_clean,
+            scan_browser_clean,
+            execute_browser_clean,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,
