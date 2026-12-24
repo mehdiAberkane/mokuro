@@ -231,6 +231,12 @@
           "markdownDescription": "Enables the execute_item_uninstall command without any pre-configured scope."
         },
         {
+          "description": "Enables the execute_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-execute-system-clean",
+          "markdownDescription": "Enables the execute_system_clean command without any pre-configured scope."
+        },
+        {
           "description": "Enables the export_anonymized_inventory command without any pre-configured scope.",
           "type": "string",
           "const": "allow-export-anonymized-inventory",
@@ -363,6 +369,12 @@
           "markdownDescription": "Enables the scan_orphan_leftovers command without any pre-configured scope."
         },
         {
+          "description": "Enables the scan_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-system-clean",
+          "markdownDescription": "Enables the scan_system_clean command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_privacy_mode command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-privacy-mode",
@@ -451,6 +463,12 @@
           "type": "string",
           "const": "deny-execute-item-uninstall",
           "markdownDescription": "Denies the execute_item_uninstall command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the execute_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-execute-system-clean",
+          "markdownDescription": "Denies the execute_system_clean command without any pre-configured scope."
         },
         {
           "description": "Denies the export_anonymized_inventory command without any pre-configured scope.",
@@ -583,6 +601,12 @@
           "type": "string",
           "const": "deny-scan-orphan-leftovers",
           "markdownDescription": "Denies the scan_orphan_leftovers command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-system-clean",
+          "markdownDescription": "Denies the scan_system_clean command without any pre-configured scope."
         },
         {
           "description": "Denies the set_privacy_mode command without any pre-configured scope.",

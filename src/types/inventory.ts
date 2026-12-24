@@ -387,3 +387,48 @@ export interface PackageDiscoveryReport {
   checkedAtMs: number;
   error: string | null;
 }
+
+export type CleanCategoryGroup = "system" | "dev";
+
+export interface CleanSampleEntry {
+  name: string;
+  sizeBytes: number;
+  isDir: boolean;
+}
+
+export interface CleanCategorySummary {
+  id: string;
+  group: CleanCategoryGroup;
+  label: string;
+  description: string;
+  path: string;
+  sizeBytes: number;
+  fileCount: number;
+  available: boolean;
+  requiresAdmin: boolean;
+  defaultSelected: boolean;
+  sampleEntries: CleanSampleEntry[];
+}
+
+export interface SystemCleanReport {
+  categories: CleanCategorySummary[];
+  totalBytes: number;
+  totalFiles: number;
+  scannedAtMs: number;
+}
+
+export interface CleanCategoryExecution {
+  id: string;
+  label: string;
+  freedBytes: number;
+  removedCount: number;
+  skippedCount: number;
+  error: string | null;
+}
+
+export interface SystemCleanExecutionReport {
+  results: CleanCategoryExecution[];
+  totalFreedBytes: number;
+  totalRemovedCount: number;
+  totalSkippedCount: number;
+}

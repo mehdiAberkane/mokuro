@@ -29,6 +29,7 @@ pub mod scanners;
 pub mod security_updates;
 pub mod settings;
 pub mod startup;
+pub mod system_clean;
 pub mod temperatures;
 pub mod usage;
 pub mod widget_summary;
@@ -773,6 +774,22 @@ async fn open_package_upgrade_log(log_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn scan_system_clean() -> Result<system_clean::SystemCleanReport, String> {
+    tauri::async_runtime::spawn_blocking(system_clean::scan_system_clean)
+        .await
+        .map_err(|err| format!("Échec de l'analyse du nettoyage système : {err}"))
+}
+
+#[tauri::command]
+async fn execute_system_clean(
+    category_ids: Vec<String>,
+) -> Result<system_clean::SystemCleanExecutionReport, String> {
+    tauri::async_runtime::spawn_blocking(move || system_clean::execute_system_clean(&category_ids))
+        .await
+        .map_err(|err| format!("Échec du nettoyage système : {err}"))?
+}
+
+#[tauri::command]
 async fn read_temperatures() -> Result<temperatures::TemperaturesReport, String> {
     tauri::async_runtime::spawn_blocking(|| {
         temperatures::build_temperatures_report(
@@ -1421,6 +1438,8 @@ pub fn run() {
             upgrade_package,
             cancel_package_upgrade,
             open_package_upgrade_log,
+            scan_system_clean,
+            execute_system_clean,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,

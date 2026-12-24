@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-system-clean"
+description = "Enables the scan_system_clean command without any pre-configured scope."
+commands.allow = ["scan_system_clean"]
+
+[[permission]]
+identifier = "deny-scan-system-clean"
+description = "Denies the scan_system_clean command without any pre-configured scope."
+commands.deny = ["scan_system_clean"]
