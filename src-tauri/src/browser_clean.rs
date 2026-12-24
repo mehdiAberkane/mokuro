@@ -491,47 +491,57 @@ fn discover_browsers() -> Vec<BrowserSpec> {
     let caches = home.join("Library").join("Caches");
     let mut browsers = Vec::new();
 
-    let chromium_defs: [(&str, &str, &[&str], &[&str], &[&str]); 4] = [
-        (
-            "chrome",
-            "Google Chrome",
-            &["Google Chrome"],
-            &["Google", "Chrome"],
-            &["Google", "Chrome"],
-        ),
-        (
-            "edge",
-            "Microsoft Edge",
-            &["Microsoft Edge"],
-            &["Microsoft Edge"],
-            &["Microsoft Edge"],
-        ),
-        (
-            "brave",
-            "Brave",
-            &["Brave Browser"],
-            &["BraveSoftware", "Brave-Browser"],
-            &["BraveSoftware", "Brave-Browser"],
-        ),
-        (
-            "opera",
-            "Opera",
-            &["Opera"],
-            &["com.operasoftware.Opera"],
-            &["com.operasoftware.Opera"],
-        ),
+    struct MacChromiumDef {
+        id: &'static str,
+        name: &'static str,
+        procs: &'static [&'static str],
+        data_rel: &'static [&'static str],
+        cache_rel: &'static [&'static str],
+    }
+
+    let chromium_defs = [
+        MacChromiumDef {
+            id: "chrome",
+            name: "Google Chrome",
+            procs: &["Google Chrome"],
+            data_rel: &["Google", "Chrome"],
+            cache_rel: &["Google", "Chrome"],
+        },
+        MacChromiumDef {
+            id: "edge",
+            name: "Microsoft Edge",
+            procs: &["Microsoft Edge"],
+            data_rel: &["Microsoft Edge"],
+            cache_rel: &["Microsoft Edge"],
+        },
+        MacChromiumDef {
+            id: "brave",
+            name: "Brave",
+            procs: &["Brave Browser"],
+            data_rel: &["BraveSoftware", "Brave-Browser"],
+            cache_rel: &["BraveSoftware", "Brave-Browser"],
+        },
+        MacChromiumDef {
+            id: "opera",
+            name: "Opera",
+            procs: &["Opera"],
+            data_rel: &["com.operasoftware.Opera"],
+            cache_rel: &["com.operasoftware.Opera"],
+        },
     ];
 
-    for (id, name, procs, data_rel, cache_rel) in chromium_defs {
+    for def in chromium_defs {
         let mut data_dir = app_support.clone();
-        for seg in data_rel {
+        for seg in def.data_rel {
             data_dir.push(seg);
         }
         let mut cache_dir = caches.clone();
-        for seg in cache_rel {
+        for seg in def.cache_rel {
             cache_dir.push(seg);
         }
-        if let Some(spec) = build_chromium_spec(id, name, procs, &data_dir, vec![cache_dir]) {
+        if let Some(spec) =
+            build_chromium_spec(def.id, def.name, def.procs, &data_dir, vec![cache_dir])
+        {
             browsers.push(spec);
         }
     }
