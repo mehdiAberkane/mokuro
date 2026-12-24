@@ -432,3 +432,51 @@ export interface SystemCleanExecutionReport {
   totalRemovedCount: number;
   totalSkippedCount: number;
 }
+
+export type BrowserCleanCategoryKind = "cache" | "history" | "cookies";
+
+export interface BrowserCategorySummary {
+  id: string;
+  browserId: string;
+  kind: BrowserCleanCategoryKind;
+  label: string;
+  description: string;
+  sizeBytes: number;
+  fileCount: number;
+  defaultSelected: boolean;
+  note: string | null;
+}
+
+export interface BrowserSummary {
+  id: string;
+  name: string;
+  isRunning: boolean;
+  accessLimited: boolean;
+  accessNote: string | null;
+  profileCount: number;
+  totalBytes: number;
+  categories: BrowserCategorySummary[];
+}
+
+export interface BrowserCleanReport {
+  browsers: BrowserSummary[];
+  totalBytes: number;
+  scannedAtMs: number;
+}
+
+export interface BrowserCleanCategoryResult {
+  id: string;
+  label: string;
+  freedBytes: number;
+  removedCount: number;
+  skippedCount: number;
+  protectedDomains: string[];
+  note: string | null;
+}
+
+export interface BrowserCleanExecutionReport {
+  results: BrowserCleanCategoryResult[];
+  totalFreedBytes: number;
+  totalRemovedCount: number;
+  totalSkippedCount: number;
+}

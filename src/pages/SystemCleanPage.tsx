@@ -7,6 +7,7 @@ import {
   Eraser,
   Folder,
   File as FileIcon,
+  Globe,
   RefreshCw,
   ShieldAlert,
   Terminal,
@@ -25,12 +26,14 @@ import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
+import { BrowserCleanSection } from "../components/clean/BrowserCleanSection";
 
 interface SystemCleanPageProps {
   privacyMode: boolean;
 }
 
 export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
+  const [activeTab, setActiveTab] = useState<"system" | "browsers">("system");
   const [report, setReport] = useSessionState<SystemCleanReport | null>(
     "systemClean.report",
     null,
@@ -236,7 +239,46 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <Card className="p-5 space-y-4">
+      <div
+        role="tablist"
+        aria-label="Catégories de nettoyage"
+        className="inline-flex rounded-xl border border-zinc-800/80 bg-surface-900 p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "system"}
+          onClick={() => setActiveTab("system")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+            activeTab === "system"
+              ? "bg-indigo-600 text-white"
+              : "text-zinc-400 hover:text-zinc-100"
+          }`}
+        >
+          <Eraser className="h-3.5 w-3.5" />
+          Système &amp; caches
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "browsers"}
+          onClick={() => setActiveTab("browsers")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+            activeTab === "browsers"
+              ? "bg-indigo-600 text-white"
+              : "text-zinc-400 hover:text-zinc-100"
+          }`}
+        >
+          <Globe className="h-3.5 w-3.5" />
+          Navigateurs
+        </button>
+      </div>
+
+      {activeTab === "browsers" ? (
+        <BrowserCleanSection privacyMode={privacyMode} />
+      ) : (
+        <>
+          <Card className="p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <h2 className="flex items-center gap-2 text-base font-semibold text-white">
@@ -366,6 +408,8 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
             <Terminal className="h-4 w-4 text-sky-400" />,
             devCategories,
           )}
+        </>
+      )}
         </>
       )}
     </div>
