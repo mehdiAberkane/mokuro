@@ -6,6 +6,7 @@ export type PageId =
   | "cleanup"
   | "evolution"
   | "leftovers"
+  | "system-clean"
   | "updates"
   | "reinstall"
   | "uninstall"
@@ -60,6 +61,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Résidus",
     title: "Résidus orphelins",
     subtitle: "Dossiers laissés par d'anciennes installations (Corbeille réversible)",
+  },
+  "system-clean": {
+    id: "system-clean",
+    label: "Nettoyage système",
+    title: "Nettoyage système & caches",
+    subtitle: "Fichiers temporaires, miniatures, journaux, Corbeille et caches développeur vérifiés avant suppression",
   },
   updates: {
     id: "updates",

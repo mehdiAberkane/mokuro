@@ -16,6 +16,8 @@ import type {
   OrphanArchiveResult,
   OrphanScanReport,
   SizeUpdateBatch,
+  SystemCleanExecutionReport,
+  SystemCleanReport,
   TemperaturesReport,
   UninstallFinishedEvent,
   UninstallPlan,
@@ -140,6 +142,16 @@ export async function cancelPackageUpgrade(): Promise<void> {
 
 export async function openPackageUpgradeLog(logPath: string): Promise<void> {
   return invoke<void>("open_package_upgrade_log", { logPath });
+}
+
+export async function scanSystemClean(): Promise<SystemCleanReport> {
+  return invoke<SystemCleanReport>("scan_system_clean");
+}
+
+export async function executeSystemClean(
+  categoryIds: string[],
+): Promise<SystemCleanExecutionReport> {
+  return invoke<SystemCleanExecutionReport>("execute_system_clean", { categoryIds });
 }
 
 export async function readTemperatures(): Promise<TemperaturesReport> {

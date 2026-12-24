@@ -195,6 +195,12 @@
           "markdownDescription": "Enables the archive_orphan_leftover command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_item_signature command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-item-signature",
+          "markdownDescription": "Enables the cancel_item_signature command without any pre-configured scope."
+        },
+        {
           "description": "Enables the cancel_orphan_scan command without any pre-configured scope.",
           "type": "string",
           "const": "allow-cancel-orphan-scan",
@@ -225,6 +231,12 @@
           "markdownDescription": "Enables the execute_item_uninstall command without any pre-configured scope."
         },
         {
+          "description": "Enables the execute_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-execute-system-clean",
+          "markdownDescription": "Enables the execute_system_clean command without any pre-configured scope."
+        },
+        {
           "description": "Enables the export_anonymized_inventory command without any pre-configured scope.",
           "type": "string",
           "const": "allow-export-anonymized-inventory",
@@ -243,6 +255,12 @@
           "markdownDescription": "Enables the get_cached_inventory command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_full_disk_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-full-disk-access",
+          "markdownDescription": "Enables the get_full_disk_access command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_game_saves command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-game-saves",
@@ -253,6 +271,12 @@
           "type": "string",
           "const": "allow-get-item-footprint",
           "markdownDescription": "Enables the get_item_footprint command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_mini_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-mini-summary",
+          "markdownDescription": "Enables the get_mini_summary command without any pre-configured scope."
         },
         {
           "description": "Enables the get_scan_history_snapshot command without any pre-configured scope.",
@@ -273,6 +297,12 @@
           "markdownDescription": "Enables the inspect_item_uninstall command without any pre-configured scope."
         },
         {
+          "description": "Enables the is_mini_window_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-mini-window-open",
+          "markdownDescription": "Enables the is_mini_window_open command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-scan-history",
@@ -283,6 +313,12 @@
           "type": "string",
           "const": "allow-measure-item-size-full",
           "markdownDescription": "Enables the measure_item_size_full command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_full_disk_access_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-full-disk-access-settings",
+          "markdownDescription": "Enables the open_full_disk_access_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the open_item_location command without any pre-configured scope.",
@@ -333,10 +369,28 @@
           "markdownDescription": "Enables the scan_orphan_leftovers command without any pre-configured scope."
         },
         {
+          "description": "Enables the scan_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-system-clean",
+          "markdownDescription": "Enables the scan_system_clean command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_privacy_mode command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-privacy-mode",
           "markdownDescription": "Enables the set_privacy_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-main-window",
+          "markdownDescription": "Enables the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle_mini_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-toggle-mini-window",
+          "markdownDescription": "Enables the toggle_mini_window command without any pre-configured scope."
         },
         {
           "description": "Enables the trash_orphan_leftover command without any pre-configured scope.",
@@ -375,6 +429,12 @@
           "markdownDescription": "Denies the archive_orphan_leftover command without any pre-configured scope."
         },
         {
+          "description": "Denies the cancel_item_signature command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-item-signature",
+          "markdownDescription": "Denies the cancel_item_signature command without any pre-configured scope."
+        },
+        {
           "description": "Denies the cancel_orphan_scan command without any pre-configured scope.",
           "type": "string",
           "const": "deny-cancel-orphan-scan",
@@ -405,6 +465,12 @@
           "markdownDescription": "Denies the execute_item_uninstall command without any pre-configured scope."
         },
         {
+          "description": "Denies the execute_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-execute-system-clean",
+          "markdownDescription": "Denies the execute_system_clean command without any pre-configured scope."
+        },
+        {
           "description": "Denies the export_anonymized_inventory command without any pre-configured scope.",
           "type": "string",
           "const": "deny-export-anonymized-inventory",
@@ -423,6 +489,12 @@
           "markdownDescription": "Denies the get_cached_inventory command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_full_disk_access command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-full-disk-access",
+          "markdownDescription": "Denies the get_full_disk_access command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_game_saves command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-game-saves",
@@ -433,6 +505,12 @@
           "type": "string",
           "const": "deny-get-item-footprint",
           "markdownDescription": "Denies the get_item_footprint command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_mini_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-mini-summary",
+          "markdownDescription": "Denies the get_mini_summary command without any pre-configured scope."
         },
         {
           "description": "Denies the get_scan_history_snapshot command without any pre-configured scope.",
@@ -453,6 +531,12 @@
           "markdownDescription": "Denies the inspect_item_uninstall command without any pre-configured scope."
         },
         {
+          "description": "Denies the is_mini_window_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-mini-window-open",
+          "markdownDescription": "Denies the is_mini_window_open command without any pre-configured scope."
+        },
+        {
           "description": "Denies the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "deny-list-scan-history",
@@ -463,6 +547,12 @@
           "type": "string",
           "const": "deny-measure-item-size-full",
           "markdownDescription": "Denies the measure_item_size_full command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_full_disk_access_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-full-disk-access-settings",
+          "markdownDescription": "Denies the open_full_disk_access_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the open_item_location command without any pre-configured scope.",
@@ -513,10 +603,28 @@
           "markdownDescription": "Denies the scan_orphan_leftovers command without any pre-configured scope."
         },
         {
+          "description": "Denies the scan_system_clean command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-system-clean",
+          "markdownDescription": "Denies the scan_system_clean command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_privacy_mode command without any pre-configured scope.",
           "type": "string",
           "const": "deny-set-privacy-mode",
           "markdownDescription": "Denies the set_privacy_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-main-window",
+          "markdownDescription": "Denies the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_mini_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-toggle-mini-window",
+          "markdownDescription": "Denies the toggle_mini_window command without any pre-configured scope."
         },
         {
           "description": "Denies the trash_orphan_leftover command without any pre-configured scope.",

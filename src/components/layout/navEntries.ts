@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   ArrowUpCircle,
+  Eraser,
   FolderSearch,
   Gamepad2,
   HardDrive,
@@ -31,6 +32,7 @@ export const PRIMARY_NAV: NavEntry[] = [
   { id: "updates", label: "Mises à jour", icon: ArrowUpCircle },
   { id: "reinstall", label: "Pack & Diff PC", icon: ArrowLeftRight },
   { id: "leftovers", label: "Résidus", icon: FolderSearch },
+  { id: "system-clean", label: "Nettoyage système", icon: Eraser },
   { id: "uninstall", label: "File & journal", icon: ListChecks },
 ];
 

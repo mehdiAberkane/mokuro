@@ -73,6 +73,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { EvolutionPage } from "./pages/EvolutionPage";
 import { UninstallQueuePage } from "./pages/UninstallQueuePage";
 import { SpaceAdvisorPage } from "./pages/SpaceAdvisorPage";
+import { SystemCleanPage } from "./pages/SystemCleanPage";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
 // Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
@@ -773,6 +774,8 @@ export default function App() {
         return <EvolutionPage scannedAtMs={scannedAtMs} />;
       case "leftovers":
         return <LeftoversPage privacyMode={privacyMode} />;
+      case "system-clean":
+        return <SystemCleanPage privacyMode={privacyMode} />;
       case "updates":
         return (
           <UpdatesPage
