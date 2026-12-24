@@ -113,19 +113,15 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(windows)]
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        crate::fs_guard::is_reparse_point_attr(meta.file_attributes())
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    use std::os::windows::fs::MetadataExt;
+    meta.file_type().is_symlink() || crate::fs_guard::is_reparse_point_attr(meta.file_attributes())
+}
+
+#[cfg(not(windows))]
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
 }
 
 fn is_excluded_top_entry(name: &str, excluded_prefixes: &[&str]) -> bool {
