@@ -519,3 +519,50 @@ export interface DiskAnalysisReport {
   largestFiles: AnalyzedFileEntry[];
   largestDirs: AnalyzedDirEntry[];
 }
+
+export interface DuplicateSearchOptions {
+  minSizeBytes: number;
+  /** Vide : toutes les extensions. */
+  extensions: string[];
+  includeHidden: boolean;
+}
+
+export interface DuplicateFile {
+  id: string;
+  name: string;
+  path: string;
+  /** Au sein d'un groupe, deux fichiers de même valeur partagent leurs blocs sur le disque. */
+  storageId: number;
+  modifiedDate: string | null;
+}
+
+export interface DuplicateGroup {
+  id: string;
+  sizeBytes: number;
+  reclaimableBytes: number;
+  /** Du plus ancien au plus récent. */
+  files: DuplicateFile[];
+}
+
+export interface DuplicateReport {
+  roots: string[];
+  groups: DuplicateGroup[];
+  totalGroups: number;
+  scannedFiles: number;
+  skippedCount: number;
+  truncated: boolean;
+  cancelled: boolean;
+  durationMs: number;
+}
+
+export interface DuplicateProgress {
+  phase: "listing" | "comparing";
+  scannedFiles: number;
+  doneBytes: number;
+  totalBytes: number;
+}
+
+export interface TrashDuplicatesReport {
+  trashedIds: string[];
+  failures: Array<{ fileId: string; name: string; reason: string }>;
+}

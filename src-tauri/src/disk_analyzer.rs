@@ -210,7 +210,7 @@ pub fn resolve_analysis_target(target: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-fn strip_win_verbatim(path: &Path) -> String {
+pub fn strip_win_verbatim(path: &Path) -> String {
     let raw = path.to_string_lossy();
     raw.strip_prefix("\\\\?\\").unwrap_or(&raw).to_string()
 }
@@ -288,7 +288,7 @@ fn file_disk_size(meta: &fs::Metadata) -> u64 {
     meta.len()
 }
 
-fn format_modified_date(meta: &fs::Metadata) -> Option<String> {
+pub fn format_modified_date(meta: &fs::Metadata) -> Option<String> {
     let mtime = meta.modified().ok()?;
     let secs = mtime.duration_since(UNIX_EPOCH).ok()?.as_secs();
     // Conversion UNIX epoch -> YYYY-MM-DD (algorithme civil de Howard Hinnant).

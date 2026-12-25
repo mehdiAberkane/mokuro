@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   BarChart3,
   Clock,
+  Copy,
   FileText,
   FilterX,
   Flame,
@@ -33,6 +34,7 @@ import {
   DriveStackedBarChart,
 } from "../components/storage/StorageCharts";
 import { DiskAnalyzerSection } from "../components/storage/DiskAnalyzerSection";
+import { DuplicateFinderSection } from "../components/storage/DuplicateFinderSection";
 import { isMacPlatform, platformLabels } from "../utils/platform";
 
 interface StoragePageProps {
@@ -55,7 +57,7 @@ export function StoragePage({
   privacyMode = false,
   onSelectItem,
 }: StoragePageProps) {
-  const [activeTab, setActiveTab] = useState<"apps" | "files">("apps");
+  const [activeTab, setActiveTab] = useState<"apps" | "files" | "duplicates">("apps");
   const [driveFilter, setDriveFilter] = useState<"all" | string>("all");
   const [kindFilter, setKindFilter] = useState<"all" | ItemKind>("all");
   const [dormantThresholdDays, setDormantThresholdDays] = useState<DormantThresholdDays>(90);
@@ -104,6 +106,20 @@ export function StoragePage({
         <FolderSearch className="h-3.5 w-3.5" />
         Analyseur de fichiers
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "duplicates"}
+        onClick={() => setActiveTab("duplicates")}
+        className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+          activeTab === "duplicates"
+            ? "bg-indigo-600 text-white shadow-sm"
+            : "text-zinc-400 hover:text-zinc-200"
+        }`}
+      >
+        <Copy className="h-3.5 w-3.5" />
+        Fichiers en double
+      </button>
     </div>
   );
 
@@ -112,6 +128,15 @@ export function StoragePage({
       <div className="mx-auto max-w-7xl space-y-6">
         {tabsBar}
         <DiskAnalyzerSection drives={drives} privacyMode={privacyMode} />
+      </div>
+    );
+  }
+
+  if (activeTab === "duplicates") {
+    return (
+      <div className="mx-auto max-w-7xl space-y-6">
+        {tabsBar}
+        <DuplicateFinderSection privacyMode={privacyMode} />
       </div>
     );
   }
