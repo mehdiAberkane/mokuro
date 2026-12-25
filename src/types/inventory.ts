@@ -566,3 +566,44 @@ export interface TrashDuplicatesReport {
   trashedIds: string[];
   failures: Array<{ fileId: string; name: string; reason: string }>;
 }
+
+export type StartupEntryKind =
+  | "registry_run_hkcu"
+  | "registry_run_hklm"
+  | "registry_run32_hklm"
+  | "startup_folder_user"
+  | "startup_folder_common"
+  | "scheduled_task"
+  | "launch_agent_user"
+  | "launch_agent_system"
+  | "launch_daemon";
+
+export interface ManagedStartupEntry {
+  id: string;
+  name: string;
+  source: StartupEntryKind;
+  scope: "user" | "system" | string;
+  command: string;
+  executablePath: string | null;
+  enabled: boolean;
+  onDemand: boolean;
+  canToggle: boolean;
+  requiresAdmin: boolean;
+  protected: boolean;
+  protectedReason: string | null;
+  readonlyReason: string | null;
+}
+
+export interface StartupManagerReport {
+  entries: ManagedStartupEntry[];
+  platform: string;
+  supportsLoginItemsShortcut: boolean;
+  notes: string[];
+}
+
+export interface StartupToggleResult {
+  id: string;
+  name: string;
+  enabled: boolean;
+  message: string;
+}

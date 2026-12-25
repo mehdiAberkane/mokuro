@@ -32,6 +32,7 @@ pub mod scanners;
 pub mod security_updates;
 pub mod settings;
 pub mod startup;
+pub mod startup_manager;
 pub mod system_clean;
 pub mod temperatures;
 pub mod usage;
@@ -1523,6 +1524,39 @@ async fn get_mini_summary(app: AppHandle) -> Result<mini_window::MiniSummary, St
 }
 
 #[tauri::command]
+async fn list_startup_entries(
+    store: State<'_, Arc<startup_manager::StartupManagerStore>>,
+) -> Result<startup_manager::StartupManagerReport, String> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        startup_manager::list_managed_startup_entries(&store)
+    })
+    .await
+    .map_err(|err| format!("Échec de lecture des éléments au démarrage : {err}"))
+}
+
+#[tauri::command]
+async fn toggle_startup_entry(
+    store: State<'_, Arc<startup_manager::StartupManagerStore>>,
+    id: String,
+    enable: bool,
+) -> Result<startup_manager::StartupToggleResult, String> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        startup_manager::toggle_startup_entry(&store, &id, enable)
+    })
+    .await
+    .map_err(|err| format!("Échec de modification de l'élément au démarrage : {err}"))?
+}
+
+#[tauri::command]
+async fn open_macos_login_items_settings() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(startup_manager::open_macos_login_items_settings)
+        .await
+        .map_err(|err| format!("Impossible d'ouvrir les Réglages Système : {err}"))?
+}
+
+#[tauri::command]
 async fn show_main_window(app: AppHandle) -> Result<(), String> {
     mini_window::show_main_window(&app)
 }
@@ -1556,6 +1590,7 @@ pub fn run() {
         .manage(disk_analyzer::DiskAnalyzerStore::default())
         .manage(DuplicateSearchCoordinator::default())
         .manage(duplicates::DuplicateStore::default())
+        .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
@@ -1606,6 +1641,9 @@ pub fn run() {
             cancel_duplicate_search,
             open_duplicate_location,
             trash_duplicate_files,
+            list_startup_entries,
+            toggle_startup_entry,
+            open_macos_login_items_settings,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,
