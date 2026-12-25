@@ -73,6 +73,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { EvolutionPage } from "./pages/EvolutionPage";
 import { UninstallQueuePage } from "./pages/UninstallQueuePage";
 import { SpaceAdvisorPage } from "./pages/SpaceAdvisorPage";
+import { StartupPage } from "./pages/StartupPage";
 import { SystemCleanPage } from "./pages/SystemCleanPage";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
@@ -777,6 +778,8 @@ export default function App() {
         return <LeftoversPage privacyMode={privacyMode} />;
       case "system-clean":
         return <SystemCleanPage privacyMode={privacyMode} />;
+      case "startup":
+        return <StartupPage privacyMode={privacyMode} />;
       case "updates":
         return (
           <UpdatesPage

@@ -19,6 +19,8 @@ import type {
   OrphanArchiveResult,
   OrphanScanReport,
   SizeUpdateBatch,
+  StartupManagerReport,
+  StartupToggleResult,
   SystemCleanExecutionReport,
   SystemCleanReport,
   TemperaturesReport,
@@ -241,4 +243,19 @@ export async function getScanHistorySnapshot(
   scannedAtMs: number,
 ): Promise<HistorySnapshot | null> {
   return invoke<HistorySnapshot | null>("get_scan_history_snapshot", { scannedAtMs });
+}
+
+export async function listStartupEntries(): Promise<StartupManagerReport> {
+  return invoke<StartupManagerReport>("list_startup_entries");
+}
+
+export async function toggleStartupEntry(
+  id: string,
+  enable: boolean,
+): Promise<StartupToggleResult> {
+  return invoke<StartupToggleResult>("toggle_startup_entry", { id, enable });
+}
+
+export async function openMacosLoginItemsSettings(): Promise<void> {
+  return invoke<void>("open_macos_login_items_settings");
 }
