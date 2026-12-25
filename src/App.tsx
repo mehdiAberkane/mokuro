@@ -71,6 +71,7 @@ import { UpdatesPage as UpdatesPageView } from "./pages/UpdatesPage";
 import { ReinstallPackPage as ReinstallPackPageView } from "./pages/ReinstallPackPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { EvolutionPage } from "./pages/EvolutionPage";
+import { HealthCheckPage } from "./pages/HealthCheckPage";
 import { UninstallQueuePage } from "./pages/UninstallQueuePage";
 import { SpaceAdvisorPage } from "./pages/SpaceAdvisorPage";
 import { StartupPage } from "./pages/StartupPage";
@@ -725,6 +726,15 @@ export default function App() {
             selectedItemId={selectedItemId}
             onSelectItem={handleSelectItem}
             onRequestUninstall={handleRequestUninstall}
+          />
+        );
+      case "health":
+        return (
+          <HealthCheckPage
+            items={displayItems}
+            privacyMode={privacyMode}
+            onNavigate={setActivePage}
+            onSelectItem={handleSelectItem}
           />
         );
       case "programs":
