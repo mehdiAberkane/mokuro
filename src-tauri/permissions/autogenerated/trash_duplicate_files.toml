@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trash-duplicate-files"
+description = "Enables the trash_duplicate_files command without any pre-configured scope."
+commands.allow = ["trash_duplicate_files"]
+
+[[permission]]
+identifier = "deny-trash-duplicate-files"
+description = "Denies the trash_duplicate_files command without any pre-configured scope."
+commands.deny = ["trash_duplicate_files"]

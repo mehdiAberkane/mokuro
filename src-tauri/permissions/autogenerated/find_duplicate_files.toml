@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-find-duplicate-files"
+description = "Enables the find_duplicate_files command without any pre-configured scope."
+commands.allow = ["find_duplicate_files"]
+
+[[permission]]
+identifier = "deny-find-duplicate-files"
+description = "Denies the find_duplicate_files command without any pre-configured scope."
+commands.deny = ["find_duplicate_files"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-duplicate-search"
+description = "Enables the cancel_duplicate_search command without any pre-configured scope."
+commands.allow = ["cancel_duplicate_search"]
+
+[[permission]]
+identifier = "deny-cancel-duplicate-search"
+description = "Denies the cancel_duplicate_search command without any pre-configured scope."
+commands.deny = ["cancel_duplicate_search"]

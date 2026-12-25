@@ -207,6 +207,12 @@
           "markdownDescription": "Enables the cancel_disk_analysis command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_duplicate_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-duplicate-search",
+          "markdownDescription": "Enables the cancel_duplicate_search command without any pre-configured scope."
+        },
+        {
           "description": "Enables the cancel_item_signature command without any pre-configured scope.",
           "type": "string",
           "const": "allow-cancel-item-signature",
@@ -259,6 +265,12 @@
           "type": "string",
           "const": "allow-export-anonymized-inventory",
           "markdownDescription": "Enables the export_anonymized_inventory command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the find_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-find-duplicate-files",
+          "markdownDescription": "Enables the find_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Enables the get_app_info command without any pre-configured scope.",
@@ -343,6 +355,12 @@
           "type": "string",
           "const": "allow-open-analyzed-file-location",
           "markdownDescription": "Enables the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_duplicate_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-duplicate-location",
+          "markdownDescription": "Enables the open_duplicate_location command without any pre-configured scope."
         },
         {
           "description": "Enables the open_full_disk_access_settings command without any pre-configured scope.",
@@ -453,6 +471,12 @@
           "markdownDescription": "Enables the trash_analyzed_file command without any pre-configured scope."
         },
         {
+          "description": "Enables the trash_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-trash-duplicate-files",
+          "markdownDescription": "Enables the trash_duplicate_files command without any pre-configured scope."
+        },
+        {
           "description": "Enables the trash_orphan_leftover command without any pre-configured scope.",
           "type": "string",
           "const": "allow-trash-orphan-leftover",
@@ -499,6 +523,12 @@
           "type": "string",
           "const": "deny-cancel-disk-analysis",
           "markdownDescription": "Denies the cancel_disk_analysis command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_duplicate_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-duplicate-search",
+          "markdownDescription": "Denies the cancel_duplicate_search command without any pre-configured scope."
         },
         {
           "description": "Denies the cancel_item_signature command without any pre-configured scope.",
@@ -553,6 +583,12 @@
           "type": "string",
           "const": "deny-export-anonymized-inventory",
           "markdownDescription": "Denies the export_anonymized_inventory command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the find_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-find-duplicate-files",
+          "markdownDescription": "Denies the find_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Denies the get_app_info command without any pre-configured scope.",
@@ -637,6 +673,12 @@
           "type": "string",
           "const": "deny-open-analyzed-file-location",
           "markdownDescription": "Denies the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_duplicate_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-duplicate-location",
+          "markdownDescription": "Denies the open_duplicate_location command without any pre-configured scope."
         },
         {
           "description": "Denies the open_full_disk_access_settings command without any pre-configured scope.",
@@ -745,6 +787,12 @@
           "type": "string",
           "const": "deny-trash-analyzed-file",
           "markdownDescription": "Denies the trash_analyzed_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the trash_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-trash-duplicate-files",
+          "markdownDescription": "Denies the trash_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Denies the trash_orphan_leftover command without any pre-configured scope.",

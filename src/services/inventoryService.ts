@@ -6,6 +6,10 @@ import type {
   BrowserCleanExecutionReport,
   BrowserCleanReport,
   DiskAnalysisReport,
+  DuplicateProgress,
+  DuplicateReport,
+  DuplicateSearchOptions,
+  TrashDuplicatesReport,
   HistorySnapshot,
   HistorySummary,
   IconUpdateBatch,
@@ -191,6 +195,33 @@ export async function openAnalyzedFileLocation(fileId: string): Promise<void> {
 
 export async function trashAnalyzedFile(fileId: string): Promise<void> {
   return invoke<void>("trash_analyzed_file", { fileId });
+}
+
+export async function findDuplicateFiles(
+  targets: string[],
+  options: DuplicateSearchOptions,
+): Promise<DuplicateReport> {
+  return invoke<DuplicateReport>("find_duplicate_files", { targets, options });
+}
+
+export async function cancelDuplicateSearch(): Promise<void> {
+  return invoke<void>("cancel_duplicate_search");
+}
+
+export async function openDuplicateLocation(fileId: string): Promise<void> {
+  return invoke<void>("open_duplicate_location", { fileId });
+}
+
+export async function trashDuplicateFiles(fileIds: string[]): Promise<TrashDuplicatesReport> {
+  return invoke<TrashDuplicatesReport>("trash_duplicate_files", { fileIds });
+}
+
+export async function listenDuplicateProgress(
+  handler: (progress: DuplicateProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<DuplicateProgress>("duplicates:progress", (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function readTemperatures(): Promise<TemperaturesReport> {

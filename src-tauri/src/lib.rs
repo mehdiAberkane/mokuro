@@ -3,6 +3,7 @@ pub mod browser_clean;
 pub mod cache;
 pub mod disk_analyzer;
 pub mod disk_size;
+pub mod duplicates;
 pub mod footprint;
 pub mod fs_guard;
 pub mod full_disk_access;
@@ -80,6 +81,7 @@ const SETTINGS_FILE_NAME: &str = "settings.json";
 const SIZE_EVENT_NAME: &str = "inventory:sizes-updated";
 const ICON_EVENT_NAME: &str = "inventory:icons-updated";
 const UNINSTALL_FINISHED_EVENT: &str = "inventory:uninstall-finished";
+const DUPLICATE_PROGRESS_EVENT: &str = "duplicates:progress";
 const SIZE_BATCH_FLUSH: usize = 6;
 /// Écriture du cache des tailles pendant le scan : toutes les N mesures…
 const SIZE_CACHE_FLUSH_EVERY: usize = 25;
@@ -136,6 +138,9 @@ struct PackageUpgradeCoordinator(ScanCoordinator);
 
 #[derive(Default)]
 struct DiskAnalyzerCoordinator(ScanCoordinator);
+
+#[derive(Default)]
+struct DuplicateSearchCoordinator(ScanCoordinator);
 
 /// État autoritaire côté Rust indexant les éléments découverts par `ItemId` :
 /// les commandes IPC sensibles n'acceptent jamais de chemin ou commande libre du frontend.
@@ -886,6 +891,57 @@ async fn trash_analyzed_file(
 }
 
 #[tauri::command]
+async fn find_duplicate_files(
+    app: AppHandle,
+    targets: Vec<String>,
+    options: duplicates::DuplicateSearchOptions,
+    coordinator: State<'_, DuplicateSearchCoordinator>,
+) -> Result<duplicates::DuplicateReport, String> {
+    let options = options.normalized()?;
+    let cancel = coordinator.0.start_new_generation();
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = duplicates::resolve_roots(&targets)?;
+        let outcome = duplicates::find_duplicates(&roots, &options, &cancel, &|progress| {
+            let _ = app.emit(DUPLICATE_PROGRESS_EVENT, progress);
+        });
+        Ok(app.state::<duplicates::DuplicateStore>().register(outcome))
+    })
+    .await
+    .map_err(|err| format!("Échec de la recherche de doublons : {err}"))?
+}
+
+#[tauri::command]
+fn cancel_duplicate_search(coordinator: State<'_, DuplicateSearchCoordinator>) {
+    coordinator.0.cancel_active();
+}
+
+#[tauri::command]
+async fn open_duplicate_location(app: AppHandle, file_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app
+            .state::<duplicates::DuplicateStore>()
+            .path_of(&file_id)
+            .ok_or_else(|| "Fichier absent de la dernière recherche.".to_string())?;
+        disk_analyzer::open_analyzed_file_location(&path)
+    })
+    .await
+    .map_err(|err| format!("Échec d'ouverture de l'emplacement : {err}"))?
+}
+
+#[tauri::command]
+async fn trash_duplicate_files(
+    app: AppHandle,
+    file_ids: Vec<String>,
+) -> Result<duplicates::TrashDuplicatesReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<duplicates::DuplicateStore>()
+            .trash(&file_ids, disk_analyzer::trash_analyzed_file)
+    })
+    .await
+    .map_err(|err| format!("Échec d'envoi vers la Corbeille : {err}"))?
+}
+
+#[tauri::command]
 async fn read_temperatures() -> Result<temperatures::TemperaturesReport, String> {
     tauri::async_runtime::spawn_blocking(|| {
         temperatures::build_temperatures_report(
@@ -1532,6 +1588,8 @@ pub fn run() {
         .manage(OrphanStore::default())
         .manage(PackageUpdateStore::default())
         .manage(disk_analyzer::DiskAnalyzerStore::default())
+        .manage(DuplicateSearchCoordinator::default())
+        .manage(duplicates::DuplicateStore::default())
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
@@ -1579,6 +1637,10 @@ pub fn run() {
             cancel_disk_analysis,
             open_analyzed_file_location,
             trash_analyzed_file,
+            find_duplicate_files,
+            cancel_duplicate_search,
+            open_duplicate_location,
+            trash_duplicate_files,
             list_startup_entries,
             toggle_startup_entry,
             open_macos_login_items_settings,
