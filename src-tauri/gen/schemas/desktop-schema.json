@@ -183,6 +183,12 @@
           "markdownDescription": "Enables the add_portable_dir command without any pre-configured scope."
         },
         {
+          "description": "Enables the analyze_disk_space command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-analyze-disk-space",
+          "markdownDescription": "Enables the analyze_disk_space command without any pre-configured scope."
+        },
+        {
           "description": "Enables the archive_game_saves command without any pre-configured scope.",
           "type": "string",
           "const": "allow-archive-game-saves",
@@ -193,6 +199,12 @@
           "type": "string",
           "const": "allow-archive-orphan-leftover",
           "markdownDescription": "Enables the archive_orphan_leftover command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cancel_disk_analysis command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-disk-analysis",
+          "markdownDescription": "Enables the cancel_disk_analysis command without any pre-configured scope."
         },
         {
           "description": "Enables the cancel_item_signature command without any pre-configured scope.",
@@ -321,6 +333,12 @@
           "markdownDescription": "Enables the measure_item_size_full command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_analyzed_file_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-analyzed-file-location",
+          "markdownDescription": "Enables the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_full_disk_access_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-full-disk-access-settings",
@@ -343,6 +361,12 @@
           "type": "string",
           "const": "allow-open-package-upgrade-log",
           "markdownDescription": "Enables the open_package_upgrade_log command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_disk_analyzer_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-disk-analyzer-folder",
+          "markdownDescription": "Enables the pick_disk_analyzer_folder command without any pre-configured scope."
         },
         {
           "description": "Enables the read_temperatures command without any pre-configured scope.",
@@ -405,6 +429,12 @@
           "markdownDescription": "Enables the toggle_mini_window command without any pre-configured scope."
         },
         {
+          "description": "Enables the trash_analyzed_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-trash-analyzed-file",
+          "markdownDescription": "Enables the trash_analyzed_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the trash_orphan_leftover command without any pre-configured scope.",
           "type": "string",
           "const": "allow-trash-orphan-leftover",
@@ -429,6 +459,12 @@
           "markdownDescription": "Denies the add_portable_dir command without any pre-configured scope."
         },
         {
+          "description": "Denies the analyze_disk_space command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-analyze-disk-space",
+          "markdownDescription": "Denies the analyze_disk_space command without any pre-configured scope."
+        },
+        {
           "description": "Denies the archive_game_saves command without any pre-configured scope.",
           "type": "string",
           "const": "deny-archive-game-saves",
@@ -439,6 +475,12 @@
           "type": "string",
           "const": "deny-archive-orphan-leftover",
           "markdownDescription": "Denies the archive_orphan_leftover command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_disk_analysis command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-disk-analysis",
+          "markdownDescription": "Denies the cancel_disk_analysis command without any pre-configured scope."
         },
         {
           "description": "Denies the cancel_item_signature command without any pre-configured scope.",
@@ -567,6 +609,12 @@
           "markdownDescription": "Denies the measure_item_size_full command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_analyzed_file_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-analyzed-file-location",
+          "markdownDescription": "Denies the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_full_disk_access_settings command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-full-disk-access-settings",
@@ -589,6 +637,12 @@
           "type": "string",
           "const": "deny-open-package-upgrade-log",
           "markdownDescription": "Denies the open_package_upgrade_log command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_disk_analyzer_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-disk-analyzer-folder",
+          "markdownDescription": "Denies the pick_disk_analyzer_folder command without any pre-configured scope."
         },
         {
           "description": "Denies the read_temperatures command without any pre-configured scope.",
@@ -649,6 +703,12 @@
           "type": "string",
           "const": "deny-toggle-mini-window",
           "markdownDescription": "Denies the toggle_mini_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the trash_analyzed_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-trash-analyzed-file",
+          "markdownDescription": "Denies the trash_analyzed_file command without any pre-configured scope."
         },
         {
           "description": "Denies the trash_orphan_leftover command without any pre-configured scope.",

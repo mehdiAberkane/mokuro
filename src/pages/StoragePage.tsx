@@ -5,6 +5,7 @@ import {
   FileText,
   FilterX,
   Flame,
+  FolderSearch,
   HardDrive,
   Layers,
   PieChart,
@@ -31,11 +32,13 @@ import {
   CategoryDonutChart,
   DriveStackedBarChart,
 } from "../components/storage/StorageCharts";
+import { DiskAnalyzerSection } from "../components/storage/DiskAnalyzerSection";
 import { isMacPlatform, platformLabels } from "../utils/platform";
 
 interface StoragePageProps {
   items: InstalledItem[];
   drives?: DriveVolumeInfo[];
+  privacyMode?: boolean;
   onSelectItem: (item: InstalledItem) => void;
 }
 
@@ -46,7 +49,13 @@ const DORMANT_THRESHOLD_OPTIONS: Array<{ value: DormantThresholdDays; label: str
   { value: 365, label: "1 an" },
 ];
 
-export function StoragePage({ items, drives = [], onSelectItem }: StoragePageProps) {
+export function StoragePage({
+  items,
+  drives = [],
+  privacyMode = false,
+  onSelectItem,
+}: StoragePageProps) {
+  const [activeTab, setActiveTab] = useState<"apps" | "files">("apps");
   const [driveFilter, setDriveFilter] = useState<"all" | string>("all");
   const [kindFilter, setKindFilter] = useState<"all" | ItemKind>("all");
   const [dormantThresholdDays, setDormantThresholdDays] = useState<DormantThresholdDays>(90);
@@ -61,9 +70,56 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
     [items, driveFilter, kindFilter, dormantThresholdDays],
   );
 
+  const tabsBar = (
+    <div
+      role="tablist"
+      aria-label="Mode d'analyse du stockage"
+      className="inline-flex rounded-xl border border-zinc-800 bg-surface-900/90 p-1"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "apps"}
+        onClick={() => setActiveTab("apps")}
+        className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+          activeTab === "apps"
+            ? "bg-indigo-600 text-white shadow-sm"
+            : "text-zinc-400 hover:text-zinc-200"
+        }`}
+      >
+        <HardDrive className="h-3.5 w-3.5" />
+        Logiciels &amp; jeux
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "files"}
+        onClick={() => setActiveTab("files")}
+        className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+          activeTab === "files"
+            ? "bg-indigo-600 text-white shadow-sm"
+            : "text-zinc-400 hover:text-zinc-200"
+        }`}
+      >
+        <FolderSearch className="h-3.5 w-3.5" />
+        Analyseur de fichiers
+      </button>
+    </div>
+  );
+
+  if (activeTab === "files") {
+    return (
+      <div className="mx-auto max-w-7xl space-y-6">
+        {tabsBar}
+        <DiskAnalyzerSection drives={drives} privacyMode={privacyMode} />
+      </div>
+    );
+  }
+
   if (items.length === 0) {
     return (
-      <div className="mx-auto max-w-7xl">
+      <div className="mx-auto max-w-7xl space-y-6">
+        {tabsBar}
         <EmptyState
           icon={HardDrive}
           title="Analyse du stockage par disque"
@@ -91,6 +147,7 @@ export function StoragePage({ items, drives = [], onSelectItem }: StoragePagePro
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
+      {tabsBar}
       {/* Interactive filter toolbar */}
       <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

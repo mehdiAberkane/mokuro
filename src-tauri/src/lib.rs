@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod browser_clean;
 pub mod cache;
+pub mod disk_analyzer;
 pub mod disk_size;
 pub mod footprint;
 pub mod fs_guard;
@@ -131,6 +132,9 @@ struct FootprintScanCoordinator(ScanCoordinator);
 
 #[derive(Default)]
 struct PackageUpgradeCoordinator(ScanCoordinator);
+
+#[derive(Default)]
+struct DiskAnalyzerCoordinator(ScanCoordinator);
 
 /// État autoritaire côté Rust indexant les éléments découverts par `ItemId` :
 /// les commandes IPC sensibles n'acceptent jamais de chemin ou commande libre du frontend.
@@ -810,6 +814,77 @@ async fn execute_browser_clean(
 }
 
 #[tauri::command]
+async fn pick_disk_analyzer_folder(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_title("Choisir un dossier à analyser")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let path = picked
+            .into_path()
+            .map_err(|_| "Dossier sélectionné invalide.".to_string())?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|err| format!("Échec de la sélection du dossier : {err}"))?
+}
+
+#[tauri::command]
+async fn analyze_disk_space(
+    target: String,
+    coordinator: State<'_, DiskAnalyzerCoordinator>,
+    store: State<'_, disk_analyzer::DiskAnalyzerStore>,
+) -> Result<disk_analyzer::DiskAnalysisReport, String> {
+    let cancel = coordinator.0.start_new_generation();
+    let root = disk_analyzer::resolve_analysis_target(&target)?;
+    let (report, id_pairs) = tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::analyze_directory(&root, &cancel)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'analyse d'espace disque : {err}"))?;
+    store.replace_all(&id_pairs);
+    Ok(report)
+}
+
+#[tauri::command]
+fn cancel_disk_analysis(coordinator: State<'_, DiskAnalyzerCoordinator>) {
+    coordinator.0.cancel_active();
+}
+
+#[tauri::command]
+async fn open_analyzed_file_location(
+    file_id: String,
+    store: State<'_, disk_analyzer::DiskAnalyzerStore>,
+) -> Result<(), String> {
+    let path = store
+        .get(&file_id)
+        .ok_or_else(|| "Fichier introuvable dans la dernière analyse.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || disk_analyzer::open_analyzed_file_location(&path))
+        .await
+        .map_err(|err| format!("Échec d'ouverture de l'emplacement : {err}"))?
+}
+
+#[tauri::command]
+async fn trash_analyzed_file(
+    file_id: String,
+    store: State<'_, disk_analyzer::DiskAnalyzerStore>,
+) -> Result<(), String> {
+    let path = store
+        .get(&file_id)
+        .ok_or_else(|| "Fichier introuvable dans la dernière analyse.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || disk_analyzer::trash_analyzed_file(&path))
+        .await
+        .map_err(|err| format!("Échec d'envoi vers la Corbeille : {err}"))??;
+    store.remove(&file_id);
+    Ok(())
+}
+
+#[tauri::command]
 async fn read_temperatures() -> Result<temperatures::TemperaturesReport, String> {
     tauri::async_runtime::spawn_blocking(|| {
         temperatures::build_temperatures_report(
@@ -1418,9 +1493,11 @@ pub fn run() {
         .manage(OrphanScanCoordinator::default())
         .manage(FootprintScanCoordinator::default())
         .manage(PackageUpgradeCoordinator::default())
+        .manage(DiskAnalyzerCoordinator::default())
         .manage(InventoryStore::default())
         .manage(OrphanStore::default())
         .manage(PackageUpdateStore::default())
+        .manage(disk_analyzer::DiskAnalyzerStore::default())
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
@@ -1462,6 +1539,11 @@ pub fn run() {
             execute_system_clean,
             scan_browser_clean,
             execute_browser_clean,
+            pick_disk_analyzer_folder,
+            analyze_disk_space,
+            cancel_disk_analysis,
+            open_analyzed_file_location,
+            trash_analyzed_file,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,

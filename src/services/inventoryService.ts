@@ -5,6 +5,7 @@ import type {
   AuthenticodeInfo,
   BrowserCleanExecutionReport,
   BrowserCleanReport,
+  DiskAnalysisReport,
   HistorySnapshot,
   HistorySummary,
   IconUpdateBatch,
@@ -168,6 +169,26 @@ export async function executeBrowserClean(
     categoryIds,
     keepCookieDomains,
   });
+}
+
+export async function pickDiskAnalyzerFolder(): Promise<string | null> {
+  return invoke<string | null>("pick_disk_analyzer_folder");
+}
+
+export async function analyzeDiskSpace(target: string): Promise<DiskAnalysisReport> {
+  return invoke<DiskAnalysisReport>("analyze_disk_space", { target });
+}
+
+export async function cancelDiskAnalysis(): Promise<void> {
+  return invoke<void>("cancel_disk_analysis");
+}
+
+export async function openAnalyzedFileLocation(fileId: string): Promise<void> {
+  return invoke<void>("open_analyzed_file_location", { fileId });
+}
+
+export async function trashAnalyzedFile(fileId: string): Promise<void> {
+  return invoke<void>("trash_analyzed_file", { fileId });
 }
 
 export async function readTemperatures(): Promise<TemperaturesReport> {
