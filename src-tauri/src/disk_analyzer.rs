@@ -221,14 +221,10 @@ fn is_forbidden_system_root(path: &Path) -> bool {
     {
         let norm = clean.replace('/', "\\");
         let norm_trimmed = norm.trim_end_matches('\\');
-        if norm_trimmed.ends_with(":\\windows")
+        norm_trimmed.ends_with(":\\windows")
             || norm_trimmed.contains(":\\windows\\")
             || norm_trimmed.ends_with(":\\$recycle.bin")
             || norm_trimmed.ends_with(":\\system volume information")
-        {
-            return true;
-        }
-        false
     }
     #[cfg(not(windows))]
     {
