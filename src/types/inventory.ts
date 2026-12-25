@@ -480,3 +480,42 @@ export interface BrowserCleanExecutionReport {
   totalRemovedCount: number;
   totalSkippedCount: number;
 }
+
+export type FileTypeCategory = "video" | "archive" | "image" | "document" | "audio" | "other";
+
+export interface FileCategoryStat {
+  category: FileTypeCategory;
+  label: string;
+  totalBytes: number;
+  fileCount: number;
+  percent: number;
+}
+
+export interface AnalyzedFileEntry {
+  id: string;
+  name: string;
+  path: string;
+  sizeBytes: number;
+  category: FileTypeCategory;
+  modifiedDate: string | null;
+}
+
+export interface AnalyzedDirEntry {
+  name: string;
+  path: string;
+  totalBytes: number;
+  fileCount: number;
+}
+
+export interface DiskAnalysisReport {
+  rootPath: string;
+  totalBytes: number;
+  totalFiles: number;
+  skippedCount: number;
+  truncated: boolean;
+  cancelled: boolean;
+  durationMs: number;
+  categories: FileCategoryStat[];
+  largestFiles: AnalyzedFileEntry[];
+  largestDirs: AnalyzedDirEntry[];
+}

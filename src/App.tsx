@@ -757,6 +757,7 @@ export default function App() {
           <StoragePage
             items={displayItems}
             drives={drives}
+            privacyMode={privacyMode}
             onSelectItem={handleSelectItem}
           />
         );

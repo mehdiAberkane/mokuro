@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pick-disk-analyzer-folder"
+description = "Enables the pick_disk_analyzer_folder command without any pre-configured scope."
+commands.allow = ["pick_disk_analyzer_folder"]
+
+[[permission]]
+identifier = "deny-pick-disk-analyzer-folder"
+description = "Denies the pick_disk_analyzer_folder command without any pre-configured scope."
+commands.deny = ["pick_disk_analyzer_folder"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analyze-disk-space"
+description = "Enables the analyze_disk_space command without any pre-configured scope."
+commands.allow = ["analyze_disk_space"]
+
+[[permission]]
+identifier = "deny-analyze-disk-space"
+description = "Denies the analyze_disk_space command without any pre-configured scope."
+commands.deny = ["analyze_disk_space"]
