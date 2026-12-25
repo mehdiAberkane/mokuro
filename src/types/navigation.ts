@@ -7,6 +7,7 @@ export type PageId =
   | "evolution"
   | "leftovers"
   | "system-clean"
+  | "startup"
   | "updates"
   | "reinstall"
   | "uninstall"
@@ -67,6 +68,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Nettoyage système",
     title: "Nettoyage système & caches",
     subtitle: "Fichiers temporaires, miniatures, journaux, Corbeille et caches développeur vérifiés avant suppression",
+  },
+  startup: {
+    id: "startup",
+    label: "Démarrage",
+    title: "Programmes au démarrage",
+    subtitle: "Activer ou désactiver les applications lancées au démarrage de façon 100 % réversible",
   },
   updates: {
     id: "updates",
