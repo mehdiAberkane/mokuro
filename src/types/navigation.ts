@@ -1,5 +1,6 @@
 export type PageId =
   | "dashboard"
+  | "health"
   | "programs"
   | "games"
   | "storage"
@@ -26,6 +27,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Tableau de bord",
     title: "Tableau de bord",
     subtitle: "Vue d'ensemble des logiciels, jeux vidéo et stockage de votre PC",
+  },
+  health: {
+    id: "health",
+    label: "Bilan de santé",
+    title: "Bilan de santé",
+    subtitle: "Espace récupérable, mises à jour, démarrage et logiciels à surveiller en une seule vérification",
   },
   programs: {
     id: "programs",

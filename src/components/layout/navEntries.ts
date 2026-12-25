@@ -5,6 +5,7 @@ import {
   FolderSearch,
   Gamepad2,
   HardDrive,
+  HeartPulse,
   History,
   LayoutDashboard,
   ListChecks,
@@ -25,6 +26,7 @@ export interface NavEntry {
 
 export const PRIMARY_NAV: NavEntry[] = [
   { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
+  { id: "health", label: "Bilan de santé", icon: HeartPulse },
   { id: "programs", label: "Logiciels", icon: Package, countKey: "programs" },
   { id: "games", label: "Jeux vidéo", icon: Gamepad2, countKey: "games" },
   { id: "storage", label: "Stockage", icon: HardDrive },
