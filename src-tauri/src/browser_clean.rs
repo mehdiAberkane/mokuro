@@ -219,6 +219,31 @@ pub(crate) fn discover_chromium_profiles(user_data_dir: &Path) -> Vec<PathBuf> {
     profiles
 }
 
+/// Le système refuse la lecture de ce dossier (protection des données de macOS, droits Windows).
+pub(crate) fn is_access_denied(dir: &Path) -> bool {
+    fs::read_dir(dir).is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+/// Navigateur présent mais illisible : gardé dans la liste avec une explication, et seulement
+/// les catégories dont un dossier reste accessible.
+fn mark_unreadable(spec: &mut BrowserSpec) {
+    spec.access_limited = true;
+    spec.access_note = Some(
+        if cfg!(target_os = "macos") {
+            "macOS interdit à Mokuro de lire les données de ce navigateur : l'espace affiché est incomplet. Activez Mokuro dans Réglages Système > Confidentialité et sécurité > Accès complet au disque, puis rouvrez-le."
+        } else {
+            "Le système interdit à Mokuro de lire les données de ce navigateur : l'espace affiché est incomplet."
+        }
+        .to_string(),
+    );
+    spec.categories.retain(|category| {
+        category.entries.iter().any(|entry| match entry {
+            TargetEntry::DirContents(path) => fs::read_dir(path).is_ok(),
+            TargetEntry::File(_) => true,
+        })
+    });
+}
+
 fn build_chromium_spec(
     id: &str,
     name: &str,
@@ -226,11 +251,12 @@ fn build_chromium_spec(
     user_data_dir: &Path,
     extra_cache_dirs: Vec<PathBuf>,
 ) -> Option<BrowserSpec> {
-    if !user_data_dir.is_dir() {
+    let denied = is_access_denied(user_data_dir);
+    if !denied && !user_data_dir.is_dir() {
         return None;
     }
     let profiles = discover_chromium_profiles(user_data_dir);
-    if profiles.is_empty() {
+    if profiles.is_empty() && !denied {
         return None;
     }
 
@@ -316,7 +342,7 @@ fn build_chromium_spec(
         },
     ];
 
-    Some(BrowserSpec {
+    let mut spec = BrowserSpec {
         id: id.to_string(),
         name: name.to_string(),
         process_names,
@@ -324,27 +350,30 @@ fn build_chromium_spec(
         access_note: None,
         profile_count: profiles.len(),
         categories,
-    })
+    };
+    if denied {
+        mark_unreadable(&mut spec);
+    }
+    Some(spec)
 }
 
 fn build_firefox_spec(
     roaming_profiles_dir: &Path,
     local_cache_profiles_dir: Option<&Path>,
 ) -> Option<BrowserSpec> {
-    if !roaming_profiles_dir.is_dir() {
-        return None;
-    }
-    let Ok(entries) = fs::read_dir(roaming_profiles_dir) else {
-        return None;
-    };
+    let denied = is_access_denied(roaming_profiles_dir);
     let mut profiles = Vec::new();
-    for entry in entries.flatten() {
+    for entry in fs::read_dir(roaming_profiles_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let p = entry.path();
         if p.is_dir() {
             profiles.push(p);
         }
     }
-    if profiles.is_empty() {
+    if profiles.is_empty() && !denied {
         return None;
     }
 
@@ -405,7 +434,7 @@ fn build_firefox_spec(
         },
     ];
 
-    Some(BrowserSpec {
+    let mut spec = BrowserSpec {
         id: "firefox".to_string(),
         name: "Mozilla Firefox".to_string(),
         process_names: &["firefox.exe", "firefox"],
@@ -413,7 +442,11 @@ fn build_firefox_spec(
         access_note: None,
         profile_count: profiles.len(),
         categories,
-    })
+    };
+    if denied {
+        mark_unreadable(&mut spec);
+    }
+    Some(spec)
 }
 
 #[cfg(windows)]
@@ -1045,6 +1078,42 @@ mod tests {
         // Profil Default protégé, Profile 1 nettoyé !
         assert!(p1.join("Network").join("Cookies").exists());
         assert!(!p2.join("Network").join("Cookies").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_browser_stays_listed_with_its_readable_cache() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_test_dir("denied");
+        let (data, cache) = (root.join("data"), root.join("cache"));
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("f_0001"), vec![b'a'; 100]).unwrap();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o000)).unwrap();
+        let chrome = build_chromium_spec(
+            "chrome",
+            "Google Chrome",
+            &["x"],
+            &data,
+            vec![cache.clone()],
+        );
+        let firefox = build_firefox_spec(&data, None);
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let specs = [chrome.expect("chrome"), firefox.expect("firefox")];
+        let report = scan_with_specs(&specs, &HashSet::new());
+        assert!(
+            report
+                .browsers
+                .iter()
+                .all(|b| b.access_limited && b.access_note.is_some() && b.profile_count == 0)
+        );
+        assert_eq!(report.browsers[0].categories.len(), 1);
+        assert_eq!(report.browsers[0].total_bytes, 100);
+        assert!(report.browsers[1].categories.is_empty());
+        assert!(build_chromium_spec("chrome", "x", &["x"], &root.join("absent"), vec![]).is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

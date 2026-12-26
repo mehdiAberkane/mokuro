@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -789,12 +788,8 @@ fn scan_browser(
     def: &BrowserDef,
     root: &Path,
 ) -> Option<(ExtensionBrowser, Vec<BrowserExtension>)> {
-    let access_denied = match fs::read_dir(root) {
-        Ok(_) => false,
-        // Dit à l'utilisateur plutôt que de laisser croire que le navigateur est absent.
-        Err(err) if err.kind() == ErrorKind::PermissionDenied => true,
-        Err(_) => return None,
-    };
+    // Dit à l'utilisateur plutôt que de laisser croire que le navigateur est absent.
+    let access_denied = crate::browser_clean::is_access_denied(root);
     let (profiles, extensions) = if access_denied {
         (Vec::new(), Vec::new())
     } else if def.id == FIREFOX {

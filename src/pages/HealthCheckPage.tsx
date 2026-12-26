@@ -42,6 +42,7 @@ import {
   removeOrphans,
   signatureProblem,
   sumBytes,
+  unreadableBrowsers,
   type CleanupItem,
 } from "../utils/healthCheck";
 import { isItemObsolete } from "../utils/inventoryFilter";
@@ -359,6 +360,7 @@ export function HealthCheckPage({
     </Button>
   );
 
+  const unreadable = unreadableBrowsers(browsers);
   const startupEntries = activeStartupEntries(startup?.entries ?? []);
   const cleanupErrors = (["system", "browsers", "orphans"] as const).filter((id) => stepError(id));
   const busy = scanning || cleaning;
@@ -450,6 +452,12 @@ export function HealthCheckPage({
                 {STEPS.find((step) => step.id === id)?.label} : {stepError(id)}
               </p>
             ))}
+            {steps.browsers === "done" && unreadable.length > 0 ? (
+              <p className="text-xs text-amber-200">
+                Données illisibles pour {unreadable.join(", ")} : leur cache n&apos;est pas compté en
+                entier. Le détail est dans « Tout le nettoyage », onglet Navigateurs.
+              </p>
+            ) : null}
             {cleanup.length > 0 ? (
               <ul className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800/80 bg-surface-950/40">
                 {cleanup.map((item) => (

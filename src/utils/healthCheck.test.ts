@@ -6,7 +6,12 @@ import type {
   OrphanScanReport,
   SystemCleanReport,
 } from "../types/inventory";
-import { buildCleanupItems, removeOrphans, signatureProblem } from "./healthCheck";
+import {
+  buildCleanupItems,
+  removeOrphans,
+  signatureProblem,
+  unreadableBrowsers,
+} from "./healthCheck";
 
 const system: SystemCleanReport = {
   categories: ["user_temp", "macos_user_logs", "recycle_bin", "npm_cache"].map((id) => ({
@@ -119,5 +124,18 @@ describe("healthCheck", () => {
     expect(signatureProblem(info({ status: "invalid" }))).toBe("Signature invalide");
     const mac = { distribution: "ad_hoc", teamId: null, notarized: null } as const;
     expect(signatureProblem(info({ mac }))).toBe("Auteur non confirmé par Apple");
+  });
+
+  it("nomme les navigateurs illisibles, pas Safari dont seul l'historique est protégé", () => {
+    const [first, second] = browsers.browsers;
+    const report = {
+      ...browsers,
+      browsers: [
+        { ...first, accessLimited: true, profileCount: 0 },
+        { ...second, accessLimited: true },
+      ],
+    };
+    expect(unreadableBrowsers(report)).toEqual(["Nav 0"]);
+    expect(unreadableBrowsers(null)).toEqual([]);
   });
 });
