@@ -59,10 +59,10 @@ Pour vérifier l'intégrité et la provenance exacte d'un installeur télécharg
 
 ```powershell
 # 1. Vérifier l'empreinte SHA-256 par rapport à SHA256SUMS.txt
-Get-FileHash .\Mokuro_0.7.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mokuro_0.8.0_x64-setup.exe -Algorithm SHA256
 
 # 2. Vérifier l'attestation de provenance GitHub (build reproductible depuis ce dépôt)
-gh attestation verify .\Mokuro_0.7.0_x64-setup.exe --repo mehdiAberkane/mokuro
+gh attestation verify .\Mokuro_0.8.0_x64-setup.exe --repo mehdiAberkane/mokuro
 ```
 
 ## Publier une nouvelle release (Windows et macOS)
