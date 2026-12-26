@@ -464,6 +464,48 @@ export interface BrowserCleanReport {
   scannedAtMs: number;
 }
 
+export type ExtensionSource =
+  | "store"
+  | "outside_store"
+  | "external"
+  | "policy"
+  | "unpacked"
+  | "app"
+  | "unknown";
+
+export interface BrowserExtension {
+  key: string;
+  extensionId: string;
+  name: string;
+  version: string | null;
+  description: string | null;
+  browserId: string;
+  profileId: string;
+  /** `null` : le navigateur ne donne pas l'information. */
+  enabled: boolean | null;
+  source: ExtensionSource;
+  provider: string | null;
+  unsigned: boolean;
+  permissions: string[];
+  allSites: boolean;
+  hosts: string[];
+  hostCount: number;
+  permissionsKnown: boolean;
+}
+
+export interface ExtensionBrowser {
+  id: string;
+  name: string;
+  accessDenied: boolean;
+  profiles: { id: string; name: string }[];
+  extensionsPage: string | null;
+}
+
+export interface BrowserExtensionsReport {
+  browsers: ExtensionBrowser[];
+  extensions: BrowserExtension[];
+}
+
 export interface BrowserCleanCategoryResult {
   id: string;
   label: string;

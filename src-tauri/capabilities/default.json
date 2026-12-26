@@ -39,6 +39,8 @@
     "allow-execute-system-clean",
     "allow-scan-browser-clean",
     "allow-execute-browser-clean",
+    "allow-list-browser-extensions",
+    "allow-open-browser",
     "allow-pick-disk-analyzer-folder",
     "allow-analyze-disk-space",
     "allow-cancel-disk-analysis",

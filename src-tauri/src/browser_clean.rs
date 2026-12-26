@@ -191,7 +191,7 @@ fn is_browser_running(running: &HashSet<String>, process_names: &[&str]) -> bool
         .any(|p| running.contains(&p.to_ascii_lowercase()))
 }
 
-fn discover_chromium_profiles(user_data_dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn discover_chromium_profiles(user_data_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(user_data_dir) else {
         return Vec::new();
     };

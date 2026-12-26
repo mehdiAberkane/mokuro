@@ -75,6 +75,7 @@ import { HealthCheckPage } from "./pages/HealthCheckPage";
 import { UninstallQueuePage } from "./pages/UninstallQueuePage";
 import { SpaceAdvisorPage } from "./pages/SpaceAdvisorPage";
 import { StartupPage } from "./pages/StartupPage";
+import { ExtensionsPage } from "./pages/ExtensionsPage";
 import { SystemCleanPage } from "./pages/SystemCleanPage";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
@@ -790,6 +791,8 @@ export default function App() {
         return <SystemCleanPage privacyMode={privacyMode} />;
       case "startup":
         return <StartupPage privacyMode={privacyMode} />;
+      case "extensions":
+        return <ExtensionsPage privacyMode={privacyMode} />;
       case "updates":
         return (
           <UpdatesPage

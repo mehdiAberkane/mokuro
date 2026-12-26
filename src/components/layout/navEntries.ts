@@ -11,6 +11,7 @@ import {
   ListChecks,
   Package,
   Power,
+  Puzzle,
   Settings,
   Sparkles,
 } from "lucide-react";
@@ -37,6 +38,7 @@ export const PRIMARY_NAV: NavEntry[] = [
   { id: "leftovers", label: "Résidus", icon: FolderSearch },
   { id: "system-clean", label: "Nettoyage système", icon: Eraser },
   { id: "startup", label: "Démarrage", icon: Power },
+  { id: "extensions", label: "Extensions", icon: Puzzle },
   { id: "uninstall", label: "File & journal", icon: ListChecks },
 ];
 
