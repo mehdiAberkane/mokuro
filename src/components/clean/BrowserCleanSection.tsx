@@ -363,7 +363,9 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-white">{browser.name}</h3>
-                  <Badge tone="neutral">{browser.profileCount} profil(s)</Badge>
+                  {browser.profileCount > 0 ? (
+                    <Badge tone="neutral">{browser.profileCount} profil(s)</Badge>
+                  ) : null}
                   {browser.isRunning ? (
                     <Badge tone="amber" className="gap-1">
                       <AlertTriangle className="h-3 w-3" />
@@ -373,7 +375,7 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
                   {browser.accessLimited ? <Badge tone="amber">Accès limité</Badge> : null}
                 </div>
                 <span className="text-sm font-semibold tabular-nums text-zinc-200">
-                  {formatBytes(browser.totalBytes)}
+                  {browser.categories.length > 0 ? formatBytes(browser.totalBytes) : "Taille inconnue"}
                 </span>
               </div>
 
@@ -387,41 +389,43 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
                 <p className="text-xs text-amber-200/90">{browser.accessNote}</p>
               ) : null}
 
-              <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800/80 bg-surface-950/40">
-                {browser.categories.map((cat) => {
-                  const checked = selectedIds.has(cat.id);
-                  const disabled = cat.sizeBytes === 0 && cat.fileCount === 0;
-                  return (
-                    <label
-                      key={cat.id}
-                      className={`flex cursor-pointer items-start gap-3 p-3.5 transition-colors ${
-                        checked ? "bg-indigo-500/10" : "hover:bg-surface-900/50"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={disabled || cleaning}
-                        aria-label={`Sélectionner ${browser.name} — ${cat.label}`}
-                        onChange={() => toggleCategory(cat.id)}
-                        className="mt-1 h-4 w-4 shrink-0 rounded border-zinc-700 bg-surface-900 accent-indigo-500 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                      />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-zinc-100">{cat.label}</span>
-                          <span className="text-xs font-semibold tabular-nums text-zinc-200">
-                            {formatBytes(cat.sizeBytes)}
-                          </span>
+              {browser.categories.length > 0 ? (
+                <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800/80 bg-surface-950/40">
+                  {browser.categories.map((cat) => {
+                    const checked = selectedIds.has(cat.id);
+                    const disabled = cat.sizeBytes === 0 && cat.fileCount === 0;
+                    return (
+                      <label
+                        key={cat.id}
+                        className={`flex cursor-pointer items-start gap-3 p-3.5 transition-colors ${
+                          checked ? "bg-indigo-500/10" : "hover:bg-surface-900/50"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled || cleaning}
+                          aria-label={`Sélectionner ${browser.name} — ${cat.label}`}
+                          onChange={() => toggleCategory(cat.id)}
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-zinc-700 bg-surface-900 accent-indigo-500 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-medium text-zinc-100">{cat.label}</span>
+                            <span className="text-xs font-semibold tabular-nums text-zinc-200">
+                              {formatBytes(cat.sizeBytes)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-400">{cat.description}</p>
+                          {cat.note ? (
+                            <p className="text-[11px] text-zinc-500">{cat.note}</p>
+                          ) : null}
                         </div>
-                        <p className="text-xs text-zinc-400">{cat.description}</p>
-                        {cat.note ? (
-                          <p className="text-[11px] text-zinc-500">{cat.note}</p>
-                        ) : null}
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : null}
             </Card>
           ))}
         </div>

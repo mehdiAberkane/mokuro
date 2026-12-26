@@ -89,6 +89,13 @@ export function buildCleanupItems(
     .sort((a, b) => b.sizeBytes - a.sizeBytes || a.label.localeCompare(b.label, "fr"));
 }
 
+/** Navigateurs dont les profils sont illisibles : leur cache manque, en partie ou en entier. */
+export function unreadableBrowsers(report: BrowserCleanReport | null): string[] {
+  return (report?.browsers ?? [])
+    .filter((browser) => browser.accessLimited && browser.profileCount === 0)
+    .map((browser) => browser.name);
+}
+
 function isSafeOrphan(orphan: OrphanLeftover): boolean {
   return (
     orphan.confidence === "high" &&

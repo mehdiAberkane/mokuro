@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserCleanExecutionReport, BrowserCleanReport } from "../../types/inventory";
+import { clearSessionState } from "../../hooks/useSessionState";
 import { BrowserCleanSection } from "./BrowserCleanSection";
 
 const mocks = vi.hoisted(() => ({
@@ -61,6 +62,7 @@ describe("BrowserCleanSection", () => {
   });
 
   beforeEach(() => {
+    clearSessionState();
     window.localStorage.clear();
     window.sessionStorage.clear();
     mocks.scanBrowserClean.mockReset();
@@ -111,5 +113,28 @@ describe("BrowserCleanSection", () => {
       expect(mocks.executeBrowserClean).toHaveBeenCalledWith(["chrome:cache"], ["github.com"]);
       expect(screen.getByText(/Nettoyage navigateurs terminé/i)).toBeTruthy();
     });
+  });
+
+  it("garde un navigateur illisible dans la liste, avec l'explication", async () => {
+    mocks.scanBrowserClean.mockResolvedValue({
+      ...SAMPLE_REPORT,
+      browsers: [
+        {
+          ...SAMPLE_REPORT.browsers[0],
+          isRunning: false,
+          accessLimited: true,
+          accessNote: "Lecture interdite.",
+          profileCount: 0,
+          totalBytes: 0,
+          categories: [],
+        },
+      ],
+    });
+    render(<BrowserCleanSection privacyMode={false} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /Analyser les navigateurs/ })[0]);
+    expect(await screen.findByText("Lecture interdite.")).toBeTruthy();
+    expect(screen.getByText("Google Chrome")).toBeTruthy();
+    expect(screen.getByText("Taille inconnue")).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /Google Chrome/ })).toBeNull();
   });
 });
