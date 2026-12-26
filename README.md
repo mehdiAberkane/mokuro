@@ -9,6 +9,7 @@ Application de bureau native Windows (**Tauri v2 + React 19 + TypeScript + Tailw
 - **Bilan de santé** : en une seule vérification, l'espace récupérable, les mises à jour, les éléments lancés au démarrage et les logiciels anciens ou non signés. Aucun score, et rien n'est nettoyé sans confirmation.
 - **Analyse du stockage** : emplacement exact d'installation, taille réelle calculée sur disque et répartition par lecteur/catégorie.
 - **Fichiers en double** : recherche des fichiers au contenu strictement identique (SHA-256) dans les dossiers choisis, avec au moins un exemplaire toujours conservé et envoi vers la Corbeille uniquement ; les clones APFS, qui n'occupent pas de place en plus, sont signalés.
+- **Extensions de navigateurs** : inventaire en lecture seule des extensions de Chrome, Edge, Brave, Opera, Firefox et Safari (macOS), avec leur profil, leur origine et leurs autorisations sensibles. Mokuro ne les modifie pas : il ouvre le navigateur, où vous décidez.
 - **Métadonnées & activité** : version, éditeur, date d'installation et suivi de la dernière utilisation.
 - **Actions rapides** : ouverture du dossier d'installation, recherche instantanée, filtres multi-critères et raccourci de désinstallation.
 - **Widget macOS** (bureau et Centre de notifications, macOS 14+) : espace disque libre et nombre d'éléments ; le format moyen ajoute la température de la puce, le grand ajoute les totaux, les mises à jour disponibles et les éléments les plus volumineux.

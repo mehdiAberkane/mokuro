@@ -333,6 +333,12 @@
           "markdownDescription": "Enables the is_mini_window_open command without any pre-configured scope."
         },
         {
+          "description": "Enables the list_browser_extensions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-browser-extensions",
+          "markdownDescription": "Enables the list_browser_extensions command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-scan-history",
@@ -355,6 +361,12 @@
           "type": "string",
           "const": "allow-open-analyzed-file-location",
           "markdownDescription": "Enables the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-browser",
+          "markdownDescription": "Enables the open_browser command without any pre-configured scope."
         },
         {
           "description": "Enables the open_duplicate_location command without any pre-configured scope.",
@@ -651,6 +663,12 @@
           "markdownDescription": "Denies the is_mini_window_open command without any pre-configured scope."
         },
         {
+          "description": "Denies the list_browser_extensions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-browser-extensions",
+          "markdownDescription": "Denies the list_browser_extensions command without any pre-configured scope."
+        },
+        {
           "description": "Denies the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "deny-list-scan-history",
@@ -673,6 +691,12 @@
           "type": "string",
           "const": "deny-open-analyzed-file-location",
           "markdownDescription": "Denies the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-browser",
+          "markdownDescription": "Denies the open_browser command without any pre-configured scope."
         },
         {
           "description": "Denies the open_duplicate_location command without any pre-configured scope.",

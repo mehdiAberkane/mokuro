@@ -9,6 +9,7 @@ export type PageId =
   | "leftovers"
   | "system-clean"
   | "startup"
+  | "extensions"
   | "updates"
   | "reinstall"
   | "uninstall"
@@ -81,6 +82,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Démarrage",
     title: "Programmes au démarrage",
     subtitle: "Activer ou désactiver les applications lancées au démarrage de façon 100 % réversible",
+  },
+  extensions: {
+    id: "extensions",
+    label: "Extensions",
+    title: "Extensions de navigateurs",
+    subtitle: "Ce qui est installé dans vos navigateurs, et ce que chaque extension peut lire ou modifier",
   },
   updates: {
     id: "updates",

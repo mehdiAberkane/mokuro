@@ -5,6 +5,7 @@ import type {
   AuthenticodeInfo,
   BrowserCleanExecutionReport,
   BrowserCleanReport,
+  BrowserExtensionsReport,
   DiskAnalysisReport,
   DuplicateProgress,
   DuplicateReport,
@@ -165,6 +166,14 @@ export async function executeSystemClean(
 
 export async function scanBrowserClean(): Promise<BrowserCleanReport> {
   return invoke<BrowserCleanReport>("scan_browser_clean");
+}
+
+export async function listBrowserExtensions(): Promise<BrowserExtensionsReport> {
+  return invoke<BrowserExtensionsReport>("list_browser_extensions");
+}
+
+export async function openBrowser(browserId: string): Promise<void> {
+  return invoke<void>("open_browser", { browserId });
 }
 
 export async function executeBrowserClean(

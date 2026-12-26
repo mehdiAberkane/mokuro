@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod browser_clean;
+pub mod browser_extensions;
 pub mod cache;
 pub mod disk_analyzer;
 pub mod disk_size;
@@ -820,6 +821,20 @@ async fn execute_browser_clean(
 }
 
 #[tauri::command]
+async fn list_browser_extensions() -> Result<browser_extensions::BrowserExtensionsReport, String> {
+    tauri::async_runtime::spawn_blocking(browser_extensions::list_browser_extensions)
+        .await
+        .map_err(|err| format!("Échec de la lecture des extensions : {err}"))
+}
+
+#[tauri::command]
+async fn open_browser(browser_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || browser_extensions::open_browser(&browser_id))
+        .await
+        .map_err(|err| format!("Impossible d'ouvrir le navigateur : {err}"))?
+}
+
+#[tauri::command]
 async fn pick_disk_analyzer_folder(app: AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1632,6 +1647,8 @@ pub fn run() {
             execute_system_clean,
             scan_browser_clean,
             execute_browser_clean,
+            list_browser_extensions,
+            open_browser,
             pick_disk_analyzer_folder,
             analyze_disk_space,
             cancel_disk_analysis,
