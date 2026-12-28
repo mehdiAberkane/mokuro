@@ -34,6 +34,8 @@ import type {
   PackageDiscoveryReport,
   PackageUpdatesReport,
   PackageUpgradeResult,
+  RegistryAuditReport,
+  RegistryCleanResult,
 } from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -298,4 +300,20 @@ export async function toggleStartupEntry(
 
 export async function openMacosLoginItemsSettings(): Promise<void> {
   return invoke<void>("open_macos_login_items_settings");
+}
+
+export async function scanRegistryAudit(): Promise<RegistryAuditReport> {
+  return invoke<RegistryAuditReport>("scan_registry_audit");
+}
+
+export async function cleanRegistryEntries(ids: string[]): Promise<RegistryCleanResult> {
+  return invoke<RegistryCleanResult>("clean_registry_entries", { ids });
+}
+
+export async function openRegistryBackupsDir(): Promise<void> {
+  return invoke<void>("open_registry_backups_dir");
+}
+
+export async function restoreRegistryBackup(fileName: string): Promise<void> {
+  return invoke<void>("restore_registry_backup", { fileName });
 }

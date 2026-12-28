@@ -649,3 +649,43 @@ export interface StartupToggleResult {
   enabled: boolean;
   message: string;
 }
+
+export type RegistryIssueCategory =
+  | "uninstall_orphan"
+  | "app_paths_orphan"
+  | "mui_cache_orphan";
+
+export interface RegistryAuditEntry {
+  id: string;
+  category: RegistryIssueCategory;
+  categoryLabel: string;
+  hive: string;
+  keyPath: string;
+  valueName: string | null;
+  displayName: string;
+  missingTarget: string;
+  reason: string;
+  requiresAdmin: boolean;
+}
+
+export interface RegistryBackupInfo {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string | null;
+}
+
+export interface RegistryAuditReport {
+  supported: boolean;
+  entries: RegistryAuditEntry[];
+  backupsDir: string;
+  backups: RegistryBackupInfo[];
+  scannedKeys: number;
+  durationMs: number;
+}
+
+export interface RegistryCleanResult {
+  backupPath: string;
+  removedCount: number;
+  errors: string[];
+}

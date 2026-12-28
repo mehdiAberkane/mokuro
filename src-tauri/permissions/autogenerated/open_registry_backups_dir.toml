@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-registry-backups-dir"
+description = "Enables the open_registry_backups_dir command without any pre-configured scope."
+commands.allow = ["open_registry_backups_dir"]
+
+[[permission]]
+identifier = "deny-open-registry-backups-dir"
+description = "Denies the open_registry_backups_dir command without any pre-configured scope."
+commands.deny = ["open_registry_backups_dir"]
