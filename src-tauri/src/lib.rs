@@ -29,6 +29,7 @@ pub mod package_manager;
 pub mod privacy;
 pub mod registry_audit;
 pub mod reinstall_pack;
+pub mod restore_points;
 pub mod saves;
 pub mod scanners;
 pub mod security_updates;
@@ -1634,6 +1635,49 @@ async fn restore_registry_backup(app: AppHandle, file_name: String) -> Result<()
 }
 
 #[tauri::command]
+async fn list_restore_points(
+    store: State<'_, Arc<restore_points::RestorePointStore>>,
+    elevate: Option<bool>,
+) -> Result<restore_points::RestorePointsReport, String> {
+    let store = Arc::clone(&store);
+    let elevate = elevate.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        restore_points::list_restore_points(&store, elevate)
+    })
+    .await
+    .map_err(|err| format!("Échec de lecture des points de restauration : {err}"))?
+}
+
+#[tauri::command]
+async fn create_restore_point(
+    description: String,
+) -> Result<restore_points::RestorePointActionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || restore_points::create_restore_point(&description))
+        .await
+        .map_err(|err| format!("Échec de création du point de restauration : {err}"))?
+}
+
+#[tauri::command]
+async fn delete_restore_point(
+    store: State<'_, Arc<restore_points::RestorePointStore>>,
+    sequence_number: u32,
+) -> Result<restore_points::RestorePointActionResult, String> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        restore_points::delete_restore_point(&store, sequence_number)
+    })
+    .await
+    .map_err(|err| format!("Échec de suppression du point de restauration : {err}"))?
+}
+
+#[tauri::command]
+async fn open_system_protection_settings() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(restore_points::open_system_protection_settings)
+        .await
+        .map_err(|err| format!("Impossible d'ouvrir la Protection du système : {err}"))?
+}
+
+#[tauri::command]
 async fn show_main_window(app: AppHandle) -> Result<(), String> {
     mini_window::show_main_window(&app)
 }
@@ -1669,6 +1713,7 @@ pub fn run() {
         .manage(duplicates::DuplicateStore::default())
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         .manage(Arc::new(registry_audit::RegistryAuditStore::default()))
+        .manage(Arc::new(restore_points::RestorePointStore::default()))
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
@@ -1728,6 +1773,10 @@ pub fn run() {
             clean_registry_entries,
             open_registry_backups_dir,
             restore_registry_backup,
+            list_restore_points,
+            create_restore_point,
+            delete_restore_point,
+            open_system_protection_settings,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,

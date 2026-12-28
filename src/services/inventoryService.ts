@@ -36,6 +36,8 @@ import type {
   PackageUpgradeResult,
   RegistryAuditReport,
   RegistryCleanResult,
+  RestorePointActionResult,
+  RestorePointsReport,
 } from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -316,4 +318,24 @@ export async function openRegistryBackupsDir(): Promise<void> {
 
 export async function restoreRegistryBackup(fileName: string): Promise<void> {
   return invoke<void>("restore_registry_backup", { fileName });
+}
+
+export async function listRestorePoints(elevate = false): Promise<RestorePointsReport> {
+  return invoke<RestorePointsReport>("list_restore_points", { elevate });
+}
+
+export async function createRestorePoint(
+  description: string,
+): Promise<RestorePointActionResult> {
+  return invoke<RestorePointActionResult>("create_restore_point", { description });
+}
+
+export async function deleteRestorePoint(
+  sequenceNumber: number,
+): Promise<RestorePointActionResult> {
+  return invoke<RestorePointActionResult>("delete_restore_point", { sequenceNumber });
+}
+
+export async function openSystemProtectionSettings(): Promise<void> {
+  return invoke<void>("open_system_protection_settings");
 }

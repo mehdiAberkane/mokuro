@@ -689,3 +689,24 @@ export interface RegistryCleanResult {
   removedCount: number;
   errors: string[];
 }
+
+export interface RestorePointEntry {
+  sequenceNumber: number;
+  description: string;
+  restorePointType: string;
+  createdAt: string;
+  locked: boolean;
+  lockedReason: string | null;
+}
+
+export interface RestorePointsReport {
+  supported: boolean;
+  protectionEnabled: boolean;
+  requiresElevation: boolean;
+  entries: RestorePointEntry[];
+  message: string | null;
+}
+
+export interface RestorePointActionResult {
+  message: string;
+}
