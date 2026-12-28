@@ -243,6 +243,18 @@
           "markdownDescription": "Enables the clean_registry_entries command without any pre-configured scope."
         },
         {
+          "description": "Enables the create_restore_point command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-create-restore-point",
+          "markdownDescription": "Enables the create_restore_point command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_restore_point command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-restore-point",
+          "markdownDescription": "Enables the delete_restore_point command without any pre-configured scope."
+        },
+        {
           "description": "Enables the discover_installed_packages command without any pre-configured scope.",
           "type": "string",
           "const": "allow-discover-installed-packages",
@@ -345,6 +357,12 @@
           "markdownDescription": "Enables the list_browser_extensions command without any pre-configured scope."
         },
         {
+          "description": "Enables the list_restore_points command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-restore-points",
+          "markdownDescription": "Enables the list_restore_points command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-scan-history",
@@ -415,6 +433,12 @@
           "type": "string",
           "const": "allow-open-registry-backups-dir",
           "markdownDescription": "Enables the open_registry_backups_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_system_protection_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-system-protection-settings",
+          "markdownDescription": "Enables the open_system_protection_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the pick_disk_analyzer_folder command without any pre-configured scope.",
@@ -597,6 +621,18 @@
           "markdownDescription": "Denies the clean_registry_entries command without any pre-configured scope."
         },
         {
+          "description": "Denies the create_restore_point command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-create-restore-point",
+          "markdownDescription": "Denies the create_restore_point command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_restore_point command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-restore-point",
+          "markdownDescription": "Denies the delete_restore_point command without any pre-configured scope."
+        },
+        {
           "description": "Denies the discover_installed_packages command without any pre-configured scope.",
           "type": "string",
           "const": "deny-discover-installed-packages",
@@ -699,6 +735,12 @@
           "markdownDescription": "Denies the list_browser_extensions command without any pre-configured scope."
         },
         {
+          "description": "Denies the list_restore_points command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-restore-points",
+          "markdownDescription": "Denies the list_restore_points command without any pre-configured scope."
+        },
+        {
           "description": "Denies the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "deny-list-scan-history",
@@ -769,6 +811,12 @@
           "type": "string",
           "const": "deny-open-registry-backups-dir",
           "markdownDescription": "Denies the open_registry_backups_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_system_protection_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-system-protection-settings",
+          "markdownDescription": "Denies the open_system_protection_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the pick_disk_analyzer_folder command without any pre-configured scope.",

@@ -9,6 +9,7 @@ import {
   Folder,
   File as FileIcon,
   Globe,
+  History,
   RefreshCw,
   ShieldAlert,
   Terminal,
@@ -29,6 +30,7 @@ import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { BrowserCleanSection } from "../components/clean/BrowserCleanSection";
 import { RegistryAuditSection } from "../components/clean/RegistryAuditSection";
+import { RestorePointsSection } from "../components/clean/RestorePointsSection";
 import { isMacPlatform } from "../utils/platform";
 
 interface SystemCleanPageProps {
@@ -36,7 +38,9 @@ interface SystemCleanPageProps {
 }
 
 export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
-  const [activeTab, setActiveTab] = useState<"system" | "browsers" | "registry">("system");
+  const [activeTab, setActiveTab] = useState<"system" | "browsers" | "registry" | "restore">(
+    "system",
+  );
   const [report, setReport] = useSessionState<SystemCleanReport | null>(
     "systemClean.report",
     null,
@@ -276,20 +280,36 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
           Navigateurs
         </button>
         {!isMacPlatform() ? (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "registry"}
-            onClick={() => setActiveTab("registry")}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "registry"
-                ? "bg-indigo-600 text-white"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            <Database className="h-3.5 w-3.5" />
-            Registre Windows
-          </button>
+          <>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "registry"}
+              onClick={() => setActiveTab("registry")}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === "registry"
+                  ? "bg-indigo-600 text-white"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              <Database className="h-3.5 w-3.5" />
+              Registre Windows
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "restore"}
+              onClick={() => setActiveTab("restore")}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === "restore"
+                  ? "bg-indigo-600 text-white"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              Points de restauration
+            </button>
+          </>
         ) : null}
       </div>
 
@@ -297,6 +317,8 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
         <BrowserCleanSection privacyMode={privacyMode} />
       ) : activeTab === "registry" ? (
         <RegistryAuditSection privacyMode={privacyMode} />
+      ) : activeTab === "restore" ? (
+        <RestorePointsSection privacyMode={privacyMode} />
       ) : (
         <>
           <Card className="p-5 space-y-4">
