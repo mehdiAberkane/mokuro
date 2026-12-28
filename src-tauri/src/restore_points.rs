@@ -247,7 +247,8 @@ pub fn list_restore_points(
 
     #[cfg(not(windows))]
     {
-        let _ = (store, elevate);
+        let _ = elevate;
+        store.update(&[]);
         Ok(RestorePointsReport {
             supported: false,
             protection_enabled: false,
