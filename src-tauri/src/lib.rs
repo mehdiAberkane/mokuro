@@ -27,6 +27,7 @@ pub mod mini_window;
 pub mod models;
 pub mod package_manager;
 pub mod privacy;
+pub mod registry_audit;
 pub mod reinstall_pack;
 pub mod saves;
 pub mod scanners;
@@ -1572,6 +1573,67 @@ async fn open_macos_login_items_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn scan_registry_audit(
+    app: AppHandle,
+    store: State<'_, Arc<registry_audit::RegistryAuditStore>>,
+) -> Result<registry_audit::RegistryAuditReport, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Dossier de données introuvable : {err}"))?;
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        registry_audit::scan_registry_audit(&store, &app_data_dir)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'audit du Registre : {err}"))
+}
+
+#[tauri::command]
+async fn clean_registry_entries(
+    app: AppHandle,
+    store: State<'_, Arc<registry_audit::RegistryAuditStore>>,
+    ids: Vec<String>,
+) -> Result<registry_audit::RegistryCleanResult, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Dossier de données introuvable : {err}"))?;
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        registry_audit::clean_registry_entries(&store, &app_data_dir, &ids)
+    })
+    .await
+    .map_err(|err| format!("Échec du nettoyage du Registre : {err}"))?
+}
+
+#[tauri::command]
+async fn open_registry_backups_dir(app: AppHandle) -> Result<(), String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Dossier de données introuvable : {err}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        registry_audit::open_registry_backups_dir(&app_data_dir)
+    })
+    .await
+    .map_err(|err| format!("Impossible d'ouvrir le dossier de sauvegardes : {err}"))?
+}
+
+#[tauri::command]
+async fn restore_registry_backup(app: AppHandle, file_name: String) -> Result<(), String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Dossier de données introuvable : {err}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        registry_audit::restore_registry_backup(&app_data_dir, &file_name)
+    })
+    .await
+    .map_err(|err| format!("Impossible de lancer la restauration .reg : {err}"))?
+}
+
+#[tauri::command]
 async fn show_main_window(app: AppHandle) -> Result<(), String> {
     mini_window::show_main_window(&app)
 }
@@ -1606,6 +1668,7 @@ pub fn run() {
         .manage(DuplicateSearchCoordinator::default())
         .manage(duplicates::DuplicateStore::default())
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
+        .manage(Arc::new(registry_audit::RegistryAuditStore::default()))
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
@@ -1661,6 +1724,10 @@ pub fn run() {
             list_startup_entries,
             toggle_startup_entry,
             open_macos_login_items_settings,
+            scan_registry_audit,
+            clean_registry_entries,
+            open_registry_backups_dir,
+            restore_registry_backup,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,

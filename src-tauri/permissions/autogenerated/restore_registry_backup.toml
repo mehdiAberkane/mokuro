@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-registry-backup"
+description = "Enables the restore_registry_backup command without any pre-configured scope."
+commands.allow = ["restore_registry_backup"]
+
+[[permission]]
+identifier = "deny-restore-registry-backup"
+description = "Denies the restore_registry_backup command without any pre-configured scope."
+commands.deny = ["restore_registry_backup"]

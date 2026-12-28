@@ -207,6 +207,12 @@
           "markdownDescription": "Enables the cancel_disk_analysis command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_duplicate_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-duplicate-search",
+          "markdownDescription": "Enables the cancel_duplicate_search command without any pre-configured scope."
+        },
+        {
           "description": "Enables the cancel_item_signature command without any pre-configured scope.",
           "type": "string",
           "const": "allow-cancel-item-signature",
@@ -229,6 +235,12 @@
           "type": "string",
           "const": "allow-check-package-updates",
           "markdownDescription": "Enables the check_package_updates command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clean_registry_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clean-registry-entries",
+          "markdownDescription": "Enables the clean_registry_entries command without any pre-configured scope."
         },
         {
           "description": "Enables the discover_installed_packages command without any pre-configured scope.",
@@ -259,6 +271,12 @@
           "type": "string",
           "const": "allow-export-anonymized-inventory",
           "markdownDescription": "Enables the export_anonymized_inventory command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the find_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-find-duplicate-files",
+          "markdownDescription": "Enables the find_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Enables the get_app_info command without any pre-configured scope.",
@@ -321,6 +339,12 @@
           "markdownDescription": "Enables the is_mini_window_open command without any pre-configured scope."
         },
         {
+          "description": "Enables the list_browser_extensions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-browser-extensions",
+          "markdownDescription": "Enables the list_browser_extensions command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-scan-history",
@@ -343,6 +367,18 @@
           "type": "string",
           "const": "allow-open-analyzed-file-location",
           "markdownDescription": "Enables the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-browser",
+          "markdownDescription": "Enables the open_browser command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_duplicate_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-duplicate-location",
+          "markdownDescription": "Enables the open_duplicate_location command without any pre-configured scope."
         },
         {
           "description": "Enables the open_full_disk_access_settings command without any pre-configured scope.",
@@ -375,6 +411,12 @@
           "markdownDescription": "Enables the open_package_upgrade_log command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_registry_backups_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-registry-backups-dir",
+          "markdownDescription": "Enables the open_registry_backups_dir command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pick_disk_analyzer_folder command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pick-disk-analyzer-folder",
@@ -399,6 +441,12 @@
           "markdownDescription": "Enables the restore_game_saves command without any pre-configured scope."
         },
         {
+          "description": "Enables the restore_registry_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore-registry-backup",
+          "markdownDescription": "Enables the restore_registry_backup command without any pre-configured scope."
+        },
+        {
           "description": "Enables the scan_browser_clean command without any pre-configured scope.",
           "type": "string",
           "const": "allow-scan-browser-clean",
@@ -415,6 +463,12 @@
           "type": "string",
           "const": "allow-scan-orphan-leftovers",
           "markdownDescription": "Enables the scan_orphan_leftovers command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the scan_registry_audit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-registry-audit",
+          "markdownDescription": "Enables the scan_registry_audit command without any pre-configured scope."
         },
         {
           "description": "Enables the scan_system_clean command without any pre-configured scope.",
@@ -451,6 +505,12 @@
           "type": "string",
           "const": "allow-trash-analyzed-file",
           "markdownDescription": "Enables the trash_analyzed_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the trash_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-trash-duplicate-files",
+          "markdownDescription": "Enables the trash_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Enables the trash_orphan_leftover command without any pre-configured scope.",
@@ -501,6 +561,12 @@
           "markdownDescription": "Denies the cancel_disk_analysis command without any pre-configured scope."
         },
         {
+          "description": "Denies the cancel_duplicate_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-duplicate-search",
+          "markdownDescription": "Denies the cancel_duplicate_search command without any pre-configured scope."
+        },
+        {
           "description": "Denies the cancel_item_signature command without any pre-configured scope.",
           "type": "string",
           "const": "deny-cancel-item-signature",
@@ -523,6 +589,12 @@
           "type": "string",
           "const": "deny-check-package-updates",
           "markdownDescription": "Denies the check_package_updates command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clean_registry_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clean-registry-entries",
+          "markdownDescription": "Denies the clean_registry_entries command without any pre-configured scope."
         },
         {
           "description": "Denies the discover_installed_packages command without any pre-configured scope.",
@@ -553,6 +625,12 @@
           "type": "string",
           "const": "deny-export-anonymized-inventory",
           "markdownDescription": "Denies the export_anonymized_inventory command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the find_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-find-duplicate-files",
+          "markdownDescription": "Denies the find_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Denies the get_app_info command without any pre-configured scope.",
@@ -615,6 +693,12 @@
           "markdownDescription": "Denies the is_mini_window_open command without any pre-configured scope."
         },
         {
+          "description": "Denies the list_browser_extensions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-browser-extensions",
+          "markdownDescription": "Denies the list_browser_extensions command without any pre-configured scope."
+        },
+        {
           "description": "Denies the list_scan_history command without any pre-configured scope.",
           "type": "string",
           "const": "deny-list-scan-history",
@@ -637,6 +721,18 @@
           "type": "string",
           "const": "deny-open-analyzed-file-location",
           "markdownDescription": "Denies the open_analyzed_file_location command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-browser",
+          "markdownDescription": "Denies the open_browser command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_duplicate_location command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-duplicate-location",
+          "markdownDescription": "Denies the open_duplicate_location command without any pre-configured scope."
         },
         {
           "description": "Denies the open_full_disk_access_settings command without any pre-configured scope.",
@@ -669,6 +765,12 @@
           "markdownDescription": "Denies the open_package_upgrade_log command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_registry_backups_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-registry-backups-dir",
+          "markdownDescription": "Denies the open_registry_backups_dir command without any pre-configured scope."
+        },
+        {
           "description": "Denies the pick_disk_analyzer_folder command without any pre-configured scope.",
           "type": "string",
           "const": "deny-pick-disk-analyzer-folder",
@@ -693,6 +795,12 @@
           "markdownDescription": "Denies the restore_game_saves command without any pre-configured scope."
         },
         {
+          "description": "Denies the restore_registry_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore-registry-backup",
+          "markdownDescription": "Denies the restore_registry_backup command without any pre-configured scope."
+        },
+        {
           "description": "Denies the scan_browser_clean command without any pre-configured scope.",
           "type": "string",
           "const": "deny-scan-browser-clean",
@@ -709,6 +817,12 @@
           "type": "string",
           "const": "deny-scan-orphan-leftovers",
           "markdownDescription": "Denies the scan_orphan_leftovers command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_registry_audit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-registry-audit",
+          "markdownDescription": "Denies the scan_registry_audit command without any pre-configured scope."
         },
         {
           "description": "Denies the scan_system_clean command without any pre-configured scope.",
@@ -745,6 +859,12 @@
           "type": "string",
           "const": "deny-trash-analyzed-file",
           "markdownDescription": "Denies the trash_analyzed_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the trash_duplicate_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-trash-duplicate-files",
+          "markdownDescription": "Denies the trash_duplicate_files command without any pre-configured scope."
         },
         {
           "description": "Denies the trash_orphan_leftover command without any pre-configured scope.",
