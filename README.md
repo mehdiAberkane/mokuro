@@ -12,13 +12,13 @@ Application de bureau native Windows (**Tauri v2 + React 19 + TypeScript + Tailw
 - **Extensions de navigateurs** : inventaire en lecture seule des extensions de Chrome, Edge, Brave, Opera, Firefox et Safari (macOS), avec leur profil, leur origine et leurs autorisations sensibles. Mokuro ne les modifie pas : il ouvre le navigateur, où vous décidez.
 - **Métadonnées & activité** : version, éditeur, date d'installation et suivi de la dernière utilisation.
 - **Actions rapides** : ouverture du dossier d'installation, recherche instantanée, filtres multi-critères et raccourci de désinstallation.
-- **Widget macOS** (bureau et Centre de notifications, macOS 14+) : espace disque libre et nombre d'éléments ; le format moyen ajoute la température de la puce, le grand ajoute les totaux, les mises à jour disponibles et les éléments les plus volumineux.
+- **Widget macOS** (bureau et Centre de notifications, macOS 14+) : espace disque libre et nombre d'éléments ; le format moyen ajoute la température de la puce et la mémoire utilisée, le grand ajoute les totaux, les mises à jour disponibles et les éléments les plus volumineux.
 
 ## Architecture
 
 - **`src/`** : Interface frontend React 19 + TypeScript + Vite + Tailwind CSS v4.
 - **`src-tauri/`** : Backend natif Rust (Tauri v2) pour la lecture système Windows, le parsing des manifests de jeux et l'analyse disque.
-- **`macos-widget/`** : extension WidgetKit en Swift, compilée sans projet Xcode par `macos-widget/build.sh` (outils en ligne de commande suffisants) et copiée dans `Mokuro.app/Contents/PlugIns` lors de `tauri build`. Elle lit en direct l'espace disque et la température de la puce ; son seul accès hors de son bac à sable est `~/Library/Application Support/com.mokuro.app/widget/summary.json`, que Mokuro écrit à la fin de chaque scan (sans chemin, et sans nom en mode confidentialité).
+- **`macos-widget/`** : extension WidgetKit en Swift, compilée sans projet Xcode par `macos-widget/build.sh` (outils en ligne de commande suffisants) et copiée dans `Mokuro.app/Contents/PlugIns` lors de `tauri build`. Elle lit en direct l'espace disque, la température de la puce et la mémoire utilisée ; son seul accès hors de son bac à sable est `~/Library/Application Support/com.mokuro.app/widget/summary.json`, que Mokuro écrit à la fin de chaque scan (sans chemin, et sans nom en mode confidentialité).
 
 ## Démarrage rapide
 

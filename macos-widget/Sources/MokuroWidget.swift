@@ -3,7 +3,7 @@
 // L'application écrit un résumé de son dernier scan dans
 // ~/Library/Application Support/com.mokuro.app/widget/summary.json ; le widget, isolé par le bac à
 // sable, ne lit que ce dossier (exception en lecture seule déclarée dans MokuroWidget.entitlements).
-// L'espace disque et la température de la puce sont lus en direct par le widget.
+// L'espace disque, la température de la puce et la mémoire sont lus en direct par le widget.
 import SwiftUI
 import WidgetKit
 
@@ -81,19 +81,20 @@ struct MokuroEntry: TimelineEntry {
   let date: Date
   let summary: WidgetSummary?
   let disk: DiskSpace?
-  /// Lue seulement pour le widget moyen, le seul à l'afficher.
+  /// Lues seulement pour le widget moyen, le seul à les afficher.
   let chipCelsius: Double?
+  let memory: MemoryUsage?
 }
 
 struct MokuroProvider: TimelineProvider {
   static let refreshInterval: TimeInterval = 30 * 60
-  /// Une température vieillit vite, mais macOS limite les actualisations à quelques dizaines par jour.
-  static let temperatureRefreshInterval: TimeInterval = 20 * 60
+  /// Température et mémoire vieillissent vite, mais macOS limite les actualisations à quelques dizaines par jour.
+  static let liveRefreshInterval: TimeInterval = 20 * 60
 
   func placeholder(in context: Context) -> MokuroEntry {
     MokuroEntry(
       date: .now, summary: .sample, disk: DiskSpace(totalBytes: 1_000_000_000_000, freeBytes: 420_000_000_000),
-      chipCelsius: 46)
+      chipCelsius: 46, memory: MemoryUsage(usedBytes: 11 << 30, totalBytes: 16 << 30))
   }
 
   func getSnapshot(in context: Context, completion: @escaping (MokuroEntry) -> Void) {
@@ -107,14 +108,16 @@ struct MokuroProvider: TimelineProvider {
   func getTimeline(in context: Context, completion: @escaping (Timeline<MokuroEntry>) -> Void) {
     let entry = currentEntry(in: context)
     let interval =
-      context.family == .systemMedium ? Self.temperatureRefreshInterval : Self.refreshInterval
+      context.family == .systemMedium ? Self.liveRefreshInterval : Self.refreshInterval
     completion(Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(interval))))
   }
 
   private func currentEntry(in context: Context) -> MokuroEntry {
-    MokuroEntry(
+    let isMedium = context.family == .systemMedium
+    return MokuroEntry(
       date: .now, summary: SummaryStore.load(), disk: SummaryStore.diskSpace(),
-      chipCelsius: context.family == .systemMedium ? ChipTemperature.hottest() : nil)
+      chipCelsius: isMedium ? ChipTemperature.hottest() : nil,
+      memory: isMedium ? MemoryUsage.current() : nil)
   }
 }
 
@@ -140,6 +143,11 @@ extension WidgetSummary {
 
 func formatBytes<T: BinaryInteger>(_ bytes: T) -> String {
   ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+}
+
+/// La mémoire se compte en puissances de 1024 : un Mac de 16 Go affiche « 16 Go ».
+func formatMemory(_ bytes: UInt64) -> String {
+  ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .memory)
 }
 
 struct DiskGauge: View {
@@ -244,7 +252,6 @@ struct LargestList: View {
 
 struct TemperatureView: View {
   let celsius: Double?
-  let measuredAt: Date
 
   private var status: (label: String, color: Color) {
     switch celsius.map(ChipTemperature.level) {
@@ -255,28 +262,56 @@ struct TemperatureView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: 2) {
       Label("Puce", systemImage: "thermometer.medium")
         .font(.caption)
         .foregroundStyle(.secondary)
       if let celsius {
-        Text("\(Int(celsius.rounded())) °C")
-          .font(.title2.weight(.semibold))
-          .monospacedDigit()
-        Text(status.label).font(.caption.weight(.medium)).foregroundStyle(status.color)
-        // Le widget n'est pas en temps réel : l'heure de la mesure évite de le croire.
-        Text("à \(measuredAt.formatted(date: .omitted, time: .shortened))")
-          .font(.caption2)
-          .foregroundStyle(.tertiary)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text("\(Int(celsius.rounded())) °C")
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+          Text(status.label).font(.caption.weight(.medium)).foregroundStyle(status.color)
+        }
       } else {
-        Text("Température indisponible").font(.caption).foregroundStyle(.secondary)
+        Text("Indisponible").font(.caption).foregroundStyle(.secondary)
       }
     }
     .lineLimit(1)
   }
 }
 
-/// Le contenu du petit widget, plus la température de la puce.
+struct MemoryView: View {
+  let memory: MemoryUsage?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Label("Mémoire utilisée", systemImage: "memorychip")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      if let memory {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+          Text(formatMemory(memory.usedBytes))
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+          Text("sur \(formatMemory(memory.totalBytes))")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .minimumScaleFactor(0.7)
+        // Pas de rouge : une mémoire presque pleine est normale sur un Mac.
+        Gauge(value: memory.usedFraction) { EmptyView() }
+          .gaugeStyle(.accessoryLinearCapacity)
+          .tint(.accentColor)
+      } else {
+        Text("Indisponible").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .lineLimit(1)
+  }
+}
+
+/// Le contenu du petit widget, plus la température de la puce et la mémoire utilisée.
 struct MediumView: View {
   let entry: MokuroEntry
 
@@ -284,8 +319,18 @@ struct MediumView: View {
     HStack(spacing: 16) {
       SmallView(entry: entry).frame(maxWidth: .infinity, alignment: .leading)
       Divider()
-      TemperatureView(celsius: entry.chipCelsius, measuredAt: entry.date)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      VStack(alignment: .leading, spacing: 0) {
+        TemperatureView(celsius: entry.chipCelsius)
+        Spacer(minLength: 4)
+        MemoryView(memory: entry.memory)
+        Spacer(minLength: 4)
+        // Le widget n'est pas en temps réel : l'heure des mesures évite de le croire.
+        Text("Mesuré à \(entry.date.formatted(date: .omitted, time: .shortened))")
+          .font(.caption2)
+          .foregroundStyle(.tertiary)
+          .lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 }
@@ -344,7 +389,7 @@ struct MokuroSummaryWidget: Widget {
         .containerBackground(.fill.tertiary, for: .widget)
     }
     .configurationDisplayName("Mokuro")
-    .description("Espace disque, température de la puce, applications et jeux installés.")
+    .description("Espace disque, température de la puce, mémoire utilisée, applications et jeux installés.")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
   }
 }
