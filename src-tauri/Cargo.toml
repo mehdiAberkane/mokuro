@@ -24,14 +24,14 @@ serde_json = "1"
 sha2 = "0.11"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
-sysinfo = { version = "0.40", default-features = false, features = ["component"] }
+sysinfo = { version = "0.40", default-features = false, features = ["component", "system"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "NSBitmapImageRep", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSMetadata", "NSMetadataAttributes", "NSString", "NSURL", "NSValue"] }
 plist = "1"
-sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

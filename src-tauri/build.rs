@@ -53,6 +53,7 @@ fn main() {
         "create_restore_point",
         "delete_restore_point",
         "open_system_protection_settings",
+        "read_system_activity",
         "read_temperatures",
         "discover_installed_packages",
         "list_scan_history",

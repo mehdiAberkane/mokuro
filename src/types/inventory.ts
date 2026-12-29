@@ -710,3 +710,23 @@ export interface RestorePointsReport {
 export interface RestorePointActionResult {
   message: string;
 }
+
+export interface TopAppUsage {
+  name: string;
+  memoryBytes: number;
+  cpuPercent: number | null;
+  processCount: number;
+}
+
+export interface SystemActivitySnapshot {
+  ramUsedBytes: number | null;
+  ramTotalBytes: number | null;
+  ramPercent: number | null;
+  cpuPercent: number | null;
+  swapUsedBytes: number | null;
+  swapTotalBytes: number | null;
+  topRam: TopAppUsage[];
+  topCpu: TopAppUsage[];
+  cpuReady: boolean;
+  sampledAtMs: number;
+}

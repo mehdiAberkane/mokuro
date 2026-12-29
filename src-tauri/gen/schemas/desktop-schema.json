@@ -447,6 +447,12 @@
           "markdownDescription": "Enables the pick_disk_analyzer_folder command without any pre-configured scope."
         },
         {
+          "description": "Enables the read_system_activity command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-system-activity",
+          "markdownDescription": "Enables the read_system_activity command without any pre-configured scope."
+        },
+        {
           "description": "Enables the read_temperatures command without any pre-configured scope.",
           "type": "string",
           "const": "allow-read-temperatures",
@@ -823,6 +829,12 @@
           "type": "string",
           "const": "deny-pick-disk-analyzer-folder",
           "markdownDescription": "Denies the pick_disk_analyzer_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_system_activity command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-system-activity",
+          "markdownDescription": "Denies the read_system_activity command without any pre-configured scope."
         },
         {
           "description": "Denies the read_temperatures command without any pre-configured scope.",
