@@ -36,6 +36,7 @@ pub mod security_updates;
 pub mod settings;
 pub mod startup;
 pub mod startup_manager;
+pub mod system_activity;
 pub mod system_clean;
 pub mod temperatures;
 pub mod usage;
@@ -1678,6 +1679,16 @@ async fn open_system_protection_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn read_system_activity(
+    monitor: State<'_, Arc<system_activity::SystemActivityMonitor>>,
+) -> Result<system_activity::SystemActivitySnapshot, String> {
+    let monitor = Arc::clone(&monitor);
+    tauri::async_runtime::spawn_blocking(move || system_activity::read_system_activity(&monitor))
+        .await
+        .map_err(|err| format!("Échec de lecture de l'activité système : {err}"))?
+}
+
+#[tauri::command]
 async fn show_main_window(app: AppHandle) -> Result<(), String> {
     mini_window::show_main_window(&app)
 }
@@ -1714,6 +1725,7 @@ pub fn run() {
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         .manage(Arc::new(registry_audit::RegistryAuditStore::default()))
         .manage(Arc::new(restore_points::RestorePointStore::default()))
+        .manage(Arc::new(system_activity::SystemActivityMonitor::default()))
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
@@ -1777,6 +1789,7 @@ pub fn run() {
             create_restore_point,
             delete_restore_point,
             open_system_protection_settings,
+            read_system_activity,
             read_temperatures,
             discover_installed_packages,
             get_cached_inventory,

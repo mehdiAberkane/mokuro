@@ -17,6 +17,7 @@ import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { InventoryExplorer } from "../components/inventory/InventoryExplorer";
 import { ItemIcon } from "../components/inventory/ItemIcon";
+import { ActivityCard } from "../components/dashboard/ActivityCard";
 import { TemperaturesCard } from "../components/dashboard/TemperaturesCard";
 import { platformLabels } from "../utils/platform";
 
@@ -249,7 +250,8 @@ export function DashboardPage({
         </section>
       ) : null}
 
-      {/* Hardware temperatures (Windows NVMe/NVML + macOS IOKit) */}
+      {/* Live PC activity (RAM, CPU, swap, top apps) & hardware temperatures */}
+      <ActivityCard />
       <TemperaturesCard />
 
       {/* Full unified explorer */}

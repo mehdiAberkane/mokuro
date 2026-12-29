@@ -26,6 +26,7 @@ import type {
   SizeUpdateBatch,
   StartupManagerReport,
   StartupToggleResult,
+  SystemActivitySnapshot,
   SystemCleanExecutionReport,
   SystemCleanReport,
   TemperaturesReport,
@@ -338,4 +339,8 @@ export async function deleteRestorePoint(
 
 export async function openSystemProtectionSettings(): Promise<void> {
   return invoke<void>("open_system_protection_settings");
+}
+
+export async function readSystemActivity(): Promise<SystemActivitySnapshot> {
+  return invoke<SystemActivitySnapshot>("read_system_activity");
 }

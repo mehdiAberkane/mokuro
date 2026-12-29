@@ -61,6 +61,7 @@
     "allow-create-restore-point",
     "allow-delete-restore-point",
     "allow-open-system-protection-settings",
+    "allow-read-system-activity",
     "allow-read-temperatures",
     "allow-discover-installed-packages",
     "allow-list-scan-history",
