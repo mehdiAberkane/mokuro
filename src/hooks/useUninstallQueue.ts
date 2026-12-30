@@ -6,6 +6,7 @@ import {
   listenUninstallFinished,
 } from "../services/inventoryService";
 import {
+  UNINSTALL_JOURNAL_UPDATED_EVENT,
   appendUninstallJournalEntry,
   clearUninstallJournal,
   loadUninstallJournal,
@@ -79,6 +80,12 @@ export function useUninstallQueue({
   const [lastRunSummary, setLastRunSummary] =
     useState<UninstallQueueController["lastRunSummary"]>(null);
   const [journal, setJournal] = useState<UninstallJournalEntry[]>(() => loadUninstallJournal());
+
+  useEffect(() => {
+    const sync = () => setJournal(loadUninstallJournal());
+    window.addEventListener(UNINSTALL_JOURNAL_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(UNINSTALL_JOURNAL_UPDATED_EVENT, sync);
+  }, []);
 
   const entriesRef = useRef<UninstallQueueEntry[]>(entries);
   entriesRef.current = entries;

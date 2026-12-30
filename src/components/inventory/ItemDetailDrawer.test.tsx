@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { InstalledItem } from "../../types/inventory";
 import { ItemDetailDrawer } from "./ItemDetailDrawer";
+import { loadUninstallJournal } from "../../utils/uninstallJournal";
 
 const mockOpenItemLocation = vi.fn();
 const mockInspectItemUninstall = vi.fn();
@@ -457,5 +458,10 @@ describe("ItemDetailDrawer secure quick actions", () => {
     );
 
     expect(order).toEqual(["started", "execute", "completed"]);
+    const entries = loadUninstallJournal();
+    expect(entries.length).toBeGreaterThanOrEqual(1);
+    expect(entries[0].origin).toBe("single");
+    expect(entries[0].itemId).toBe(storeItem.id);
+    expect(entries[0].status).toBe("done");
   });
 });
