@@ -5,6 +5,7 @@ pub mod browser_extensions;
 pub mod cache;
 pub mod disk_analyzer;
 pub mod disk_size;
+pub mod drivers;
 pub mod duplicates;
 pub mod footprint;
 pub mod fs_guard;
@@ -787,6 +788,27 @@ async fn open_package_upgrade_log(log_path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || security_updates::open_winget_log_file(&log_path))
         .await
         .map_err(|err| format!("Échec d'ouverture du journal : {err}"))?
+}
+
+#[tauri::command]
+async fn list_installed_drivers() -> Result<drivers::DriversInventoryReport, String> {
+    tauri::async_runtime::spawn_blocking(drivers::list_installed_drivers)
+        .await
+        .map_err(|err| format!("Échec de la lecture des pilotes installés : {err}"))
+}
+
+#[tauri::command]
+async fn check_driver_updates() -> Result<drivers::DriverUpdatesReport, String> {
+    tauri::async_runtime::spawn_blocking(drivers::check_driver_updates)
+        .await
+        .map_err(|err| format!("Échec de la recherche Windows Update : {err}"))
+}
+
+#[tauri::command]
+async fn open_windows_update_optional() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(drivers::open_windows_update_optional)
+        .await
+        .map_err(|err| format!("Impossible d'ouvrir Windows Update : {err}"))?
 }
 
 #[tauri::command]
@@ -1785,6 +1807,9 @@ pub fn run() {
             upgrade_package,
             cancel_package_upgrade,
             open_package_upgrade_log,
+            list_installed_drivers,
+            check_driver_updates,
+            open_windows_update_optional,
             scan_system_clean,
             execute_system_clean,
             scan_browser_clean,

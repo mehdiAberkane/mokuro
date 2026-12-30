@@ -9,6 +9,8 @@ import type {
   BrowserExtensionsReport,
   CloseBrowserResult,
   DiskAnalysisReport,
+  DriversInventoryReport,
+  DriverUpdatesReport,
   DuplicateProgress,
   DuplicateReport,
   DuplicateSearchOptions,
@@ -159,6 +161,18 @@ export async function cancelPackageUpgrade(): Promise<void> {
 
 export async function openPackageUpgradeLog(logPath: string): Promise<void> {
   return invoke<void>("open_package_upgrade_log", { logPath });
+}
+
+export async function listInstalledDrivers(): Promise<DriversInventoryReport> {
+  return invoke<DriversInventoryReport>("list_installed_drivers");
+}
+
+export async function checkDriverUpdates(): Promise<DriverUpdatesReport> {
+  return invoke<DriverUpdatesReport>("check_driver_updates");
+}
+
+export async function openWindowsUpdateOptional(): Promise<void> {
+  return invoke<void>("open_windows_update_optional");
 }
 
 export async function scanSystemClean(): Promise<SystemCleanReport> {

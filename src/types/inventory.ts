@@ -38,6 +38,43 @@ export interface AutostartStatus {
   note: string | null;
 }
 
+export interface InstalledDriver {
+  deviceName: string;
+  deviceClass: string;
+  manufacturer: string;
+  driverVersion: string;
+  driverDate: string | null;
+  isSigned: boolean;
+  signer: string | null;
+}
+
+export interface DriverUpdateCandidate {
+  updateId: string;
+  title: string;
+  driverClass: string;
+  driverManufacturer: string;
+  driverModel: string;
+  driverVerDate: string | null;
+  isMandatory: boolean;
+  maxDownloadBytes: number;
+}
+
+export interface DriversInventoryReport {
+  supported: boolean;
+  drivers: InstalledDriver[];
+  totalCount: number;
+  unsignedCount: number;
+  scannedAtMs: number;
+  error: string | null;
+}
+
+export interface DriverUpdatesReport {
+  supported: boolean;
+  updates: DriverUpdateCandidate[];
+  checkedAtMs: number;
+  error: string | null;
+}
+
 export interface UninstallPlan {
   executable: string;
   args: string[];
