@@ -25,6 +25,7 @@ import {
   cancelItemSignature,
   cancelOrphanScan,
   checkPackageUpdates,
+  closeBrowser,
   executeBrowserClean,
   executeSystemClean,
   listStartupEntries,
@@ -170,7 +171,29 @@ export function HealthCheckPage({
     null,
   );
   const [confirming, setConfirming] = useState(false);
+  const [confirmCloseBrowserId, setConfirmCloseBrowserId] = useState<string | null>(null);
+  const [closingBrowserId, setClosingBrowserId] = useState<string | null>(null);
+  const [browserCloseError, setBrowserCloseError] = useState<string | null>(null);
   const signatureRun = useRef<{ stopped: boolean; active: Set<string> } | null>(null);
+
+  const handleCloseBrowserFromHealth = async (browserId: string) => {
+    setClosingBrowserId(browserId);
+    setConfirmCloseBrowserId(null);
+    setBrowserCloseError(null);
+    try {
+      const res = await closeBrowser(browserId);
+      await runStep("browsers", async () => setBrowsers(await scanBrowserClean()));
+      if (!res.closed) {
+        setBrowserCloseError(
+          `${res.browserName} semble toujours actif. Fermez-le manuellement puis relancez le bilan.`,
+        );
+      }
+    } catch (err) {
+      setBrowserCloseError(safe(errorText(err)));
+    } finally {
+      setClosingBrowserId(null);
+    }
+  };
 
   const safe = (text: string) => (privacyMode ? anonymizePathText(text) : text);
   const stepError = (id: StepId) => {
@@ -447,6 +470,9 @@ export function HealthCheckPage({
             }
             action={goTo("system-clean", "Tout le nettoyage")}
           >
+            {browserCloseError ? (
+              <p className="text-xs text-rose-200">{browserCloseError}</p>
+            ) : null}
             {cleanupErrors.map((id) => (
               <p key={id} className="text-xs text-amber-200">
                 {STEPS.find((step) => step.id === id)?.label} : {stepError(id)}
@@ -498,7 +524,57 @@ export function HealthCheckPage({
                           </ul>
                         </details>
                       ) : null}
-                      {item.blocked ? <p className="text-amber-200">{item.blocked}</p> : null}
+                      {item.blocked ? (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-amber-200">{item.blocked}</p>
+                            {item.browserId &&
+                            item.browserName &&
+                            confirmCloseBrowserId !== item.browserId ? (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={busy || closingBrowserId !== null}
+                                onClick={() => setConfirmCloseBrowserId(item.browserId ?? null)}
+                              >
+                                <Power className="h-3.5 w-3.5" />
+                                <span>
+                                  {closingBrowserId === item.browserId
+                                    ? "Fermeture…"
+                                    : `Fermer ${item.browserName}`}
+                                </span>
+                              </Button>
+                            ) : null}
+                          </div>
+                          {item.browserId &&
+                          item.browserName &&
+                          confirmCloseBrowserId === item.browserId ? (
+                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-amber-100">
+                              <span>
+                                {item.runningInBackground
+                                  ? `Arrêter les processus en arrière-plan de ${item.browserName} et réanalyser ?`
+                                  : `Fermer ${item.browserName} et réanalyser ?`}
+                              </span>
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                disabled={closingBrowserId !== null}
+                                onClick={() => void handleCloseBrowserFromHealth(item.browserId!)}
+                              >
+                                Confirmer la fermeture
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={closingBrowserId !== null}
+                                onClick={() => setConfirmCloseBrowserId(null)}
+                              >
+                                Annuler
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                     <span className="shrink-0 font-semibold tabular-nums text-zinc-100">
                       {formatBytes(item.sizeBytes)}

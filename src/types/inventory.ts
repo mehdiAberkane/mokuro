@@ -451,11 +451,20 @@ export interface BrowserSummary {
   id: string;
   name: string;
   isRunning: boolean;
+  /** Processus actifs sans fenêtre visible (ex. Startup Boost / extensions en arrière-plan). */
+  runningInBackground?: boolean;
   accessLimited: boolean;
   accessNote: string | null;
   profileCount: number;
   totalBytes: number;
   categories: BrowserCategorySummary[];
+}
+
+export interface CloseBrowserResult {
+  browserId: string;
+  browserName: string;
+  closed: boolean;
+  stillRunning: boolean;
 }
 
 export interface BrowserCleanReport {

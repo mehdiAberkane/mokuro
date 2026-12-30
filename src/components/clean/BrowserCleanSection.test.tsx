@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BrowserCleanExecutionReport, BrowserCleanReport } from "../../types/inventory";
+import type {
+  BrowserCleanExecutionReport,
+  BrowserCleanReport,
+  CloseBrowserResult,
+} from "../../types/inventory";
 import { clearSessionState } from "../../hooks/useSessionState";
 import { BrowserCleanSection } from "./BrowserCleanSection";
 
@@ -9,11 +13,13 @@ const mocks = vi.hoisted(() => ({
   executeBrowserClean: vi.fn<
     (ids: string[], domains: string[]) => Promise<BrowserCleanExecutionReport>
   >(),
+  closeBrowser: vi.fn<(browserId: string) => Promise<CloseBrowserResult>>(),
 }));
 
 vi.mock("../../services/inventoryService", () => ({
   scanBrowserClean: mocks.scanBrowserClean,
   executeBrowserClean: mocks.executeBrowserClean,
+  closeBrowser: mocks.closeBrowser,
 }));
 
 const SAMPLE_REPORT: BrowserCleanReport = {
@@ -67,6 +73,7 @@ describe("BrowserCleanSection", () => {
     window.sessionStorage.clear();
     mocks.scanBrowserClean.mockReset();
     mocks.executeBrowserClean.mockReset();
+    mocks.closeBrowser.mockReset();
   });
 
   it("détecte un navigateur ouvert, pré-coche les caches et transmet les exceptions de cookies", async () => {
@@ -136,5 +143,73 @@ describe("BrowserCleanSection", () => {
     expect(screen.getByText("Google Chrome")).toBeTruthy();
     expect(screen.getByText("Taille inconnue")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: /Google Chrome/ })).toBeNull();
+  });
+
+  it("distingue un navigateur en arrière-plan (Startup Boost) et permet de le fermer après confirmation", async () => {
+    const edgeBackground: BrowserCleanReport = {
+      browsers: [
+        {
+          id: "edge",
+          name: "Microsoft Edge",
+          isRunning: true,
+          runningInBackground: true,
+          accessLimited: false,
+          accessNote: null,
+          profileCount: 1,
+          totalBytes: 150_000_000,
+          categories: [
+            {
+              id: "edge:cache",
+              browserId: "edge",
+              kind: "cache",
+              label: "Caches HTTP, GPU et Code Cache",
+              description: "Fichiers temporaires reconstructibles.",
+              sizeBytes: 150_000_000,
+              fileCount: 120,
+              defaultSelected: true,
+              note: null,
+            },
+          ],
+        },
+      ],
+      totalBytes: 150_000_000,
+      scannedAtMs: Date.now(),
+    };
+    const edgeClosed: BrowserCleanReport = {
+      ...edgeBackground,
+      browsers: [
+        {
+          ...edgeBackground.browsers[0],
+          isRunning: false,
+          runningInBackground: false,
+        },
+      ],
+    };
+
+    mocks.scanBrowserClean
+      .mockResolvedValueOnce(edgeBackground)
+      .mockResolvedValueOnce(edgeClosed);
+    mocks.closeBrowser.mockResolvedValueOnce({
+      browserId: "edge",
+      browserName: "Microsoft Edge",
+      closed: true,
+      stillRunning: false,
+    });
+
+    render(<BrowserCleanSection privacyMode={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /Analyser les navigateurs/i }));
+
+    expect(await screen.findByText("En arrière-plan")).toBeTruthy();
+    expect(screen.getByText(/tourne en arrière-plan \(Startup Boost/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Fermer Microsoft Edge/i }));
+    expect(mocks.closeBrowser).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirmer la fermeture/i }));
+    await waitFor(() => {
+      expect(mocks.closeBrowser).toHaveBeenCalledWith("edge");
+      expect(screen.getByText(/Microsoft Edge a été fermé/i)).toBeTruthy();
+    });
+    expect(screen.queryByText("En arrière-plan")).toBeNull();
   });
 });

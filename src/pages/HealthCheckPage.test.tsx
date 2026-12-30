@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   cancelItemSignature: vi.fn(),
   cancelOrphanScan: vi.fn(),
   checkPackageUpdates: vi.fn(),
+  closeBrowser: vi.fn(),
   executeBrowserClean: vi.fn(),
   executeSystemClean: vi.fn(),
   listStartupEntries: vi.fn(),
