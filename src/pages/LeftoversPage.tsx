@@ -79,6 +79,9 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
   const [confidenceFilter, setConfidenceFilter] = useSessionState<"all" | OrphanConfidence>("leftovers.confidenceFilter", "all");
   const [categoryFilter, setCategoryFilter] = useSessionState<"all" | FootprintCategory>("leftovers.categoryFilter", "all");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [confirmingBulk, setConfirmingBulk] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [busyIds, setBusyIds] = useSessionState<ReadonlySet<string>>("leftovers.busyIds", () => new Set());
 
   const runScan = async () => {
@@ -86,6 +89,8 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
     setError(null);
     setNotice(null);
     setConfirmingId(null);
+    setConfirmingBulk(false);
+    setSelectedIds(new Set());
     try {
       const res = await scanOrphanLeftovers();
       if (res.cancelled) {
@@ -142,6 +147,12 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
     try {
       await trashOrphanLeftover(item.id);
       setConfirmingId((prev) => (prev === item.id ? null : prev));
+      setSelectedIds((prev) => {
+        if (!prev.has(item.id)) return prev;
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
       setReport((prev) => {
         if (!prev) return prev;
         const remaining = prev.items.filter((o) => o.id !== item.id);
@@ -170,6 +181,128 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
       return true;
     });
   }, [report, confidenceFilter, categoryFilter]);
+
+  const selectedItems = useMemo(() => {
+    if (!report || selectedIds.size === 0) return [];
+    return report.items.filter((item) => selectedIds.has(item.id));
+  }, [report, selectedIds]);
+
+  const selectedTotalBytes = useMemo(
+    () => selectedItems.reduce((acc, item) => acc + item.sizeBytes, 0),
+    [selectedItems],
+  );
+
+  const selectedSavesCount = useMemo(
+    () => selectedItems.filter((item) => item.probableSaves || item.category === "my_games").length,
+    [selectedItems],
+  );
+
+  const selectedSensitiveCount = useMemo(
+    () => selectedItems.filter((item) => item.containsSensitiveFiles).length,
+    [selectedItems],
+  );
+
+  const filteredSelectedCount = useMemo(
+    () => filteredItems.filter((item) => selectedIds.has(item.id)).length,
+    [filteredItems, selectedIds],
+  );
+
+  const toggleSelectItem = (id: string) => {
+    setConfirmingBulk(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setConfirmingBulk(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const item of filteredItems) {
+        if (!busyIds.has(item.id)) {
+          next.add(item.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleDeselectAllFiltered = () => {
+    setConfirmingBulk(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const item of filteredItems) {
+        next.delete(item.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkTrashConfirm = async () => {
+    if (bulkBusy || selectedItems.length === 0) return;
+    const targets = selectedItems.filter((item) => !busyIds.has(item.id));
+    if (targets.length === 0) return;
+
+    setBulkBusy(true);
+    setConfirmingBulk(false);
+    setConfirmingId(null);
+    setError(null);
+    setNotice(null);
+
+    let trashedCount = 0;
+    let freedBytes = 0;
+    const failedMessages: string[] = [];
+
+    try {
+      for (const item of targets) {
+        setBusyIds((prev) => new Set(prev).add(item.id));
+        try {
+          await trashOrphanLeftover(item.id);
+          trashedCount += 1;
+          freedBytes += item.sizeBytes;
+          setSelectedIds((prev) => {
+            if (!prev.has(item.id)) return prev;
+            const next = new Set(prev);
+            next.delete(item.id);
+            return next;
+          });
+          setReport((prev) => {
+            if (!prev) return prev;
+            const remaining = prev.items.filter((o) => o.id !== item.id);
+            return {
+              ...prev,
+              items: remaining,
+              totalBytes: remaining.reduce((acc, o) => acc + o.sizeBytes, 0),
+              highConfidenceCount: remaining.filter((o) => o.confidence === "high").length,
+            };
+          });
+        } catch (err) {
+          failedMessages.push(
+            `${item.name} : ${err instanceof Error ? err.message : String(err)}`,
+          );
+        } finally {
+          setBusyIds((prev) => new Set([...prev].filter((id) => id !== item.id)));
+        }
+      }
+
+      if (trashedCount > 0) {
+        setNotice(
+          `${trashedCount} dossier(s) envoyé(s) vers la Corbeille (${formatBytes(freedBytes)} libérés, réversible).`,
+        );
+      }
+      if (failedMessages.length > 0) {
+        setError(failedMessages.join(" · "));
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const displayPath = (path: string) => (privacyMode ? anonymizePathText(path) : path);
 
@@ -359,11 +492,124 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                 </select>
               </div>
 
-              <span className="text-xs text-zinc-400 tabular-nums">
-                {filteredItems.length} dossier(s) affiché(s)
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {filteredItems.length > 0 ? (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={bulkBusy || filteredSelectedCount === filteredItems.length}
+                      onClick={handleSelectAllFiltered}
+                    >
+                      Tout sélectionner
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={bulkBusy || filteredSelectedCount === 0}
+                      onClick={handleDeselectAllFiltered}
+                    >
+                      Tout désélectionner
+                    </Button>
+                  </>
+                ) : null}
+                <span className="text-xs text-zinc-400 tabular-nums">
+                  {filteredItems.length} dossier(s) affiché(s)
+                </span>
+              </div>
             </div>
           </Card>
+
+          {/* Bulk action bar */}
+          {selectedItems.length > 0 ? (
+            <Card className="border-indigo-500/40 bg-indigo-500/10 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-white tabular-nums">
+                    {selectedItems.length} dossier(s) sélectionné(s) · {formatBytes(selectedTotalBytes)} récupérables
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+                    <span>Envoi uniquement vers la Corbeille (réversible).</span>
+                    {selectedSavesCount > 0 ? (
+                      <Badge tone="amber">
+                        {selectedSavesCount} avec sauvegardes probables
+                      </Badge>
+                    ) : null}
+                    {selectedSensitiveCount > 0 ? (
+                      <Badge tone="rose">
+                        {selectedSensitiveCount} avec fichiers sensibles
+                      </Badge>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={bulkBusy}
+                    onClick={() => {
+                      setConfirmingBulk(false);
+                      setSelectedIds(new Set());
+                    }}
+                  >
+                    Annuler la sélection
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={bulkBusy}
+                    onClick={() => setConfirmingBulk((prev) => !prev)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {bulkBusy ? "Envoi en cours…" : "Envoyer la sélection à la Corbeille"}
+                    </span>
+                  </Button>
+                </div>
+              </div>
+
+              {confirmingBulk ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <p>
+                      Confirmer l&apos;envoi de <strong>{selectedItems.length} dossier(s)</strong> (
+                      {formatBytes(selectedTotalBytes)}) vers la <strong>Corbeille</strong> ?{" "}
+                      {mac
+                        ? "Vous pourrez les restaurer depuis le Finder."
+                        : "Aucune suppression définitive n'est effectuée."}
+                      {selectedSavesCount > 0
+                        ? ` Attention : ${selectedSavesCount} dossier(s) contiennent des sauvegardes probables (pensez à les archiver en .zip avant).`
+                        : ""}
+                      {selectedSensitiveCount > 0
+                        ? ` Attention : ${selectedSensitiveCount} dossier(s) contiennent des fichiers sensibles.`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkTrashConfirm()}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Confirmer l&apos;envoi groupé (Corbeille)</span>
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={bulkBusy}
+                      onClick={() => setConfirmingBulk(false)}
+                    >
+                      Annuler
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
 
           {/* List */}
           {filteredItems.length === 0 ? (
@@ -378,29 +624,45 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
                 const conf = CONFIDENCE_META[item.confidence];
                 const isConfirming = confirmingId === item.id;
                 const isBusy = busyIds.has(item.id);
+                const isSelected = selectedIds.has(item.id);
 
                 return (
-                  <Card key={item.id} className="p-4 space-y-3">
+                  <Card
+                    key={item.id}
+                    className={`p-4 space-y-3 transition-colors ${
+                      isSelected ? "border-indigo-500/50 bg-indigo-500/5" : ""
+                    }`}
+                  >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold text-white">{item.name}</h3>
-                          <Badge tone={conf.tone}>{conf.label}</Badge>
-                          <Badge tone="sky">{categoryLabels[item.category] ?? item.category}</Badge>
-                          {item.probableSaves || item.category === "my_games" ? (
-                            <Badge tone="amber">Sauvegardes probables</Badge>
-                          ) : null}
-                          {item.containsSensitiveFiles ? (
-                            <Badge tone="rose">Fichiers sensibles</Badge>
-                          ) : null}
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Sélectionner ${item.name}`}
+                          checked={isSelected}
+                          disabled={isBusy || bulkBusy}
+                          onChange={() => toggleSelectItem(item.id)}
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-zinc-700 bg-surface-950 text-indigo-500 focus:ring-indigo-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-semibold text-white">{item.name}</h3>
+                            <Badge tone={conf.tone}>{conf.label}</Badge>
+                            <Badge tone="sky">{categoryLabels[item.category] ?? item.category}</Badge>
+                            {item.probableSaves || item.category === "my_games" ? (
+                              <Badge tone="amber">Sauvegardes probables</Badge>
+                            ) : null}
+                            {item.containsSensitiveFiles ? (
+                              <Badge tone="rose">Fichiers sensibles</Badge>
+                            ) : null}
+                          </div>
+                          <p className="break-all font-mono text-xs text-zinc-400">
+                            {displayPath(item.path)}
+                          </p>
+                          <p className="text-xs text-zinc-500">
+                            {displayPath(item.reason)}
+                            {item.lastModifiedDate ? ` (modifié le ${item.lastModifiedDate})` : ""}
+                          </p>
                         </div>
-                        <p className="break-all font-mono text-xs text-zinc-400">
-                          {displayPath(item.path)}
-                        </p>
-                        <p className="text-xs text-zinc-500">
-                          {displayPath(item.reason)}
-                          {item.lastModifiedDate ? ` (modifié le ${item.lastModifiedDate})` : ""}
-                        </p>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
