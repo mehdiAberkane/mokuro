@@ -11,6 +11,136 @@
   --color-accent-600: #4f46e5;
 }
 
+/* Palettes de thèmes Mokuro (MOK-92) */
+:root[data-theme="nord"] {
+  --color-surface-950: #1e2430;
+  --color-surface-900: #242b38;
+  --color-surface-850: #2a3242;
+  --color-surface-800: #323c4e;
+  --color-surface-700: #434f66;
+  --color-accent-400: #88c0d0;
+  --color-accent-500: #5e81ac;
+  --color-accent-600: #4c6f9c;
+  --color-indigo-400: #88c0d0;
+  --color-indigo-500: #5e81ac;
+  --color-indigo-600: #4c6f9c;
+}
+
+:root[data-theme="midnight"] {
+  --color-surface-950: #030306;
+  --color-surface-900: #090910;
+  --color-surface-850: #0e0e18;
+  --color-surface-800: #161624;
+  --color-surface-700: #28283e;
+  --color-accent-400: #38bdf8;
+  --color-accent-500: #0ea5e9;
+  --color-accent-600: #0284c7;
+  --color-indigo-400: #38bdf8;
+  --color-indigo-500: #0ea5e9;
+  --color-indigo-600: #0284c7;
+}
+
+:root[data-theme="todoist-red"] {
+  --color-surface-950: #181414;
+  --color-surface-900: #211b1b;
+  --color-surface-850: #282020;
+  --color-surface-800: #332828;
+  --color-surface-700: #473838;
+  --color-accent-400: #f06d6a;
+  --color-accent-500: #de4c4a;
+  --color-accent-600: #c53727;
+  --color-indigo-400: #f06d6a;
+  --color-indigo-500: #de4c4a;
+  --color-indigo-600: #c53727;
+}
+
+:root[data-theme="forest"] {
+  --color-surface-950: #0b1411;
+  --color-surface-900: #101e19;
+  --color-surface-850: #152620;
+  --color-surface-800: #1d332b;
+  --color-surface-700: #2c4a3f;
+  --color-accent-400: #34d399;
+  --color-accent-500: #10b981;
+  --color-accent-600: #059669;
+  --color-indigo-400: #34d399;
+  --color-indigo-500: #10b981;
+  --color-indigo-600: #059669;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-surface-950: #f1f5f9;
+  --color-surface-900: #ffffff;
+  --color-surface-850: #f8fafc;
+  --color-surface-800: #e2e8f0;
+  --color-surface-700: #cbd5e1;
+  --color-accent-400: #4f46e5;
+  --color-accent-500: #4f46e5;
+  --color-accent-600: #4338ca;
+  --color-zinc-950: #f1f5f9;
+  --color-zinc-900: #ffffff;
+  --color-zinc-800: #cbd5e1;
+  --color-zinc-700: #94a3b8;
+  --color-zinc-500: #475569;
+  --color-zinc-400: #334155;
+  --color-zinc-300: #1e293b;
+  --color-zinc-200: #0f172a;
+  --color-zinc-100: #0f172a;
+}
+
+:root[data-theme="light"] body {
+  background-color: var(--color-surface-950);
+  color: #0f172a;
+}
+
+/* Garantit la lisibilité des titres blancs et boutons colorés sur le thème Clair */
+:root[data-theme="light"] .text-white {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .bg-indigo-600,
+:root[data-theme="light"] .bg-indigo-500,
+:root[data-theme="light"] .bg-rose-600,
+:root[data-theme="light"] .bg-emerald-600 {
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .bg-indigo-600 .text-white,
+:root[data-theme="light"] .bg-indigo-500 .text-white,
+:root[data-theme="light"] .bg-rose-600 .text-white,
+:root[data-theme="light"] .bg-emerald-600 .text-white {
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .text-amber-300,
+:root[data-theme="light"] .text-amber-200,
+:root[data-theme="light"] .text-amber-100 {
+  color: #92400e;
+}
+
+:root[data-theme="light"] .text-emerald-300,
+:root[data-theme="light"] .text-emerald-200,
+:root[data-theme="light"] .text-emerald-100 {
+  color: #065f46;
+}
+
+:root[data-theme="light"] .text-rose-300,
+:root[data-theme="light"] .text-rose-200,
+:root[data-theme="light"] .text-rose-100 {
+  color: #9f1239;
+}
+
+:root[data-theme="light"] .text-sky-300,
+:root[data-theme="light"] .text-sky-200 {
+  color: #075985;
+}
+
+:root[data-theme="light"] .text-indigo-300,
+:root[data-theme="light"] .text-indigo-200 {
+  color: #3730a3;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
@@ -38,7 +168,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2a2a3a transparent;
+    scrollbar-color: var(--color-surface-700) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -51,13 +181,13 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #2a2a3a;
+    background-color: var(--color-surface-700);
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #3f3f54;
+    background-color: var(--color-accent-500);
   }
 }
