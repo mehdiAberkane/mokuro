@@ -20,6 +20,7 @@ import {
 import { formatBytes } from "../../utils/format";
 import { isMacPlatform } from "../../utils/platform";
 import { anonymizePathText } from "../../utils/privacy";
+import { appendActivityEntry } from "../../utils/activityJournal";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
@@ -179,6 +180,16 @@ export function DuplicateFinderSection({ privacyMode }: DuplicateFinderSectionPr
         setNotice(
           `${trashed.size} fichier(s) envoyé(s) vers la Corbeille. ${formatBytes(freed)} seront libérés quand vous la viderez.`,
         );
+        appendActivityEntry({
+          category: "duplicates",
+          title: `Doublons vers la Corbeille (${trashed.size} fichier(s))`,
+          status: "done",
+          freedBytes: freed,
+          error:
+            result.failures.length > 0
+              ? result.failures.map((f) => `${f.name} : ${f.reason}`).join(" · ")
+              : null,
+        });
       }
       if (result.failures.length > 0) {
         const details = result.failures
@@ -186,6 +197,14 @@ export function DuplicateFinderSection({ privacyMode }: DuplicateFinderSectionPr
           .map((failure) => `« ${failure.name} » : ${failure.reason}`)
           .join(" ");
         setError(safe(`${result.failures.length} fichier(s) non déplacé(s). ${details}`));
+        if (trashed.size === 0) {
+          appendActivityEntry({
+            category: "duplicates",
+            title: `Doublons vers la Corbeille (${selected.size} fichier(s))`,
+            status: "failed",
+            error: details,
+          });
+        }
       }
     } catch (err) {
       showError(err);

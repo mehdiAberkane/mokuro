@@ -19,6 +19,7 @@ import {
   openSystemProtectionSettings,
 } from "../../services/inventoryService";
 import { anonymizePathText } from "../../utils/privacy";
+import { appendActivityEntry } from "../../utils/activityJournal";
 import { Card } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -65,10 +66,22 @@ export function RestorePointsSection({ privacyMode }: RestorePointsSectionProps)
     try {
       const res = await createRestorePoint(newLabel);
       setBanner({ tone: "ok", text: res.message });
+      appendActivityEntry({
+        category: "restore_point",
+        title: `Point de restauration créé : ${newLabel.trim() || "Mokuro"}`,
+        detail: res.message,
+        status: "done",
+      });
       await loadPoints(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBanner({ tone: "err", text: privacyMode ? anonymizePathText(msg) : msg });
+      appendActivityEntry({
+        category: "restore_point",
+        title: `Création de point de restauration : ${newLabel.trim() || "Mokuro"}`,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setCreating(false);
     }
@@ -81,6 +94,12 @@ export function RestorePointsSection({ privacyMode }: RestorePointsSectionProps)
       const res = await deleteRestorePoint(sequenceNumber);
       setConfirmSeq(null);
       setBanner({ tone: "ok", text: res.message });
+      appendActivityEntry({
+        category: "restore_point",
+        title: `Point de restauration #${sequenceNumber} supprimé`,
+        detail: res.message,
+        status: "done",
+      });
       setReport((prev) =>
         prev
           ? {
@@ -92,6 +111,12 @@ export function RestorePointsSection({ privacyMode }: RestorePointsSectionProps)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBanner({ tone: "err", text: privacyMode ? anonymizePathText(msg) : msg });
+      appendActivityEntry({
+        category: "restore_point",
+        title: `Suppression du point de restauration #${sequenceNumber}`,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setDeletingSeq(null);
     }

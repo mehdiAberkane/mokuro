@@ -15,6 +15,7 @@ import { closeBrowser, executeBrowserClean, scanBrowserClean } from "../../servi
 import { useSessionState } from "../../hooks/useSessionState";
 import { formatBytes } from "../../utils/format";
 import { anonymizePathText } from "../../utils/privacy";
+import { appendActivityEntry } from "../../utils/activityJournal";
 import { Card } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -178,12 +179,26 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
       const exec = await executeBrowserClean(ids, exceptions);
       setLastExecution(exec);
       setConfirming(false);
+      appendActivityEntry({
+        category: "clean_browser",
+        title: `Nettoyage navigateurs (${ids.length} catégorie(s))`,
+        subtitle: exec.results.map((r) => r.label).join(", "),
+        detail: `${exec.totalRemovedCount} fichier(s) supprimé(s)${exec.totalSkippedCount > 0 ? `, ${exec.totalSkippedCount} ignoré(s)` : ""}`,
+        status: "done",
+        freedBytes: exec.totalFreedBytes,
+      });
       const refreshed = await scanBrowserClean();
       setReport(refreshed);
       setSelectedIds(new Set());
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(privacyMode ? anonymizePathText(msg) : msg);
+      appendActivityEntry({
+        category: "clean_browser",
+        title: `Nettoyage navigateurs (${selectedCategories.length} catégorie(s))`,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setCleaning(false);
     }

@@ -31,6 +31,7 @@ import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ItemIcon } from "../components/inventory/ItemIcon";
 import { formatPackageManager, platformLabels } from "../utils/platform";
+import { appendActivityEntry } from "../utils/activityJournal";
 
 interface UpdatesPageProps {
   items: InstalledItem[];
@@ -106,12 +107,38 @@ export function UpdatesPage({
             : prev,
         );
         setNotice(res.message);
+        appendActivityEntry({
+          category: "update",
+          title: pkg.name,
+          subtitle: `${pkg.currentVersion} → ${pkg.availableVersion} (${managerName || "paquet"})`,
+          detail: pkg.packageId,
+          status: "done",
+        });
       } else {
         setError(`${pkg.name} : ${res.message}`);
         setErrorLogPath(res.logPath ?? null);
+        const isCancelled =
+          /annul/i.test(res.message) && !/processus utilisent encore/i.test(res.message);
+        appendActivityEntry({
+          category: "update",
+          title: pkg.name,
+          subtitle: `${pkg.currentVersion} → ${pkg.availableVersion} (${managerName || "paquet"})`,
+          detail: pkg.packageId,
+          status: isCancelled ? "cancelled" : "failed",
+          error: res.message,
+        });
       }
     } catch (err) {
-      setError(`${pkg.name} : ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(`${pkg.name} : ${msg}`);
+      appendActivityEntry({
+        category: "update",
+        title: pkg.name,
+        subtitle: `${pkg.currentVersion} → ${pkg.availableVersion} (${managerName || "paquet"})`,
+        detail: pkg.packageId,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setUpgradingId(null);
     }
