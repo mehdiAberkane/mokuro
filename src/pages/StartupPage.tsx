@@ -25,6 +25,7 @@ import {
   toggleStartupEntry,
 } from "../services/inventoryService";
 import { anonymizePathText } from "../utils/privacy";
+import { appendActivityEntry } from "../utils/activityJournal";
 import {
   anonymizeStartupJournalEntry,
   appendStartupJournalEntry,
@@ -122,10 +123,25 @@ export function StartupPage({ privacyMode }: StartupPageProps) {
         });
         setJournal(updatedJournal);
         setBanner({ tone: "ok", text: res.message });
+        appendActivityEntry({
+          category: "startup",
+          title: `${res.enabled ? "Activé" : "Désactivé"} au démarrage : ${entry.name}`,
+          subtitle: entry.source,
+          detail: entry.command,
+          status: "done",
+        });
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
         setBanner({
           tone: "err",
-          text: err instanceof Error ? err.message : String(err),
+          text: msg,
+        });
+        appendActivityEntry({
+          category: "startup",
+          title: `Démarrage : ${entry.name}`,
+          subtitle: entry.source,
+          status: "failed",
+          error: msg,
         });
       } finally {
         setBusyIds((prev) => {

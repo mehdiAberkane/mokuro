@@ -25,6 +25,7 @@ import {
 import { useSessionState } from "../../hooks/useSessionState";
 import { formatBytes } from "../../utils/format";
 import { anonymizePathText } from "../../utils/privacy";
+import { appendActivityEntry } from "../../utils/activityJournal";
 import { Card } from "../ui/Card";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -101,11 +102,24 @@ export function RegistryAuditSection({ privacyMode }: RegistryAuditSectionProps)
       setLastResult(result);
       setConfirming(false);
       setSelectedIds(new Set());
+      appendActivityEntry({
+        category: "registry",
+        title: `Nettoyage Registre Windows (${result.removedCount} entrée(s))`,
+        detail: result.backupPath,
+        status: result.errors.length > 0 && result.removedCount === 0 ? "failed" : "done",
+        error: result.errors.length > 0 ? result.errors.join(" · ") : null,
+      });
       const refreshed = await scanRegistryAudit();
       setReport(refreshed);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBanner({ tone: "err", text: privacyMode ? anonymizePathText(msg) : msg });
+      appendActivityEntry({
+        category: "registry",
+        title: `Nettoyage Registre Windows (${selectedIds.size} entrée(s))`,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setCleaning(false);
     }

@@ -24,6 +24,7 @@ import { executeSystemClean, scanSystemClean } from "../services/inventoryServic
 import { useSessionState } from "../hooks/useSessionState";
 import { formatBytes } from "../utils/format";
 import { anonymizePathText } from "../utils/privacy";
+import { appendActivityEntry } from "../utils/activityJournal";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -110,9 +111,20 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
     setError(null);
     try {
       const ids = selectedCategories.map((c) => c.id);
+      const labels = selectedCategories.map((c) => c.label).join(", ");
       const exec = await executeSystemClean(ids);
       setLastExecution(exec);
       setConfirming(false);
+      const itemErrors = exec.results.filter((r) => r.error).map((r) => `${r.label} : ${r.error}`);
+      appendActivityEntry({
+        category: "clean_system",
+        title: `Nettoyage système (${ids.length} catégorie(s))`,
+        subtitle: labels,
+        detail: `${exec.totalRemovedCount} fichier(s) supprimé(s)${exec.totalSkippedCount > 0 ? `, ${exec.totalSkippedCount} ignoré(s)` : ""}`,
+        status: itemErrors.length > 0 && exec.totalRemovedCount === 0 ? "failed" : "done",
+        freedBytes: exec.totalFreedBytes,
+        error: itemErrors.length > 0 ? itemErrors.join(" · ") : null,
+      });
       // Rescanne automatiquement pour refléter l'espace restant réel.
       const refreshed = await scanSystemClean();
       setReport(refreshed);
@@ -120,6 +132,12 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(privacyMode ? anonymizePathText(msg) : msg);
+      appendActivityEntry({
+        category: "clean_system",
+        title: `Nettoyage système (${selectedCategories.length} catégorie(s))`,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setCleaning(false);
     }

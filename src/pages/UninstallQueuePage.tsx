@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Search,
   ShieldAlert,
   Square,
   Trash2,
@@ -23,10 +25,19 @@ import { formatBytes, formatSourceLabel } from "../utils/format";
 import { anonymizePathText } from "../utils/privacy";
 import { downloadTextFile, fileDateStamp } from "../utils/exportFiles";
 import {
-  formatOutcomeLabel,
-  journalToAnonymizedCsv,
-  journalToAnonymizedJson,
-} from "../utils/uninstallJournal";
+  ACTIVITY_CATEGORY_LABELS,
+  ACTIVITY_JOURNAL_UPDATED_EVENT,
+  activityJournalToAnonymizedCsv,
+  activityJournalToAnonymizedJson,
+  clearActivityJournal,
+  formatActivityCategoryLabel,
+  formatActivityStatusLabel,
+  loadActivityJournal,
+  mergeActivityEntries,
+  type ActivityCategory,
+  type ActivityJournalEntry,
+  type ActivityStatus,
+} from "../utils/activityJournal";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
@@ -98,22 +109,71 @@ export function UninstallQueuePage({
   const inspectingCount = entries.filter((e) => e.status === "inspecting").length;
   const totalReadyBytes = readyEntries.reduce((sum, e) => sum + (e.item.sizeBytes ?? 0), 0);
 
+  const [activityEntries, setActivityEntries] = useState<ActivityJournalEntry[]>(() =>
+    loadActivityJournal(),
+  );
+  const [categoryFilter, setCategoryFilter] = useState<"all" | ActivityCategory>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | ActivityStatus>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    const sync = () => setActivityEntries(loadActivityJournal());
+    window.addEventListener(ACTIVITY_JOURNAL_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(ACTIVITY_JOURNAL_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const allJournalEntries = useMemo(
+    () => mergeActivityEntries(activityEntries, journal),
+    [activityEntries, journal],
+  );
+
+  const filteredJournal = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return allJournalEntries.filter((entry) => {
+      if (categoryFilter !== "all" && entry.category !== categoryFilter) return false;
+      if (statusFilter !== "all" && entry.status !== statusFilter) return false;
+      if (needle.length > 0) {
+        const haystack = [
+          entry.title,
+          entry.subtitle ?? "",
+          entry.detail ?? "",
+          entry.error ?? "",
+          formatActivityCategoryLabel(entry.category),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [allJournalEntries, categoryFilter, statusFilter, searchQuery]);
+
   const handleExportJson = () => {
-    const content = journalToAnonymizedJson(journal);
+    const content = activityJournalToAnonymizedJson(filteredJournal);
     downloadTextFile(
-      `mokuro-journal-desinstallations-${fileDateStamp()}.json`,
+      `mokuro-journal-activite-${fileDateStamp()}.json`,
       content,
       "application/json",
     );
   };
 
   const handleExportCsv = () => {
-    const content = journalToAnonymizedCsv(journal);
+    const content = activityJournalToAnonymizedCsv(filteredJournal);
     downloadTextFile(
-      `mokuro-journal-desinstallations-${fileDateStamp()}.csv`,
+      `mokuro-journal-activite-${fileDateStamp()}.csv`,
       content,
       "text/csv",
     );
+  };
+
+  const handleClearAllJournals = () => {
+    clearActivityJournal();
+    setActivityEntries([]);
+    queue.clearJournal();
   };
 
   return (
@@ -281,21 +341,21 @@ export function UninstallQueuePage({
         )}
       </Card>
 
-      {/* Section 2 : Journal local des actions */}
+      {/* Section 2 : Journal global d'activité */}
       <Card className="p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">Journal des désinstallations</h2>
+            <h2 className="text-base font-semibold text-white">Journal global d&apos;activité</h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Conservé uniquement sur cet ordinateur. Les exports JSON et CSV sont automatiquement
-              anonymisés.
+              Centralise les désinstallations, mises à jour, nettoyages, démarrages et erreurs
+              locales. Les exports JSON et CSV sont automatiquement anonymisés.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
               size="sm"
-              disabled={journal.length === 0}
+              disabled={filteredJournal.length === 0}
               onClick={handleExportJson}
             >
               <Download className="h-3.5 w-3.5" />
@@ -304,7 +364,7 @@ export function UninstallQueuePage({
             <Button
               variant="secondary"
               size="sm"
-              disabled={journal.length === 0}
+              disabled={filteredJournal.length === 0}
               onClick={handleExportCsv}
             >
               <Download className="h-3.5 w-3.5" />
@@ -313,8 +373,8 @@ export function UninstallQueuePage({
             <Button
               variant="ghost"
               size="sm"
-              disabled={journal.length === 0}
-              onClick={queue.clearJournal}
+              disabled={allJournalEntries.length === 0}
+              onClick={handleClearAllJournals}
             >
               <Trash2 className="h-3.5 w-3.5" />
               Effacer
@@ -322,9 +382,73 @@ export function UninstallQueuePage({
           </div>
         </div>
 
-        {journal.length === 0 ? (
+        {/* Filtres & recherche */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-800/80 bg-surface-950/50 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filtrer par catégorie"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as "all" | ActivityCategory)}
+              className="h-8 rounded-lg border border-zinc-800 bg-surface-900 px-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none cursor-pointer"
+            >
+              <option value="all">Toutes les catégories</option>
+              {(Object.entries(ACTIVITY_CATEGORY_LABELS) as [ActivityCategory, string][]).map(
+                ([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ),
+              )}
+            </select>
+
+            <div className="inline-flex rounded-lg border border-zinc-800 bg-surface-900 p-0.5">
+              {(
+                [
+                  { id: "all", label: "Tous" },
+                  { id: "done", label: "Succès" },
+                  { id: "failed", label: "Erreur" },
+                  { id: "cancelled", label: "Annulé" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    statusFilter === tab.id
+                      ? "bg-indigo-600 text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-1 items-center justify-end gap-2 min-w-[200px]">
+            <div className="relative flex-1 max-w-xs">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
+              <input
+                type="search"
+                aria-label="Rechercher dans le journal"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Rechercher une action ou une erreur…"
+                className="h-8 w-full rounded-lg border border-zinc-800 bg-surface-900 pl-8 pr-3 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-indigo-500/70 focus:outline-none"
+              />
+            </div>
+            <span className="whitespace-nowrap text-xs text-zinc-400 tabular-nums">
+              {filteredJournal.length} / {allJournalEntries.length}
+            </span>
+          </div>
+        </div>
+
+        {filteredJournal.length === 0 ? (
           <p className="rounded-xl border border-zinc-800/70 bg-surface-950/50 px-4 py-6 text-center text-xs text-zinc-500">
-            Aucune action enregistrée pour le moment.
+            {allJournalEntries.length === 0
+              ? "Aucune action enregistrée pour le moment."
+              : "Aucune entrée ne correspond aux filtres actifs."}
           </p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-zinc-800/80">
@@ -332,15 +456,26 @@ export function UninstallQueuePage({
               <thead className="border-b border-zinc-800 bg-surface-900/90 text-[11px] uppercase tracking-wider text-zinc-500">
                 <tr>
                   <th className="px-3 py-2.5">Date</th>
-                  <th className="px-3 py-2.5">Élément</th>
-                  <th className="px-3 py-2.5">Commande</th>
-                  <th className="px-3 py-2.5">Résultat</th>
-                  <th className="px-3 py-2.5 text-right">Espace estimé</th>
+                  <th className="px-3 py-2.5">Catégorie</th>
+                  <th className="px-3 py-2.5">Action</th>
+                  <th className="px-3 py-2.5">Détails &amp; erreurs</th>
+                  <th className="px-3 py-2.5">Statut</th>
+                  <th className="px-3 py-2.5 text-right">Espace libéré</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/60 bg-surface-950/40">
-                {journal.map((entry) => {
-                  const cmd = privacyMode ? anonymizePathText(entry.command) : entry.command;
+                {filteredJournal.map((entry) => {
+                  const title = privacyMode ? anonymizePathText(entry.title) : entry.title;
+                  const subtitle = entry.subtitle
+                    ? privacyMode
+                      ? anonymizePathText(entry.subtitle)
+                      : entry.subtitle
+                    : null;
+                  const detail = entry.detail
+                    ? privacyMode
+                      ? anonymizePathText(entry.detail)
+                      : entry.detail
+                    : null;
                   const err = entry.error
                     ? privacyMode
                       ? anonymizePathText(entry.error)
@@ -350,21 +485,29 @@ export function UninstallQueuePage({
                     dateStyle: "short",
                     timeStyle: "short",
                   });
+                  const freed = entry.freedBytes ?? 0;
                   return (
                     <tr key={entry.id} className="align-top">
                       <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-zinc-400">
                         {dateLabel}
                       </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <Badge tone="sky">{formatActivityCategoryLabel(entry.category)}</Badge>
+                      </td>
                       <td className="px-3 py-2.5">
-                        <div className="font-medium text-zinc-100">{entry.itemName}</div>
-                        <div className="text-[11px] text-zinc-500">
-                          {formatSourceLabel(entry.source)}
-                          {entry.origin === "batch" ? " · File en lot" : " · Unitaire"}
-                        </div>
+                        <div className="font-medium text-zinc-100">{title}</div>
+                        {subtitle ? (
+                          <div className="text-[11px] text-zinc-500">{subtitle}</div>
+                        ) : null}
                       </td>
                       <td className="max-w-md px-3 py-2.5">
-                        <div className="break-all font-mono text-[11px] text-zinc-400">{cmd}</div>
+                        {detail ? (
+                          <div className="break-all font-mono text-[11px] text-zinc-400">
+                            {detail}
+                          </div>
+                        ) : null}
                         {err ? <div className="mt-1 text-[11px] text-rose-300">{err}</div> : null}
+                        {!detail && !err ? <span className="text-zinc-600">—</span> : null}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
                         <Badge
@@ -376,13 +519,11 @@ export function UninstallQueuePage({
                                 : "amber"
                           }
                         >
-                          {formatOutcomeLabel(entry.status)}
+                          {formatActivityStatusLabel(entry.status)}
                         </Badge>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-zinc-300">
-                        {entry.estimatedFreedBytes > 0
-                          ? formatBytes(entry.estimatedFreedBytes)
-                          : "—"}
+                        {freed > 0 ? formatBytes(freed) : "—"}
                       </td>
                     </tr>
                   );

@@ -29,6 +29,7 @@ import { useSessionState } from "../hooks/useSessionState";
 import { anonymizePathText } from "../utils/privacy";
 import { formatBytes } from "../utils/format";
 import { isMacPlatform } from "../utils/platform";
+import { appendActivityEntry } from "../utils/activityJournal";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -166,8 +167,23 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
       setNotice(
         `« ${item.name} » (${formatBytes(item.sizeBytes)}) a été déplacé vers la Corbeille (réversible).`,
       );
+      appendActivityEntry({
+        category: "leftovers",
+        title: `Résidu vers la Corbeille : ${item.name}`,
+        detail: item.path,
+        status: "done",
+        freedBytes: item.sizeBytes,
+      });
     } catch (err) {
-      setError(`${item.name} : ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(`${item.name} : ${msg}`);
+      appendActivityEntry({
+        category: "leftovers",
+        title: `Résidu vers la Corbeille : ${item.name}`,
+        detail: item.path,
+        status: "failed",
+        error: msg,
+      });
     } finally {
       setBusyIds((prev) => new Set([...prev].filter((id) => id !== item.id)));
     }
@@ -295,9 +311,24 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
         setNotice(
           `${trashedCount} dossier(s) envoyé(s) vers la Corbeille (${formatBytes(freedBytes)} libérés, réversible).`,
         );
+        appendActivityEntry({
+          category: "leftovers",
+          title: `Résidus vers la Corbeille (${trashedCount} dossier(s))`,
+          status: failedMessages.length > 0 ? "done" : "done",
+          freedBytes,
+          error: failedMessages.length > 0 ? failedMessages.join(" · ") : null,
+        });
       }
       if (failedMessages.length > 0) {
         setError(failedMessages.join(" · "));
+        if (trashedCount === 0) {
+          appendActivityEntry({
+            category: "leftovers",
+            title: `Résidus vers la Corbeille (${targets.length} dossier(s))`,
+            status: "failed",
+            error: failedMessages.join(" · "),
+          });
+        }
       }
     } finally {
       setBulkBusy(false);
