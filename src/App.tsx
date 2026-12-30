@@ -584,6 +584,27 @@ export default function App() {
     setUninstallBanner({ status: "running", itemName: item.name });
   }, []);
 
+  const handleUninstallCompleted = useCallback(
+    (item: InstalledItem) => {
+      const wasPending = pendingUninstallRef.current?.itemId === item.id;
+      pendingUninstallRef.current = null;
+      setUninstallBanner({ status: "done", itemName: item.name });
+      if (wasPending) {
+        void runScan();
+      }
+    },
+    [runScan],
+  );
+
+  const handleUninstallFailed = useCallback((item: InstalledItem) => {
+    if (pendingUninstallRef.current?.itemId === item.id) {
+      pendingUninstallRef.current = null;
+    }
+    setUninstallBanner((prev) =>
+      prev && prev.status === "running" && prev.itemName === item.name ? null : prev,
+    );
+  }, []);
+
   const handleAddPortableDir = useCallback(
     async (path: string) => {
       const updated = await addPortableDir(path);
@@ -965,6 +986,8 @@ export default function App() {
         onRefreshInventory={handleRefresh}
         isScanning={isScanning}
         onUninstallStarted={handleUninstallStarted}
+        onUninstallCompleted={handleUninstallCompleted}
+        onUninstallFailed={handleUninstallFailed}
         onItemSizeUpdated={handleItemSizeUpdated}
         onClose={handleCloseDrawer}
       />
