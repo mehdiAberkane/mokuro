@@ -237,4 +237,86 @@ describe("LeftoversPage", () => {
     expect(screen.queryByText(/AppData/)).toBeNull();
     agent.mockRestore();
   });
+
+  it("supports multi-select on filtered view and bulk trash with confirmation and safety warnings", async () => {
+    const user = userEvent.setup();
+    mockScanOrphans.mockResolvedValueOnce({
+      items: [
+        {
+          id: "orphan:1",
+          name: "OldSuite",
+          category: "appdata_local",
+          path: "C:\\Users\\Alice\\AppData\\Local\\OldSuite",
+          sizeBytes: 10 * 1024 * 1024,
+          lastModifiedDate: "2025-01-01",
+          inactiveDays: 300,
+          confidence: "high",
+          reason: "Aucun programme correspondant.",
+        },
+        {
+          id: "orphan:2",
+          name: "OldGameSaves",
+          category: "my_games",
+          path: "C:\\Users\\Alice\\Documents\\My Games\\OldGameSaves",
+          sizeBytes: 20 * 1024 * 1024,
+          lastModifiedDate: "2025-02-01",
+          inactiveDays: 250,
+          confidence: "high",
+          reason: "Sauvegardes probables.",
+          probableSaves: true,
+        },
+        {
+          id: "orphan:3",
+          name: "SensitiveWallet",
+          category: "appdata_roaming",
+          path: "C:\\Users\\Alice\\AppData\\Roaming\\SensitiveWallet",
+          sizeBytes: 5 * 1024 * 1024,
+          lastModifiedDate: "2026-11-01",
+          inactiveDays: 10,
+          confidence: "low",
+          reason: "Fichiers sensibles.",
+          containsSensitiveFiles: true,
+        },
+      ],
+      totalBytes: 35 * 1024 * 1024,
+      highConfidenceCount: 2,
+      scannedAtMs: 1_796_300_000_000,
+    });
+    mockTrashOrphan.mockResolvedValue(undefined);
+
+    render(<LeftoversPage />);
+    await user.click(screen.getByRole("button", { name: "Analyser les résidus" }));
+    await screen.findByText("OldSuite");
+
+    // Filtrer sur confiance élevée puis « Tout sélectionner » sur la vue filtrée
+    await user.click(screen.getByRole("button", { name: "Élevée" }));
+    await user.click(screen.getByRole("button", { name: "Tout sélectionner" }));
+
+    expect(screen.getByText(/2 dossier\(s\) sélectionné\(s\)/)).toBeTruthy();
+    expect(screen.getByText(/1 avec sauvegardes probables/)).toBeTruthy();
+
+    // Tout désélectionner sur la vue filtrée vide la sélection
+    await user.click(screen.getByRole("button", { name: "Tout désélectionner" }));
+    expect(screen.queryByText(/dossier\(s\) sélectionné\(s\)/)).toBeNull();
+
+    // Revenir sur « Tous » et sélectionner 2 éléments manuellement (dont le dossier sensible)
+    await user.click(screen.getByRole("button", { name: "Tous" }));
+    await user.click(screen.getByRole("checkbox", { name: "Sélectionner OldSuite" }));
+    await user.click(screen.getByRole("checkbox", { name: "Sélectionner SensitiveWallet" }));
+
+    expect(screen.getByText(/2 dossier\(s\) sélectionné\(s\)/)).toBeTruthy();
+    expect(screen.getByText(/1 avec fichiers sensibles/)).toBeTruthy();
+
+    // Ouvrir la confirmation groupée puis confirmer
+    await user.click(screen.getByRole("button", { name: "Envoyer la sélection à la Corbeille" }));
+    expect(screen.getByText(/1 dossier\(s\) contiennent des fichiers sensibles/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Confirmer l'envoi groupé (Corbeille)" }));
+
+    expect(mockTrashOrphan.mock.calls).toEqual([["orphan:1"], ["orphan:3"]]);
+    expect(await screen.findByText(/2 dossier\(s\) envoyé\(s\) vers la Corbeille/)).toBeTruthy();
+    expect(screen.queryByText("OldSuite")).toBeNull();
+    expect(screen.queryByText("SensitiveWallet")).toBeNull();
+    expect(screen.getByText("OldGameSaves")).toBeTruthy();
+  });
 });
