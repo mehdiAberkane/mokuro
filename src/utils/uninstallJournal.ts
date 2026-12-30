@@ -21,6 +21,15 @@ export interface UninstallJournalEntry {
 
 const STORAGE_KEY = "mokuro:uninstall-journal:v1";
 const MAX_ENTRIES = 500;
+export const UNINSTALL_JOURNAL_UPDATED_EVENT = "mokuro:uninstall-journal-updated";
+
+function notifyJournalUpdated(): void {
+  try {
+    window.dispatchEvent(new CustomEvent(UNINSTALL_JOURNAL_UPDATED_EVENT));
+  } catch {
+    // Ignoré hors DOM complet
+  }
+}
 
 function isValidEntry(raw: unknown): raw is UninstallJournalEntry {
   if (!raw || typeof raw !== "object") return false;
@@ -73,12 +82,14 @@ export function appendUninstallJournalEntry(
   };
   const next = [full, ...loadUninstallJournal()].slice(0, MAX_ENTRIES);
   saveUninstallJournal(next);
+  notifyJournalUpdated();
   return next;
 }
 
 export function clearUninstallJournal(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    notifyJournalUpdated();
   } catch {
     // Ignoré
   }

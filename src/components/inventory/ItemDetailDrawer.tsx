@@ -45,6 +45,7 @@ import { isMacPlatform } from "../../utils/platform";
 import { isWeakMacSignature } from "../../utils/macSignature";
 import { anonymizePathText } from "../../utils/privacy";
 import { formatItemSummary } from "../../utils/itemClipboard";
+import { appendUninstallJournalEntry } from "../../utils/uninstallJournal";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ItemIcon } from "./ItemIcon";
@@ -303,6 +304,7 @@ export function ItemDetailDrawer({
   const handleConfirmUninstall = async () => {
     if (!uninstallPlan) return;
     const isDirect = Boolean(DIRECT_UNINSTALL[uninstallPlan.method]);
+    const commandLabel = [uninstallPlan.executable, ...uninstallPlan.args].join(" ").trim();
     setActionBusy(true);
     setActionError(null);
     // Déclaré AVANT l'appel IPC : les méthodes directes (AppX, Corbeille, Homebrew) émettent
@@ -314,13 +316,36 @@ export function ItemDetailDrawer({
       if (isDirect) {
         onUninstallCompleted?.(item);
       }
+      appendUninstallJournalEntry({
+        itemId: item.id,
+        itemName: item.name,
+        publisher: item.publisher,
+        source: item.source,
+        command: commandLabel,
+        status: "done",
+        estimatedFreedBytes: item.sizeBytes ?? 0,
+        error: null,
+        origin: "single",
+      });
       setActionSuccess(
         DIRECT_UNINSTALL[uninstallPlan.method]?.success ??
           "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
       );
     } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
       onUninstallFailed?.(item);
-      setActionError(err instanceof Error ? err.message : String(err));
+      appendUninstallJournalEntry({
+        itemId: item.id,
+        itemName: item.name,
+        publisher: item.publisher,
+        source: item.source,
+        command: commandLabel,
+        status: "failed",
+        estimatedFreedBytes: 0,
+        error: errorMsg,
+        origin: "single",
+      });
+      setActionError(errorMsg);
     } finally {
       setActionBusy(false);
     }
