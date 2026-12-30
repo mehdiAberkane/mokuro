@@ -1099,17 +1099,70 @@ pub fn is_allowed_winget_log_path_in(candidate: &Path, allowed_root: &Path) -> b
     canon_file.starts_with(&canon_root)
 }
 
-/// Extrait jusqu'à 5 noms de processus `.exe` mentionnés dans un bloc d'erreur d'installeur
-/// (ex. Inno Setup `The following process(es) use ... : bash.exe (PID ...)`).
+/// Extrait jusqu'à 5 noms de processus `.exe` simples mentionnés dans un bloc d'erreur
+/// d'installeur (ex. Inno Setup `The following process(es) use ... : bash.exe (PID ...)`),
+/// en ignorant l'en-tête, les chemins complets et les arguments techniques (`SL5=`) (MOK-90).
 fn extract_blocking_processes(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
+    let mut in_error_block = false;
+    let mut block_lines: Vec<&str> = Vec::new();
+    let mut pid_lines: Vec<&str> = Vec::new();
+
     for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("sl5=")
+            || lower.contains("setup command line")
+            || lower.contains("original setup exe")
+            || lower.contains("\\temp\\winget\\")
+        {
+            continue;
+        }
+        if lower.contains("the following process(es) use")
+            || lower.contains("the following applications should be closed")
+            || lower.contains("defaulting to cancel for suppressed message box")
+            || lower.contains("being used by another process")
+            || lower.contains("application is currently running")
+        {
+            in_error_block = true;
+        }
+        if in_error_block {
+            block_lines.push(line);
+        }
+        if lower.contains("(pid ") || lower.contains("pid:") {
+            pid_lines.push(line);
+        }
+    }
+
+    let lines_to_scan = if !block_lines.is_empty() {
+        block_lines
+    } else {
+        pid_lines
+    };
+
+    let mut found = Vec::new();
+    for line in lines_to_scan {
         for word in line.split_whitespace() {
+            // Rejeter chemins complets, arguments `key=val` et chaînes composites.
+            if word.contains('\\')
+                || word.contains('/')
+                || word.contains(':')
+                || word.contains('=')
+                || word.contains('$')
+            {
+                continue;
+            }
             let clean = word.trim_matches(|c: char| {
                 !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_'
             });
+            let lower_clean = clean.to_ascii_lowercase();
             if clean.len() >= 5
-                && clean.to_ascii_lowercase().ends_with(".exe")
+                && lower_clean.ends_with(".exe")
+                && clean
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                && !lower_clean.contains("setup")
+                && !lower_clean.contains("installer")
+                && !lower_clean.ends_with("-64-bit.exe")
+                && !lower_clean.ends_with("-32-bit.exe")
                 && !found.iter().any(|p: &String| p.eq_ignore_ascii_case(clean))
             {
                 found.push(clean.to_string());
@@ -1380,9 +1433,12 @@ Very Long App     Microsoft.VeryLongIdTru…    1.0.0    2.0.0       winget\n";
         let extracted = extract_winget_log_path(fr_out).expect("log path extracted");
         assert!(extracted.ends_with("Git.Git.2.56.log"));
 
-        let inno_log = "Defaulting to Cancel for suppressed message box (Retry/Cancel):\nThe following process(es) use Git for Windows:\nbash.exe (PID 1234)\nssh.exe (PID 5678)\nPlease terminate those processes and retry.";
+        let inno_log = "2026-12-29 14:55:00.123   Original Setup EXE: C:\\Users\\Alice\\AppData\\Local\\Temp\\WinGet\\Git.Git.2.56.1.2\\Git-2.56.1.2-64-bit.exe\n2026-12-29 14:55:00.124   Setup command line: /SL5=\"$1C1458,73226414,1394176,C:\\Users\\Alice\\AppData\\Local\\Temp\\WinGet\\Git.Git.2.56.1.2\\Git-2.56.1.2-64-bit.exe\"\nDefaulting to Cancel for suppressed message box (Retry/Cancel):\nThe following process(es) use Git for Windows:\nbash.exe (PID 1234)\nsleep.exe (PID 5678)\nPlease terminate those processes and retry.";
         let diag = diagnose_winget_failure(fr_out, "", Some(inno_log));
-        assert!(diag.contains("bash.exe") && diag.contains("ssh.exe"));
+        assert!(diag.contains("bash.exe") && diag.contains("sleep.exe"));
+        assert!(!diag.contains("Alice"));
+        assert!(!diag.contains("SL5"));
+        assert!(!diag.contains("Git-2.56"));
         assert!(diag.contains("Fermez-les"));
 
         let license_diag =
