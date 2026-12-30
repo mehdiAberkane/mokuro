@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-virtualization"
+description = "Enables the scan_virtualization command without any pre-configured scope."
+commands.allow = ["scan_virtualization"]
+
+[[permission]]
+identifier = "deny-scan-virtualization"
+description = "Denies the scan_virtualization command without any pre-configured scope."
+commands.deny = ["scan_virtualization"]

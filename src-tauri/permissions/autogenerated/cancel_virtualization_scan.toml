@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-virtualization-scan"
+description = "Enables the cancel_virtualization_scan command without any pre-configured scope."
+commands.allow = ["cancel_virtualization_scan"]
+
+[[permission]]
+identifier = "deny-cancel-virtualization-scan"
+description = "Denies the cancel_virtualization_scan command without any pre-configured scope."
+commands.deny = ["cancel_virtualization_scan"]

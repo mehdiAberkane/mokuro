@@ -43,6 +43,7 @@ import type {
   RegistryCleanResult,
   RestorePointActionResult,
   RestorePointsReport,
+  VirtualizationReport,
 } from "../types/inventory";
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -173,6 +174,22 @@ export async function checkDriverUpdates(): Promise<DriverUpdatesReport> {
 
 export async function openWindowsUpdateOptional(): Promise<void> {
   return invoke<void>("open_windows_update_optional");
+}
+
+export async function scanVirtualization(customDirs: string[]): Promise<VirtualizationReport> {
+  return invoke<VirtualizationReport>("scan_virtualization", { customDirs });
+}
+
+export async function cancelVirtualizationScan(): Promise<void> {
+  return invoke<void>("cancel_virtualization_scan");
+}
+
+export async function openVirtualizationLocation(itemId: string): Promise<void> {
+  return invoke<void>("open_virtualization_location", { itemId });
+}
+
+export async function deleteVirtualizationItem(itemId: string): Promise<string> {
+  return invoke<string>("delete_virtualization_item", { itemId });
 }
 
 export async function scanSystemClean(): Promise<SystemCleanReport> {

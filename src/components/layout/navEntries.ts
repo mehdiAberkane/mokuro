@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   ArrowUpCircle,
+  Box,
   Eraser,
   FolderSearch,
   Gamepad2,
@@ -39,6 +40,7 @@ export const PRIMARY_NAV: NavEntry[] = [
   { id: "system-clean", label: "Nettoyage système", icon: Eraser },
   { id: "startup", label: "Démarrage", icon: Power },
   { id: "extensions", label: "Extensions", icon: Puzzle },
+  { id: "virtualization", label: "Virtualisation", icon: Box },
   { id: "uninstall", label: "File & journal", icon: ListChecks },
 ];
 
