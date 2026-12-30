@@ -31,6 +31,13 @@ export interface MokuroSettings {
   privacyMode: boolean;
 }
 
+export interface AutostartStatus {
+  enabled: boolean;
+  supported: boolean;
+  scope: string;
+  note: string | null;
+}
+
 export interface UninstallPlan {
   executable: string;
   args: string[];
