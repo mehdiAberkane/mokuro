@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUpCircle,
   Check,
+  Cpu,
   ExternalLink,
   RefreshCw,
   ShieldAlert,
@@ -30,14 +31,16 @@ import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ItemIcon } from "../components/inventory/ItemIcon";
-import { formatPackageManager, platformLabels } from "../utils/platform";
+import { formatPackageManager, isMacPlatform, platformLabels } from "../utils/platform";
 import { appendActivityEntry } from "../utils/activityJournal";
+import { DriversSection } from "../components/updates/DriversSection";
 
 interface UpdatesPageProps {
   items: InstalledItem[];
   onSelectItem: (item: InstalledItem) => void;
   onRefreshInventory: () => void;
   isScanning?: boolean;
+  privacyMode?: boolean;
 }
 
 export function UpdatesPage({
@@ -45,7 +48,10 @@ export function UpdatesPage({
   onSelectItem,
   onRefreshInventory,
   isScanning = false,
+  privacyMode = false,
 }: UpdatesPageProps) {
+  const mac = isMacPlatform();
+  const [activeTab, setActiveTab] = useState<"packages" | "drivers">("packages");
   const [report, setReport] = useSessionState<PackageUpdatesReport | null>("updates.report", null);
   const [checking, setChecking] = useSessionState("updates.checking", false);
   const [upgradingId, setUpgradingId] = useSessionState<string | null>("updates.upgradingId", null);
@@ -168,6 +174,47 @@ export function UpdatesPage({
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
+      {!mac ? (
+        <div
+          className="inline-flex rounded-xl border border-zinc-800 bg-surface-900/80 p-1"
+          role="tablist"
+          aria-label="Sections de mises à jour"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "packages"}
+            onClick={() => setActiveTab("packages")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === "packages"
+                ? "bg-indigo-600 text-white"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            <ArrowUpCircle className="h-3.5 w-3.5" />
+            <span>Logiciels ({managerName || "winget"})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "drivers"}
+            onClick={() => setActiveTab("drivers")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === "drivers"
+                ? "bg-indigo-600 text-white"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            <span>Pilotes matériels (Windows Update)</span>
+          </button>
+        </div>
+      ) : null}
+
+      {!mac && activeTab === "drivers" ? (
+        <DriversSection privacyMode={privacyMode} />
+      ) : (
+        <>
       {/* Header card */}
       <Card className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -438,6 +485,8 @@ export function UpdatesPage({
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }
