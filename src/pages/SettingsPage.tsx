@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
-import { Check, Copy, EyeOff, FolderPlus, Info, Layers, ShieldCheck, Trash2 } from "lucide-react";
-import type { AppInfo } from "../types/inventory";
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, Copy, EyeOff, FolderPlus, Info, Layers, Power, ShieldCheck, Trash2 } from "lucide-react";
+import type { AppInfo, AutostartStatus } from "../types/inventory";
 import type { UpdateState } from "../services/updaterService";
+import { getAutostartStatus, setAutostartEnabled } from "../services/inventoryService";
+import { appendActivityEntry } from "../utils/activityJournal";
 import { anonymizePathText } from "../utils/privacy";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
@@ -54,6 +56,64 @@ export function SettingsPage({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportStatus, setExportStatus] = useState<"idle" | "copied" | "error">("idle");
+  const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
+  const [autostartLoading, setAutostartLoading] = useState(true);
+  const [autostartBusy, setAutostartBusy] = useState(false);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getAutostartStatus()
+      .then((status) => {
+        if (active) setAutostart(status);
+      })
+      .catch(() => {
+        if (active) {
+          setAutostart({
+            enabled: false,
+            supported: false,
+            scope: "user",
+            note: "Disponible uniquement dans l'application desktop Mokuro.",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setAutostartLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleAutostart = async () => {
+    if (!autostart || !autostart.supported || autostartBusy) return;
+    const nextEnabled = !autostart.enabled;
+    setAutostartBusy(true);
+    setAutostartError(null);
+    try {
+      const updated = await setAutostartEnabled(nextEnabled);
+      setAutostart(updated);
+      appendActivityEntry({
+        category: "startup",
+        title: updated.enabled
+          ? "Lancement automatique de Mokuro activé"
+          : "Lancement automatique de Mokuro désactivé",
+        subtitle: isMacPlatform() ? "LaunchAgent utilisateur" : "HKCU\\...\\Run",
+        status: "done",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAutostartError(privacyMode ? anonymizePathText(msg) : msg);
+      appendActivityEntry({
+        category: "startup",
+        title: "Modification du lancement automatique de Mokuro",
+        status: "failed",
+        error: msg,
+      });
+    } finally {
+      setAutostartBusy(false);
+    }
+  };
 
   const handleCopyAnonymizedExport = async () => {
     try {
@@ -105,6 +165,81 @@ export function SettingsPage({
         onCheckForUpdates={onCheckForUpdates}
         onInstallUpdate={onInstallUpdate}
       />
+
+      {/* System Autostart */}
+      <Card className="p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+              <Power className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                Démarrage avec {isMacPlatform() ? "macOS" : "Windows"}
+              </h2>
+              <p className="text-xs text-zinc-400">
+                {isMacPlatform() ? (
+                  <>
+                    Lance automatiquement Mokuro à l&apos;ouverture de votre session via{" "}
+                    <code>~/Library/LaunchAgents</code>.
+                  </>
+                ) : (
+                  <>
+                    Lance automatiquement Mokuro à l&apos;ouverture de votre session Windows (
+                    <code>HKCU\...\Run</code>, sans droits administrateur).
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          <Badge tone={autostart?.enabled ? "emerald" : "neutral"}>
+            {autostartLoading
+              ? "Vérification…"
+              : autostart?.enabled
+                ? "Activé"
+                : "Désactivé"}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-zinc-100">
+              Lancer Mokuro au démarrage du système
+            </p>
+            <p className="text-xs text-zinc-500">
+              Désactivé par défaut. L&apos;état est relu depuis le système à chaque ouverture de
+              cette page.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Lancer Mokuro au démarrage du système"
+            aria-checked={Boolean(autostart?.enabled)}
+            disabled={autostartLoading || autostartBusy || !autostart?.supported}
+            onClick={() => void handleToggleAutostart()}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+              autostart?.enabled ? "bg-indigo-600" : "bg-zinc-700"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                autostart?.enabled ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+
+        {autostart?.note ? (
+          <p className="text-xs text-amber-200/90">{autostart.note}</p>
+        ) : null}
+
+        {autostartError ? (
+          <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {autostartError}
+          </p>
+        ) : null}
+      </Card>
 
       {/* Custom Portable Folders */}
       <Card className="p-6 space-y-4">

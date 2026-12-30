@@ -54,6 +54,8 @@
     "allow-list-startup-entries",
     "allow-toggle-startup-entry",
     "allow-open-macos-login-items-settings",
+    "allow-get-autostart-status",
+    "allow-set-autostart-enabled",
     "allow-scan-registry-audit",
     "allow-clean-registry-entries",
     "allow-open-registry-backups-dir",

@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
   AuthenticodeInfo,
+  AutostartStatus,
   BrowserCleanExecutionReport,
   BrowserCleanReport,
   BrowserExtensionsReport,
@@ -308,6 +309,14 @@ export async function toggleStartupEntry(
 
 export async function openMacosLoginItemsSettings(): Promise<void> {
   return invoke<void>("open_macos_login_items_settings");
+}
+
+export async function getAutostartStatus(): Promise<AutostartStatus> {
+  return invoke<AutostartStatus>("get_autostart_status");
+}
+
+export async function setAutostartEnabled(enable: boolean): Promise<AutostartStatus> {
+  return invoke<AutostartStatus>("set_autostart_enabled", { enable });
 }
 
 export async function scanRegistryAudit(): Promise<RegistryAuditReport> {

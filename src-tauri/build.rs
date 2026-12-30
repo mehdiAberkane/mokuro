@@ -46,6 +46,8 @@ fn main() {
         "list_startup_entries",
         "toggle_startup_entry",
         "open_macos_login_items_settings",
+        "get_autostart_status",
+        "set_autostart_enabled",
         "scan_registry_audit",
         "clean_registry_entries",
         "open_registry_backups_dir",

@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod autostart;
 pub mod browser_clean;
 pub mod browser_extensions;
 pub mod cache;
@@ -1582,6 +1583,20 @@ async fn open_macos_login_items_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn get_autostart_status() -> Result<autostart::AutostartStatus, String> {
+    tauri::async_runtime::spawn_blocking(autostart::get_autostart_status)
+        .await
+        .map_err(|err| format!("Impossible de lire le statut du démarrage automatique : {err}"))?
+}
+
+#[tauri::command]
+async fn set_autostart_enabled(enable: bool) -> Result<autostart::AutostartStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || autostart::set_autostart_enabled(enable))
+        .await
+        .map_err(|err| format!("Impossible de modifier le démarrage automatique : {err}"))?
+}
+
+#[tauri::command]
 async fn scan_registry_audit(
     app: AppHandle,
     store: State<'_, Arc<registry_audit::RegistryAuditStore>>,
@@ -1789,6 +1804,8 @@ pub fn run() {
             list_startup_entries,
             toggle_startup_entry,
             open_macos_login_items_settings,
+            get_autostart_status,
+            set_autostart_enabled,
             scan_registry_audit,
             clean_registry_entries,
             open_registry_backups_dir,
