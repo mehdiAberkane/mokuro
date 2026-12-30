@@ -413,4 +413,49 @@ describe("ItemDetailDrawer secure quick actions", () => {
     expect(mockCancelItemSignature).toHaveBeenCalledExactlyOnceWith("mac:io.lent");
     userAgent.mockRestore();
   });
+
+  it("calls onUninstallStarted before executeItemUninstall and onUninstallCompleted for direct AppX removal (MOK-88)", async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    const storeItem: InstalledItem = {
+      ...ITEM,
+      id: "msstore:acme.app",
+      name: "Acme Store App",
+      source: "ms_store",
+      uninstallString: "appx:Acme.App_1.0.0.0_x64__abc",
+    };
+
+    mockInspectItemUninstall.mockResolvedValueOnce({
+      method: "appx",
+      executable: "Windows.Management.Deployment.PackageManager",
+      args: ["Acme.App_1.0.0.0_x64__abc"],
+      workingDir: "",
+      isMsiexec: false,
+      isSteamUri: false,
+      token: "tok-appx",
+      signatureStatus: null,
+      signer: null,
+      warnings: [],
+    });
+    mockExecuteItemUninstall.mockImplementationOnce(async () => {
+      order.push("execute");
+    });
+
+    render(
+      <ItemDetailDrawer
+        item={storeItem}
+        onClose={vi.fn()}
+        onUninstallStarted={() => order.push("started")}
+        onUninstallCompleted={() => order.push("completed")}
+        onUninstallFailed={() => order.push("failed")}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Désinstaller…" }));
+    await user.click(
+      await screen.findByRole("button", { name: /Désinstaller l'application|Confirmer/i }),
+    );
+
+    expect(order).toEqual(["started", "execute", "completed"]);
+  });
 });

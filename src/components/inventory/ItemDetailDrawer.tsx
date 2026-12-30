@@ -65,6 +65,8 @@ interface ItemDetailDrawerProps {
   onRefreshInventory?: () => void;
   isScanning?: boolean;
   onUninstallStarted?: (item: InstalledItem) => void;
+  onUninstallCompleted?: (item: InstalledItem) => void;
+  onUninstallFailed?: (item: InstalledItem) => void;
   onItemSizeUpdated?: (update: ItemSizeUpdate) => void;
   onClose: () => void;
 }
@@ -116,6 +118,8 @@ export function ItemDetailDrawer({
   onRefreshInventory,
   isScanning = false,
   onUninstallStarted,
+  onUninstallCompleted,
+  onUninstallFailed,
   onItemSizeUpdated,
   onClose,
 }: ItemDetailDrawerProps) {
@@ -298,17 +302,24 @@ export function ItemDetailDrawer({
 
   const handleConfirmUninstall = async () => {
     if (!uninstallPlan) return;
+    const isDirect = Boolean(DIRECT_UNINSTALL[uninstallPlan.method]);
     setActionBusy(true);
     setActionError(null);
+    // Déclaré AVANT l'appel IPC : les méthodes directes (AppX, Corbeille, Homebrew) émettent
+    // `inventory:uninstall-finished` avant que `executeItemUninstall` ne rende la main (MOK-88).
+    onUninstallStarted?.(item);
     try {
       await executeItemUninstall(item.id, uninstallPlan.token);
       setInspected(null);
-      onUninstallStarted?.(item);
+      if (isDirect) {
+        onUninstallCompleted?.(item);
+      }
       setActionSuccess(
         DIRECT_UNINSTALL[uninstallPlan.method]?.success ??
           "Désinstalleur lancé. La liste s'actualisera automatiquement à la fin de l'opération (ou cliquez sur « Actualiser »).",
       );
     } catch (err) {
+      onUninstallFailed?.(item);
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setActionBusy(false);
