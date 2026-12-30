@@ -568,6 +568,18 @@ pub fn analyze_directory(
     (report, id_pairs)
 }
 
+/// Construit l'argument brut `explorer.exe /select,"<chemin>"` (MOK-85).
+///
+/// Sous Windows, `Command::arg(format!("/select,{clean}"))` entoure tout l'argument de guillemets
+/// dès que le chemin contient un espace (`"/select,C:\..."`), ce qu'`explorer.exe` refuse en
+/// retombant sur Mes Documents. Placer les guillemets *après* `/select,` via `raw_arg` gère à la
+/// fois les espaces, les virgules et les caractères accentués.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn explorer_select_raw_arg(clean_path: &str) -> String {
+    let sanitized = clean_path.replace(['"', '\r', '\n', '\0'], "");
+    format!("/select,\"{sanitized}\"")
+}
+
 /// Révèle un fichier analysé dans l'Explorateur Windows ou le Finder macOS.
 pub fn open_analyzed_file_location(path: &Path) -> Result<(), String> {
     let canonical = fs::canonicalize(path)
@@ -578,12 +590,14 @@ pub fn open_analyzed_file_location(path: &Path) -> Result<(), String> {
 
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+
         let clean = strip_win_verbatim(&canonical);
         let system_root = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
         std::process::Command::new(system_root.join("explorer.exe"))
-            .arg(format!("/select,{clean}"))
+            .raw_arg(explorer_select_raw_arg(&clean))
             .spawn()
             .map_err(|e| format!("Impossible d'ouvrir l'Explorateur : {e}"))?;
         Ok(())
@@ -746,6 +760,16 @@ mod tests {
         assert!(report.cancelled);
         assert_eq!(report.total_files, 0);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn builds_explorer_select_raw_arg_with_spaces_and_commas() {
+        let arg = explorer_select_raw_arg("C:\\Users\\Alice\\Mes Images\\photo, vacances (1).jpg");
+        assert_eq!(
+            arg,
+            "/select,\"C:\\Users\\Alice\\Mes Images\\photo, vacances (1).jpg\""
+        );
+        assert!(!arg.starts_with('"'));
     }
 
     #[test]

@@ -1225,6 +1225,8 @@ pub fn open_winget_log_file(raw_path: &str) -> Result<(), String> {
         );
     }
 
+    use std::os::windows::process::CommandExt;
+
     let canonical = std::fs::canonicalize(candidate)
         .map_err(|_| "Impossible de résoudre le chemin du journal.".to_string())?;
     let clean = canonical
@@ -1233,7 +1235,7 @@ pub fn open_winget_log_file(raw_path: &str) -> Result<(), String> {
         .to_string();
     let windows_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
     Command::new(format!("{windows_dir}\\explorer.exe"))
-        .arg(format!("/select,{clean}"))
+        .raw_arg(crate::disk_analyzer::explorer_select_raw_arg(&clean))
         .current_dir(crate::actions::system_dir())
         .spawn()
         .map_err(|e| format!("Impossible d'ouvrir l'Explorateur Windows : {e}"))?;
