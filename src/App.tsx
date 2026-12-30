@@ -76,6 +76,7 @@ import { UninstallQueuePage } from "./pages/UninstallQueuePage";
 import { SpaceAdvisorPage } from "./pages/SpaceAdvisorPage";
 import { StartupPage } from "./pages/StartupPage";
 import { ExtensionsPage } from "./pages/ExtensionsPage";
+import { VirtualizationPage } from "./pages/VirtualizationPage";
 import { SystemCleanPage } from "./pages/SystemCleanPage";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
@@ -814,6 +815,8 @@ export default function App() {
         return <StartupPage privacyMode={privacyMode} />;
       case "extensions":
         return <ExtensionsPage privacyMode={privacyMode} />;
+      case "virtualization":
+        return <VirtualizationPage privacyMode={privacyMode} />;
       case "updates":
         return (
           <UpdatesPage
@@ -821,6 +824,7 @@ export default function App() {
             onSelectItem={handleSelectItem}
             onRefreshInventory={handleRefresh}
             isScanning={isScanning}
+            privacyMode={privacyMode}
           />
         );
       case "reinstall":

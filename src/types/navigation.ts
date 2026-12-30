@@ -10,6 +10,7 @@ export type PageId =
   | "system-clean"
   | "startup"
   | "extensions"
+  | "virtualization"
   | "updates"
   | "reinstall"
   | "uninstall"
@@ -88,6 +89,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "Extensions",
     title: "Extensions de navigateurs",
     subtitle: "Ce qui est installé dans vos navigateurs, et ce que chaque extension peut lire ou modifier",
+  },
+  virtualization: {
+    id: "virtualization",
+    label: "Virtualisation",
+    title: "Machines virtuelles & Docker",
+    subtitle: "Recense les VM (VMware, VirtualBox, Hyper-V/WSL, UTM, Parallels) et images/conteneurs Docker avec leur taille et dernière utilisation",
   },
   updates: {
     id: "updates",

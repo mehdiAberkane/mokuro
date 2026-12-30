@@ -75,6 +75,53 @@ export interface DriverUpdatesReport {
   error: string | null;
 }
 
+export type VirtualizationEngine =
+  | "docker"
+  | "vmware"
+  | "virtualbox"
+  | "hyperv_wsl"
+  | "utm"
+  | "parallels";
+
+export type VirtualizationItemKind =
+  | "vm"
+  | "docker_image"
+  | "docker_container"
+  | "docker_disk";
+
+export interface VirtualizationItem {
+  id: string;
+  engine: VirtualizationEngine;
+  kind: VirtualizationItemKind;
+  name: string;
+  subtitle: string | null;
+  sizeBytes: number;
+  lastUsedDate: string | null;
+  running: boolean;
+  runningReason: string | null;
+  path: string | null;
+  canOpenLocation: boolean;
+  canDelete: boolean;
+  deleteMode: string;
+}
+
+export interface DockerStatus {
+  installed: boolean;
+  daemonRunning: boolean;
+  diskPath: string | null;
+  diskSizeBytes: number | null;
+  note: string | null;
+}
+
+export interface VirtualizationReport {
+  items: VirtualizationItem[];
+  totalBytes: number;
+  docker: DockerStatus;
+  customDirs: string[];
+  scannedAtMs: number;
+  cancelled: boolean;
+}
+
 export interface UninstallPlan {
   executable: string;
   args: string[];

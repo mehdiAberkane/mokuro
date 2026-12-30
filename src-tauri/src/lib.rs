@@ -42,6 +42,7 @@ pub mod system_activity;
 pub mod system_clean;
 pub mod temperatures;
 pub mod usage;
+pub mod virtualization;
 pub mod widget_summary;
 
 use std::collections::HashMap;
@@ -147,6 +148,32 @@ struct DiskAnalyzerCoordinator(ScanCoordinator);
 
 #[derive(Default)]
 struct DuplicateSearchCoordinator(ScanCoordinator);
+
+#[derive(Default)]
+struct VirtualizationScanCoordinator(ScanCoordinator);
+
+#[derive(Default)]
+struct VirtualizationStore {
+    by_id: RwLock<HashMap<String, virtualization::StoredTarget>>,
+}
+
+impl VirtualizationStore {
+    fn replace_all(&self, targets: HashMap<String, virtualization::StoredTarget>) {
+        if let Ok(mut map) = self.by_id.write() {
+            *map = targets;
+        }
+    }
+
+    fn get(&self, id: &str) -> Option<virtualization::StoredTarget> {
+        self.by_id.read().ok().and_then(|map| map.get(id).cloned())
+    }
+
+    fn remove(&self, id: &str) {
+        if let Ok(mut map) = self.by_id.write() {
+            map.remove(id);
+        }
+    }
+}
 
 /// État autoritaire côté Rust indexant les éléments découverts par `ItemId` :
 /// les commandes IPC sensibles n'acceptent jamais de chemin ou commande libre du frontend.
@@ -809,6 +836,59 @@ async fn open_windows_update_optional() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(drivers::open_windows_update_optional)
         .await
         .map_err(|err| format!("Impossible d'ouvrir Windows Update : {err}"))?
+}
+
+#[tauri::command]
+async fn scan_virtualization(
+    custom_dirs: Vec<String>,
+    store: State<'_, VirtualizationStore>,
+    coordinator: State<'_, VirtualizationScanCoordinator>,
+) -> Result<virtualization::VirtualizationReport, String> {
+    let cancel = coordinator.0.start_new_generation();
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        virtualization::scan_virtualization(&custom_dirs, &cancel)
+    })
+    .await
+    .map_err(|err| format!("Échec du scan de virtualisation : {err}"))?;
+
+    if !output.report.cancelled {
+        store.replace_all(output.targets);
+    }
+    Ok(output.report)
+}
+
+#[tauri::command]
+fn cancel_virtualization_scan(coordinator: State<'_, VirtualizationScanCoordinator>) {
+    coordinator.0.cancel_active();
+}
+
+#[tauri::command]
+async fn open_virtualization_location(
+    item_id: String,
+    store: State<'_, VirtualizationStore>,
+) -> Result<(), String> {
+    let target = store.get(&item_id).ok_or_else(|| {
+        "Élément introuvable dans le dernier scan (relancez l'analyse).".to_string()
+    })?;
+    tauri::async_runtime::spawn_blocking(move || virtualization::open_target_location(&target))
+        .await
+        .map_err(|err| format!("Impossible d'ouvrir l'emplacement : {err}"))?
+}
+
+#[tauri::command]
+async fn delete_virtualization_item(
+    item_id: String,
+    store: State<'_, VirtualizationStore>,
+) -> Result<String, String> {
+    let target = store.get(&item_id).ok_or_else(|| {
+        "Élément introuvable dans le dernier scan (relancez l'analyse).".to_string()
+    })?;
+    let message =
+        tauri::async_runtime::spawn_blocking(move || virtualization::delete_target(&target))
+            .await
+            .map_err(|err| format!("Échec de la suppression : {err}"))??;
+    store.remove(&item_id);
+    Ok(message)
 }
 
 #[tauri::command]
@@ -1766,6 +1846,8 @@ pub fn run() {
         .manage(disk_analyzer::DiskAnalyzerStore::default())
         .manage(DuplicateSearchCoordinator::default())
         .manage(duplicates::DuplicateStore::default())
+        .manage(VirtualizationScanCoordinator::default())
+        .manage(VirtualizationStore::default())
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         .manage(Arc::new(registry_audit::RegistryAuditStore::default()))
         .manage(Arc::new(restore_points::RestorePointStore::default()))
@@ -1810,6 +1892,10 @@ pub fn run() {
             list_installed_drivers,
             check_driver_updates,
             open_windows_update_optional,
+            scan_virtualization,
+            cancel_virtualization_scan,
+            open_virtualization_location,
+            delete_virtualization_item,
             scan_system_clean,
             execute_system_clean,
             scan_browser_clean,
