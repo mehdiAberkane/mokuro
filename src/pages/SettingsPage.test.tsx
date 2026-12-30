@@ -80,4 +80,39 @@ describe("SettingsPage — Démarrage automatique", () => {
       expect(toggle.getAttribute("aria-checked")).toBe("false");
     });
   });
+
+  it("permet de changer l'apparence visuelle et persiste le thème choisi", async () => {
+    const user = userEvent.setup();
+    mocks.getAutostartStatus.mockResolvedValueOnce({
+      enabled: false,
+      supported: true,
+      scope: "user",
+      note: null,
+    });
+
+    render(
+      <SettingsPage
+        appInfo={{ name: "mokuro", version: "0.9.0", platform: "windows" }}
+        portableDirs={[]}
+        onAddPortableDir={vi.fn()}
+        onRemovePortableDir={vi.fn()}
+        privacyMode={false}
+        onTogglePrivacyMode={vi.fn()}
+        onExportAnonymizedJson={vi.fn().mockResolvedValue("{}")}
+        updateState={INITIAL_UPDATE_STATE}
+        onCheckForUpdates={vi.fn()}
+        onInstallUpdate={vi.fn()}
+      />,
+    );
+
+    const nordOption = screen.getByRole("radio", { name: /Ardoise Nord/i });
+    await user.click(nordOption);
+    expect(nordOption.getAttribute("aria-checked")).toBe("true");
+    expect(document.documentElement.dataset.theme).toBe("nord");
+
+    const lightOption = screen.getByRole("radio", { name: /Clair/i });
+    await user.click(lightOption);
+    expect(lightOption.getAttribute("aria-checked")).toBe("true");
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
 });

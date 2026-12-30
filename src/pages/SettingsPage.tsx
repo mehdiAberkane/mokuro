@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, EyeOff, FolderPlus, Info, Layers, Power, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, Copy, EyeOff, FolderPlus, Info, Layers, Palette, Power, ShieldCheck, Trash2 } from "lucide-react";
 import type { AppInfo, AutostartStatus } from "../types/inventory";
 import type { UpdateState } from "../services/updaterService";
 import { getAutostartStatus, setAutostartEnabled } from "../services/inventoryService";
 import { appendActivityEntry } from "../utils/activityJournal";
 import { anonymizePathText } from "../utils/privacy";
+import { getThemeOption, loadTheme, setTheme, THEMES, type ThemeId } from "../utils/theme";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -60,6 +61,12 @@ export function SettingsPage({
   const [autostartLoading, setAutostartLoading] = useState(true);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
+  const [activeTheme, setActiveTheme] = useState<ThemeId>(() => loadTheme());
+
+  const handleSelectTheme = (id: ThemeId) => {
+    setTheme(id);
+    setActiveTheme(id);
+  };
 
   useEffect(() => {
     let active = true;
@@ -165,6 +172,66 @@ export function SettingsPage({
         onCheckForUpdates={onCheckForUpdates}
         onInstallUpdate={onInstallUpdate}
       />
+
+      {/* Appearance & Themes */}
+      <Card className="p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-400">
+              <Palette className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">Apparence &amp; thèmes</h2>
+              <p className="text-xs text-zinc-400">
+                Personnalisez la palette de Mokuro et de sa mini-fenêtre. Le choix est conservé
+                localement et appliqué dès le démarrage.
+              </p>
+            </div>
+          </div>
+          <Badge tone="indigo">{getThemeOption(activeTheme).name}</Badge>
+        </div>
+
+        <div
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          role="radiogroup"
+          aria-label="Choisir un thème visuel"
+        >
+          {THEMES.map((theme) => {
+            const selected = activeTheme === theme.id;
+            return (
+              <button
+                key={theme.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => handleSelectTheme(theme.id)}
+                className={`flex flex-col gap-2.5 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                  selected
+                    ? "border-indigo-500 bg-indigo-500/10"
+                    : "border-zinc-800 bg-surface-950/50 hover:border-zinc-700"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    {theme.swatches.map((hex, index) => (
+                      <span
+                        key={index}
+                        className="h-4 w-4 rounded-full border border-zinc-700/80"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                  {selected ? <Check className="h-4 w-4 text-indigo-400" /> : null}
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-zinc-100">{theme.name}</p>
+                  <p className="text-[11px] leading-snug text-zinc-400">{theme.description}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
 
       {/* System Autostart */}
       <Card className="p-6 space-y-4">
