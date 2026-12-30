@@ -50,11 +50,21 @@ pub struct BrowserSummary {
     pub id: String,
     pub name: String,
     pub is_running: bool,
+    pub running_in_background: bool,
     pub access_limited: bool,
     pub access_note: Option<String>,
     pub profile_count: usize,
     pub total_bytes: u64,
     pub categories: Vec<BrowserCategorySummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseBrowserResult {
+    pub browser_id: String,
+    pub browser_name: String,
+    pub closed: bool,
+    pub still_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,9 +145,79 @@ fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-/// Détecte les noms de processus actifs en minuscules (sans alourdir les dépendances).
+#[derive(Debug, Default)]
+struct RunningProcessSnapshot {
+    all_names: HashSet<String>,
+    visible_window_names: HashSet<String>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            if in_quotes && chars.peek() == Some(&'"') {
+                current.push('"');
+                let _ = chars.next();
+            } else {
+                in_quotes = !in_quotes;
+            }
+        } else if ch == ',' && !in_quotes {
+            fields.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    fields.push(current);
+    fields
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_meaningful_window_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "n/a" | "non applicable" | "olemainthreadwndname"
+    )
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_tasklist_verbose_csv(stdout: &str) -> RunningProcessSnapshot {
+    let mut snapshot = RunningProcessSnapshot::default();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let fields = parse_csv_fields(trimmed);
+        let Some(name_raw) = fields.first() else {
+            continue;
+        };
+        let name = name_raw.trim().to_ascii_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        snapshot.all_names.insert(name.clone());
+        if let Some(window_title) = fields.last()
+            && fields.len() >= 9
+            && is_meaningful_window_title(window_title)
+        {
+            snapshot.visible_window_names.insert(name);
+        }
+    }
+    snapshot
+}
+
+/// Détecte les noms de processus actifs en minuscules et ceux qui ont une fenêtre visible.
 #[cfg(windows)]
-fn running_process_names() -> HashSet<String> {
+fn running_process_snapshot() -> RunningProcessSnapshot {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -146,49 +226,197 @@ fn running_process_names() -> HashSet<String> {
         .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
     let tasklist = system_root.join("System32").join("tasklist.exe");
     let Ok(output) = Command::new(tasklist)
-        .args(["/FO", "CSV", "/NH"])
+        .args(["/V", "/FO", "CSV", "/NH"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
-        return HashSet::new();
+        return RunningProcessSnapshot::default();
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut names = HashSet::new();
-    for line in stdout.lines() {
-        if let Some(rest) = line.strip_prefix('"')
-            && let Some((name, _)) = rest.split_once('"')
-        {
-            names.insert(name.to_ascii_lowercase());
-        }
-    }
-    names
+    parse_tasklist_verbose_csv(&stdout)
 }
 
 #[cfg(target_os = "macos")]
-fn running_process_names() -> HashSet<String> {
+fn running_process_snapshot() -> RunningProcessSnapshot {
     let Ok(output) = Command::new("/bin/ps").args(["-axo", "comm="]).output() else {
-        return HashSet::new();
+        return RunningProcessSnapshot::default();
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut names = HashSet::new();
+    let mut snapshot = RunningProcessSnapshot::default();
     for line in stdout.lines() {
         let trimmed = line.trim();
         if let Some(base) = Path::new(trimmed).file_name().and_then(|s| s.to_str()) {
-            names.insert(base.to_ascii_lowercase());
+            let lower = base.to_ascii_lowercase();
+            snapshot.all_names.insert(lower.clone());
+            snapshot.visible_window_names.insert(lower);
         }
     }
-    names
+    snapshot
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn running_process_names() -> HashSet<String> {
-    HashSet::new()
+fn running_process_snapshot() -> RunningProcessSnapshot {
+    RunningProcessSnapshot::default()
 }
 
 fn is_browser_running(running: &HashSet<String>, process_names: &[&str]) -> bool {
     process_names
         .iter()
         .any(|p| running.contains(&p.to_ascii_lowercase()))
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+struct BrowserCloseTarget {
+    id: &'static str,
+    name: &'static str,
+    windows_exe: Option<&'static str>,
+    macos_app_name: &'static str,
+    process_names: &'static [&'static str],
+}
+
+/// Table blanche stricte : le frontend n'envoie qu'un identifiant connu, jamais un nom de processus.
+/// Ne jamais inclure `msedgewebview2.exe` (moteur WebView2 de Mokuro).
+fn browser_close_target(browser_id: &str) -> Option<BrowserCloseTarget> {
+    match browser_id {
+        "chrome" => Some(BrowserCloseTarget {
+            id: "chrome",
+            name: "Google Chrome",
+            windows_exe: Some("chrome.exe"),
+            macos_app_name: "Google Chrome",
+            process_names: &["chrome.exe", "Google Chrome"],
+        }),
+        "edge" => Some(BrowserCloseTarget {
+            id: "edge",
+            name: "Microsoft Edge",
+            windows_exe: Some("msedge.exe"),
+            macos_app_name: "Microsoft Edge",
+            process_names: &["msedge.exe", "Microsoft Edge"],
+        }),
+        "brave" => Some(BrowserCloseTarget {
+            id: "brave",
+            name: "Brave",
+            windows_exe: Some("brave.exe"),
+            macos_app_name: "Brave Browser",
+            process_names: &["brave.exe", "Brave Browser"],
+        }),
+        "opera" => Some(BrowserCloseTarget {
+            id: "opera",
+            name: "Opera",
+            windows_exe: Some("opera.exe"),
+            macos_app_name: "Opera",
+            process_names: &["opera.exe", "Opera"],
+        }),
+        "firefox" => Some(BrowserCloseTarget {
+            id: "firefox",
+            name: "Mozilla Firefox",
+            windows_exe: Some("firefox.exe"),
+            macos_app_name: "Firefox",
+            process_names: &["firefox.exe", "firefox"],
+        }),
+        "safari" => Some(BrowserCloseTarget {
+            id: "safari",
+            name: "Safari",
+            windows_exe: None,
+            macos_app_name: "Safari",
+            process_names: &["Safari"],
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+pub fn close_browser(browser_id: &str) -> Result<CloseBrowserResult, String> {
+    use std::os::windows::process::CommandExt;
+    use std::thread;
+    use std::time::Duration;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let target = browser_close_target(browser_id)
+        .ok_or_else(|| format!("Navigateur inconnu ou non pris en charge : {browser_id}"))?;
+    let exe = target.windows_exe.ok_or_else(|| {
+        format!(
+            "La fermeture automatique de {} n'est pas disponible sous Windows.",
+            target.name
+        )
+    })?;
+
+    // Garde-fou explicite : ne jamais toucher au moteur WebView2 de Mokuro.
+    if exe.eq_ignore_ascii_case("msedgewebview2.exe") {
+        return Err("Refus de fermer le moteur WebView2 système.".to_string());
+    }
+
+    let system_root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    let taskkill = system_root.join("System32").join("taskkill.exe");
+
+    // 1. Fermeture gracieuse (WM_CLOSE) des éventuelles fenêtres ouvertes.
+    let _ = Command::new(&taskkill)
+        .args(["/IM", exe])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    thread::sleep(Duration::from_millis(800));
+    let mut snapshot = running_process_snapshot();
+
+    // 2. Arrêt des processus d'arrière-plan résiduels (ex. Startup Boost sans fenêtre).
+    if is_browser_running(&snapshot.all_names, target.process_names) {
+        let _ = Command::new(&taskkill)
+            .args(["/F", "/IM", exe])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        thread::sleep(Duration::from_millis(600));
+        snapshot = running_process_snapshot();
+    }
+
+    let still_running = is_browser_running(&snapshot.all_names, target.process_names);
+    Ok(CloseBrowserResult {
+        browser_id: target.id.to_string(),
+        browser_name: target.name.to_string(),
+        closed: !still_running,
+        still_running,
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub fn close_browser(browser_id: &str) -> Result<CloseBrowserResult, String> {
+    use std::thread;
+    use std::time::Duration;
+
+    let target = browser_close_target(browser_id)
+        .ok_or_else(|| format!("Navigateur inconnu ou non pris en charge : {browser_id}"))?;
+
+    let script = format!("tell application \"{}\" to quit", target.macos_app_name);
+    let _ = Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .output();
+
+    let mut still_running = true;
+    for _ in 0..4 {
+        thread::sleep(Duration::from_millis(500));
+        let snapshot = running_process_snapshot();
+        still_running = is_browser_running(&snapshot.all_names, target.process_names);
+        if !still_running {
+            break;
+        }
+    }
+
+    Ok(CloseBrowserResult {
+        browser_id: target.id.to_string(),
+        browser_name: target.name.to_string(),
+        closed: !still_running,
+        still_running,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn close_browser(browser_id: &str) -> Result<CloseBrowserResult, String> {
+    let _ = browser_id;
+    Err(
+        "La fermeture automatique des navigateurs n'est pas prise en charge sur ce système."
+            .to_string(),
+    )
 }
 
 pub(crate) fn discover_chromium_profiles(user_data_dir: &Path) -> Vec<PathBuf> {
@@ -810,7 +1038,7 @@ fn find_protected_domains_in_file(path: &Path, domains: &[String]) -> Vec<String
     matched
 }
 
-fn scan_with_specs(specs: &[BrowserSpec], running: &HashSet<String>) -> BrowserCleanReport {
+fn scan_with_specs(specs: &[BrowserSpec], running: &RunningProcessSnapshot) -> BrowserCleanReport {
     let mut browsers = Vec::with_capacity(specs.len());
     let mut grand_total = 0u64;
 
@@ -835,10 +1063,14 @@ fn scan_with_specs(specs: &[BrowserSpec], running: &HashSet<String>) -> BrowserC
         }
 
         grand_total = grand_total.saturating_add(browser_total);
+        let is_running = is_browser_running(&running.all_names, spec.process_names);
+        let has_visible_window =
+            is_browser_running(&running.visible_window_names, spec.process_names);
         browsers.push(BrowserSummary {
             id: spec.id.clone(),
             name: spec.name.clone(),
-            is_running: is_browser_running(running, spec.process_names),
+            is_running,
+            running_in_background: is_running && !has_visible_window,
             access_limited: spec.access_limited,
             access_note: spec.access_note.clone(),
             profile_count: spec.profile_count,
@@ -957,7 +1189,7 @@ fn execute_with_specs(
 
 pub fn scan_browser_clean() -> BrowserCleanReport {
     let specs = discover_browsers();
-    let running = running_process_names();
+    let running = running_process_snapshot();
     scan_with_specs(&specs, &running)
 }
 
@@ -1008,7 +1240,7 @@ mod tests {
         .expect("chrome spec");
         let specs = vec![spec];
 
-        let report = scan_with_specs(&specs, &HashSet::new());
+        let report = scan_with_specs(&specs, &RunningProcessSnapshot::default());
         assert_eq!(report.browsers.len(), 1);
         assert_eq!(report.browsers[0].profile_count, 1);
         let cache = report.browsers[0]
@@ -1103,7 +1335,7 @@ mod tests {
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
 
         let specs = [chrome.expect("chrome"), firefox.expect("firefox")];
-        let report = scan_with_specs(&specs, &HashSet::new());
+        let report = scan_with_specs(&specs, &RunningProcessSnapshot::default());
         assert!(
             report
                 .browsers
@@ -1123,5 +1355,58 @@ mod tests {
         let specs = Vec::new();
         assert!(execute_with_specs(&specs, &[], &[]).is_err());
         assert!(execute_with_specs(&specs, &["../evil:cache".to_string()], &[]).is_err());
+    }
+
+    #[test]
+    fn distinguishes_background_browser_from_visible_window_and_ignores_webview2() {
+        let csv = concat!(
+            "\"msedge.exe\",\"1001\",\"Console\",\"1\",\"80 000 Ko\",\"Running\",\"PC\\User\",\"0:00:05\",\"N/A\"\n",
+            "\"msedge.exe\",\"1002\",\"Console\",\"1\",\"40 000 Ko\",\"Running\",\"PC\\User\",\"0:00:02\",\"Non applicable\"\n",
+            "\"msedgewebview2.exe\",\"2001\",\"Console\",\"1\",\"90 000 Ko\",\"Running\",\"PC\\User\",\"0:00:10\",\"Mokuro\"\n",
+            "\"chrome.exe\",\"3001\",\"Console\",\"1\",\"120 000 Ko\",\"Running\",\"PC\\User\",\"0:01:00\",\"GitHub - Google Chrome\"\n",
+            "\"chrome.exe\",\"3002\",\"Console\",\"1\",\"30 000 Ko\",\"Running\",\"PC\\User\",\"0:00:01\",\"N/A\"\n",
+        );
+        let snapshot = parse_tasklist_verbose_csv(csv);
+
+        let root = temp_test_dir("bg-detect");
+        let edge_dir = root.join("edge");
+        let chrome_dir = root.join("chrome");
+        fs::create_dir_all(edge_dir.join("Default").join("Cache")).unwrap();
+        fs::create_dir_all(chrome_dir.join("Default").join("Cache")).unwrap();
+
+        let specs = vec![
+            build_chromium_spec("edge", "Microsoft Edge", &["msedge.exe"], &edge_dir, vec![])
+                .unwrap(),
+            build_chromium_spec(
+                "chrome",
+                "Google Chrome",
+                &["chrome.exe"],
+                &chrome_dir,
+                vec![],
+            )
+            .unwrap(),
+        ];
+
+        let report = scan_with_specs(&specs, &snapshot);
+        let edge = report.browsers.iter().find(|b| b.id == "edge").unwrap();
+        let chrome = report.browsers.iter().find(|b| b.id == "chrome").unwrap();
+
+        assert!(edge.is_running);
+        assert!(edge.running_in_background);
+        assert!(chrome.is_running);
+        assert!(!chrome.running_in_background);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn close_browser_whitelist_rejects_arbitrary_ids_and_never_targets_webview2() {
+        assert!(browser_close_target("msedgewebview2.exe").is_none());
+        assert!(browser_close_target("explorer.exe").is_none());
+        assert!(browser_close_target("../edge").is_none());
+
+        let edge = browser_close_target("edge").expect("edge target");
+        assert_eq!(edge.windows_exe, Some("msedge.exe"));
+        assert!(!edge.process_names.contains(&"msedgewebview2.exe"));
     }
 }

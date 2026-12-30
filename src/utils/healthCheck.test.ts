@@ -138,4 +138,25 @@ describe("healthCheck", () => {
     expect(unreadableBrowsers(report)).toEqual(["Nav 0"]);
     expect(unreadableBrowsers(null)).toEqual([]);
   });
+
+  it("distingue un navigateur en arrière-plan (Startup Boost) d'un navigateur ouvert", () => {
+    const bgBrowsers: BrowserCleanReport = {
+      browsers: [
+        {
+          ...browsers.browsers[0],
+          id: "edge",
+          name: "Microsoft Edge",
+          isRunning: true,
+          runningInBackground: true,
+        },
+      ],
+      totalBytes: 60,
+      scannedAtMs: 0,
+    };
+    const items = buildCleanupItems(null, bgBrowsers, null);
+    expect(items).toHaveLength(1);
+    expect(items[0].blocked).toBe("Microsoft Edge tourne en arrière-plan (Startup Boost).");
+    expect(items[0].browserId).toBe("edge");
+    expect(items[0].runningInBackground).toBe(true);
+  });
 });

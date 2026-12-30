@@ -4,13 +4,14 @@ import {
   CheckCircle2,
   Globe,
   Plus,
+  Power,
   RefreshCw,
   ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
-import type { BrowserCleanExecutionReport, BrowserCleanReport } from "../../types/inventory";
-import { executeBrowserClean, scanBrowserClean } from "../../services/inventoryService";
+import type { BrowserCleanExecutionReport, BrowserCleanReport, BrowserSummary } from "../../types/inventory";
+import { closeBrowser, executeBrowserClean, scanBrowserClean } from "../../services/inventoryService";
 import { useSessionState } from "../../hooks/useSessionState";
 import { formatBytes } from "../../utils/format";
 import { anonymizePathText } from "../../utils/privacy";
@@ -58,7 +59,36 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
   const [exceptions, setExceptions] = useState<string[]>(() => loadCookieExceptions());
   const [domainInput, setDomainInput] = useState("");
   const [lastExecution, setLastExecution] = useState<BrowserCleanExecutionReport | null>(null);
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
+  const [closingBrowserId, setClosingBrowserId] = useState<string | null>(null);
+  const [closeNotice, setCloseNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleCloseBrowser = async (browser: BrowserSummary) => {
+    setClosingBrowserId(browser.id);
+    setConfirmCloseId(null);
+    setError(null);
+    setCloseNotice(null);
+    try {
+      const res = await closeBrowser(browser.id);
+      const refreshed = await scanBrowserClean();
+      setReport(refreshed);
+      if (res.closed) {
+        setCloseNotice(
+          `${res.browserName} a été fermé et l'analyse des navigateurs a été actualisée.`,
+        );
+      } else {
+        setError(
+          `${res.browserName} semble toujours actif en arrière-plan. Fermez-le manuellement puis réanalysez.`,
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(privacyMode ? anonymizePathText(msg) : msg);
+    } finally {
+      setClosingBrowserId(null);
+    }
+  };
 
   const handleScan = async () => {
     setScanning(true);
@@ -337,6 +367,13 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
           </div>
         ) : null}
 
+        {closeNotice ? (
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100 flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{closeNotice}</span>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-100">
             {error}
@@ -369,7 +406,7 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
                   {browser.isRunning ? (
                     <Badge tone="amber" className="gap-1">
                       <AlertTriangle className="h-3 w-3" />
-                      Navigateur ouvert
+                      {browser.runningInBackground ? "En arrière-plan" : "Navigateur ouvert"}
                     </Badge>
                   ) : null}
                   {browser.accessLimited ? <Badge tone="amber">Accès limité</Badge> : null}
@@ -380,10 +417,57 @@ export function BrowserCleanSection({ privacyMode }: BrowserCleanSectionProps) {
               </div>
 
               {browser.isRunning ? (
-                <p className="text-xs text-amber-200/90">
-                  Fermez {browser.name} avant de lancer le nettoyage pour éviter les bases SQLite ou
-                  fichiers de cache verrouillés.
-                </p>
+                <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p>
+                      {browser.runningInBackground
+                        ? `${browser.name} tourne en arrière-plan (Startup Boost ou extensions). Fermez-le pour libérer les fichiers verrouillés.`
+                        : `Fermez ${browser.name} avant de lancer le nettoyage pour éviter les bases SQLite ou fichiers de cache verrouillés.`}
+                    </p>
+                    {confirmCloseId !== browser.id ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={cleaning || closingBrowserId !== null}
+                        onClick={() => setConfirmCloseId(browser.id)}
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        <span>
+                          {closingBrowserId === browser.id
+                            ? "Fermeture…"
+                            : `Fermer ${browser.name}`}
+                        </span>
+                      </Button>
+                    ) : null}
+                  </div>
+                  {confirmCloseId === browser.id ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/25 pt-2">
+                      <span>
+                        {browser.runningInBackground
+                          ? `Arrêter les processus en arrière-plan de ${browser.name} ?`
+                          : `Fermer ${browser.name} ? Les onglets non enregistrés peuvent être perdus.`}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={closingBrowserId !== null}
+                          onClick={() => void handleCloseBrowser(browser)}
+                        >
+                          Confirmer la fermeture
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={closingBrowserId !== null}
+                          onClick={() => setConfirmCloseId(null)}
+                        >
+                          Annuler
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
               {browser.accessNote ? (
                 <p className="text-xs text-amber-200/90">{browser.accessNote}</p>

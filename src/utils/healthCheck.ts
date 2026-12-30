@@ -32,6 +32,10 @@ export interface CleanupItem {
   samples: CleanSampleEntry[];
   /** Raison pour laquelle l'élément ne peut pas être nettoyé maintenant. */
   blocked: string | null;
+  /** Présent pour un navigateur détecté en cours d'exécution afin de proposer sa fermeture. */
+  browserId?: string;
+  browserName?: string;
+  runningInBackground?: boolean;
 }
 
 export function buildCleanupItems(
@@ -57,6 +61,11 @@ export function buildCleanupItems(
   for (const browser of browsers?.browsers ?? []) {
     for (const category of browser.categories) {
       if (category.kind !== "cache") continue;
+      const blocked = browser.isRunning
+        ? browser.runningInBackground
+          ? `${browser.name} tourne en arrière-plan (Startup Boost).`
+          : `Fermez ${browser.name}, puis relancez le bilan.`
+        : null;
       items.push({
         key: `browser:${category.id}`,
         kind: "browser",
@@ -66,7 +75,14 @@ export function buildCleanupItems(
         path: null,
         sizeBytes: category.sizeBytes,
         samples: [],
-        blocked: browser.isRunning ? `Fermez ${browser.name}, puis relancez le bilan.` : null,
+        blocked,
+        ...(browser.isRunning
+          ? {
+              browserId: browser.id,
+              browserName: browser.name,
+              runningInBackground: Boolean(browser.runningInBackground),
+            }
+          : {}),
       });
     }
   }

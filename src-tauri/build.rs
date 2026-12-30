@@ -31,6 +31,7 @@ fn main() {
         "execute_system_clean",
         "scan_browser_clean",
         "execute_browser_clean",
+        "close_browser",
         "list_browser_extensions",
         "open_browser",
         "pick_disk_analyzer_folder",

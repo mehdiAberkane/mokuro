@@ -6,6 +6,7 @@ import type {
   BrowserCleanExecutionReport,
   BrowserCleanReport,
   BrowserExtensionsReport,
+  CloseBrowserResult,
   DiskAnalysisReport,
   DuplicateProgress,
   DuplicateReport,
@@ -189,6 +190,10 @@ export async function executeBrowserClean(
     categoryIds,
     keepCookieDomains,
   });
+}
+
+export async function closeBrowser(browserId: string): Promise<CloseBrowserResult> {
+  return invoke<CloseBrowserResult>("close_browser", { browserId });
 }
 
 export async function pickDiskAnalyzerFolder(): Promise<string | null> {

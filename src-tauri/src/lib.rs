@@ -824,6 +824,13 @@ async fn execute_browser_clean(
 }
 
 #[tauri::command]
+async fn close_browser(browser_id: String) -> Result<browser_clean::CloseBrowserResult, String> {
+    tauri::async_runtime::spawn_blocking(move || browser_clean::close_browser(&browser_id))
+        .await
+        .map_err(|err| format!("Impossible de fermer le navigateur : {err}"))?
+}
+
+#[tauri::command]
 async fn list_browser_extensions() -> Result<browser_extensions::BrowserExtensionsReport, String> {
     tauri::async_runtime::spawn_blocking(browser_extensions::list_browser_extensions)
         .await
@@ -1767,6 +1774,7 @@ pub fn run() {
             execute_system_clean,
             scan_browser_clean,
             execute_browser_clean,
+            close_browser,
             list_browser_extensions,
             open_browser,
             pick_disk_analyzer_folder,
