@@ -46,7 +46,7 @@ import {
   unreadableBrowsers,
   type CleanupItem,
 } from "../utils/healthCheck";
-import { isItemObsolete } from "../utils/inventoryFilter";
+import { isItemObsolete, itemVersionDate } from "../utils/inventoryFilter";
 import { anonymizePathText } from "../utils/privacy";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -720,7 +720,7 @@ export function HealthCheckPage({
             <PreviewList
               rows={obsolete.map((item) => ({
                 id: item.id,
-                content: itemRow(item, item.installDate ?? ""),
+                content: itemRow(item, itemVersionDate(item) ?? ""),
               }))}
             />
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/70 pt-4 text-xs text-zinc-400">

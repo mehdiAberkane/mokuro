@@ -115,6 +115,7 @@ pub fn scan_battlenet_games(application_roots: &[PathBuf]) -> Vec<InstalledItem>
                 size_bytes: None,
                 size_source: SizeSource::Unknown,
                 install_date: None,
+                version_date: None,
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon: None,
@@ -197,6 +198,7 @@ fn complete_from_bundle(game: &mut InstalledItem, app: InstalledItem) {
     game.version = game.version.take().or(app.version);
     game.display_icon = game.display_icon.take().or(app.display_icon);
     game.install_date = game.install_date.take().or(app.install_date);
+    game.version_date = game.version_date.take().or(app.version_date);
     // Un jeu GOG tient entièrement dans son `.app` ; les autres se retirent par leur launcher.
     if game.id.starts_with("launcher:gog:") {
         game.uninstall_string = app.uninstall_string;
@@ -298,6 +300,7 @@ mod tests {
             size_bytes: None,
             size_source: SizeSource::Unknown,
             install_date: None,
+            version_date: None,
             last_used_at: None,
             uninstall_string: None,
             display_icon: None,

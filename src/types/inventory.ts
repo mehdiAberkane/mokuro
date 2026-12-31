@@ -350,6 +350,8 @@ export interface InstalledItem {
   sizeBytes: number | null;
   sizeSource: SizeSource;
   installDate: string | null;
+  /** Date de la version en place, sur macOS : une application copiée hier peut être ancienne. */
+  versionDate?: string | null;
   lastUsedAt: string | null;
   uninstallString: string | null;
   displayIcon: string | null;

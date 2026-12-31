@@ -20,6 +20,9 @@ use crate::scanners::steam::unix_secs_to_iso_date;
 /// Plafond de sécurité sur le nombre de bundles examinés.
 const MAX_BUNDLES: usize = 5_000;
 
+/// 1er janvier 2001, avant Mac OS X 10.0 : plus tôt, la date est factice (1970, 1980…).
+const OLDEST_VERSION_SECS: u64 = 978_307_200;
+
 /// Dossiers parcourus par défaut, dans l'ordre (le premier trouvé l'emporte en cas de doublon).
 pub fn default_application_roots() -> Vec<PathBuf> {
     let mut roots = vec![
@@ -30,6 +33,18 @@ pub fn default_application_roots() -> Vec<PathBuf> {
         roots.push(PathBuf::from(home).join("Applications"));
     }
     roots
+}
+
+/// Date de la version en place : celle de son `Info.plist`, que chaque mise à jour remplace et
+/// qu'un transfert vers un autre Mac conserve.
+fn version_date(bundle: &Path) -> Option<String> {
+    let modified = fs::metadata(bundle.join("Contents/Info.plist"))
+        .and_then(|m| m.modified())
+        .ok()?;
+    let secs = modified.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    (secs >= OLDEST_VERSION_SECS)
+        .then(|| unix_secs_to_iso_date(secs))
+        .flatten()
 }
 
 pub fn scan_mac_applications() -> Vec<InstalledItem> {
@@ -188,11 +203,8 @@ pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
     });
 
     let location = normalize_path(&bundle.to_string_lossy())?;
-    let install_date = fs::metadata(bundle)
-        .and_then(|m| m.created().or_else(|_| m.modified()))
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .and_then(|d| unix_secs_to_iso_date(d.as_secs()));
+    // Pas la date de création du `.app` : elle vient souvent de l'éditeur (MOK-96).
+    let install_date = crate::mac_bundle::added_unix_secs(bundle).and_then(unix_secs_to_iso_date);
 
     Some(InstalledItem {
         id: match &bundle_id {
@@ -217,6 +229,7 @@ pub fn read_app_bundle(bundle: &Path) -> Option<InstalledItem> {
         size_bytes: None,
         size_source: SizeSource::Unknown,
         install_date,
+        version_date: version_date(bundle),
         last_used_at: None,
         display_icon,
         icon_cache_path: None,
@@ -259,6 +272,42 @@ mod tests {
             value.to_file_xml(&path).unwrap();
         }
         bundle
+    }
+
+    #[test]
+    fn install_date_is_the_arrival_on_this_mac_not_the_publisher_creation_date() {
+        use std::os::darwin::fs::FileTimesExt;
+        use std::time::Duration;
+
+        let root = temp_dir();
+        let bundle = make_app(
+            &root,
+            "Old",
+            &[("CFBundleIdentifier", "com.acme.old")],
+            false,
+        );
+        let set_times = |path: &Path, secs: u64| {
+            let time = UNIX_EPOCH + Duration::from_secs(secs);
+            let times = fs::FileTimes::new().set_modified(time).set_created(time);
+            fs::File::open(path).unwrap().set_times(times).unwrap();
+        };
+        let plist = bundle.join("Contents/Info.plist");
+        set_times(&plist, 1_679_961_600); // 28/03/2023
+        set_times(&bundle, 1_679_961_600);
+        let now = || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            unix_secs_to_iso_date(now.as_secs())
+        };
+
+        let before = now();
+        let item = &scan_application_roots(std::slice::from_ref(&root))[0];
+        assert!(item.install_date == before || item.install_date == now());
+        assert_eq!(item.version_date.as_deref(), Some("2023-03-28"));
+
+        // Date factice : inconnue plutôt que fausse.
+        set_times(&plist, 315_532_800); // 01/01/1980
+        assert_eq!(version_date(&bundle), None);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

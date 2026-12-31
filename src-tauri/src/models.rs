@@ -82,6 +82,9 @@ pub struct InstalledItem {
     pub size_bytes: Option<u64>,
     pub size_source: SizeSource,
     pub install_date: Option<String>,
+    /// Âge de la version en place, quand il diffère de la date d'installation (macOS).
+    #[serde(default)]
+    pub version_date: Option<String>,
     pub last_used_at: Option<String>,
     pub uninstall_string: Option<String>,
     pub display_icon: Option<String>,

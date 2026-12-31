@@ -267,6 +267,7 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
                 size_bytes: None,
                 size_source: SizeSource::Unknown,
                 install_date: path_mtime_iso(&primary_exe).or_else(|| path_mtime_iso(&path)),
+                version_date: None,
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon,
@@ -316,6 +317,7 @@ pub fn scan_portable_root(root: &Path) -> Vec<InstalledItem> {
                     SizeSource::Unknown
                 },
                 install_date: path_mtime_iso(&path),
+                version_date: None,
                 last_used_at: None,
                 uninstall_string: None,
                 display_icon,

@@ -384,6 +384,7 @@ pub fn parse_appx_package(raw: RawAppxPackage) -> Option<InstalledItem> {
         size_bytes: None,
         size_source: SizeSource::Unknown,
         install_date,
+        version_date: None,
         last_used_at: None,
         uninstall_string,
         display_icon,
