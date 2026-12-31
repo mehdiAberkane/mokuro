@@ -4,6 +4,7 @@ import {
   computeInventoryStats,
   extractFilterFacets,
   filterAndSortItems,
+  isItemObsolete,
   type InventoryFilterState,
 } from "./inventoryFilter";
 
@@ -226,5 +227,16 @@ describe("inventoryFilter", () => {
       nowMs,
     );
     expect(obsolete.map((i) => i.id)).toEqual(["reg:hklm64:LegacyApp"]);
+  });
+
+  it("judges the age of the version rather than its arrival on this Mac", () => {
+    const nowMs = Date.UTC(2026, 11, 31);
+    const base = SYNTHETIC_ITEMS[0];
+    const arrivedYesterday = { ...base, installDate: "2026-12-30", versionDate: "2023-09-13" };
+    const updatedInPlace = { ...base, installDate: "2023-03-28", versionDate: "2026-11-30" };
+    expect(isItemObsolete(arrivedYesterday, nowMs)).toBe(true);
+    expect(isItemObsolete(updatedInPlace, nowMs)).toBe(false);
+    // Version inconnue : la date d'installation reste le repère.
+    expect(isItemObsolete({ ...base, installDate: "2023-03-28", versionDate: null }, nowMs)).toBe(true);
   });
 });

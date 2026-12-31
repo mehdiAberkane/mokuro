@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 
 use image::ImageFormat;
 use objc2::AnyThread;
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
 use objc2_foundation::{
     NSDate, NSDictionary, NSMetadataItem, NSMetadataItemLastUsedDateKey, NSNumber, NSPoint, NSRect,
-    NSSize, NSString, NSURL,
+    NSSize, NSString, NSURL, NSURLAddedToDirectoryDateKey,
 };
 
 use crate::fs_guard::{is_safe_scannable_dir, should_skip_entry_metadata};
@@ -50,6 +51,21 @@ pub fn last_used_unix_secs(bundle: &Path) -> Option<u64> {
         let key = unsafe { NSMetadataItemLastUsedDateKey };
         let date = item.valueForAttribute(key)?.downcast::<NSDate>().ok()?;
         let secs = date.timeIntervalSince1970();
+        (secs.is_finite() && secs > 0.0).then_some(secs as u64)
+    })
+}
+
+/// Date d'arrivée du `.app` dans son dossier, la « Date d'ajout » du Finder. Lue dans le système
+/// de fichiers : ne dépend pas de Spotlight.
+pub fn added_unix_secs(bundle: &Path) -> Option<u64> {
+    let path = bundle.to_str()?;
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let mut value: Option<Retained<AnyObject>> = None;
+        // SAFETY : clé du framework Foundation ; `value` reçoit un objet retenu ou `nil`.
+        unsafe { url.getResourceValue_forKey_error(&mut value, NSURLAddedToDirectoryDateKey) }
+            .ok()?;
+        let secs = value?.downcast::<NSDate>().ok()?.timeIntervalSince1970();
         (secs.is_finite() && secs > 0.0).then_some(secs as u64)
     })
 }

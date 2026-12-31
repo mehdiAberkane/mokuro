@@ -81,6 +81,7 @@ pub fn scan_scoop_apps_dir(apps_dir: &Path) -> Vec<InstalledItem> {
             size_bytes: None,
             size_source: SizeSource::Unknown,
             install_date: path_mtime_iso(&manifest_path).or_else(|| path_mtime_iso(&target_dir)),
+            version_date: None,
             last_used_at: None,
             uninstall_string: Some(format!("scoop uninstall {folder_name}")),
             display_icon: None,
@@ -189,6 +190,7 @@ pub fn scan_chocolatey_lib_dir(lib_dir: &Path) -> Vec<InstalledItem> {
                 .as_deref()
                 .and_then(path_mtime_iso)
                 .or_else(|| path_mtime_iso(&pkg_dir)),
+            version_date: None,
             last_used_at: None,
             uninstall_string: Some(format!("choco uninstall {folder_name}")),
             display_icon: None,
@@ -271,6 +273,7 @@ pub fn scan_cargo_home(cargo_home: &Path) -> Vec<InstalledItem> {
             size_bytes,
             size_source,
             install_date: latest_mtime.or_else(|| path_mtime_iso(&crates_file)),
+            version_date: None,
             last_used_at: None,
             uninstall_string: Some(format!("cargo uninstall {crate_name}")),
             display_icon: None,

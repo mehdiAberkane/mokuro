@@ -295,6 +295,7 @@ mod tests {
             size_bytes: None,
             size_source: SizeSource::Unknown,
             install_date: None,
+            version_date: None,
             last_used_at: None,
             uninstall_string: Some(uninstall.to_string()),
             display_icon: None,

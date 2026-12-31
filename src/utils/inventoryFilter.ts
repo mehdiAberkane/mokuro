@@ -16,8 +16,13 @@ export type StartupFilter = "all" | "active" | "disabled" | "any";
 
 export const OBSOLETE_DAYS_THRESHOLD = 730;
 
+/** Date qui donne l'âge du logiciel : celle de sa version si elle est connue. */
+export function itemVersionDate(item: InstalledItem): string | null {
+  return item.versionDate ?? item.installDate;
+}
+
 export function isItemObsolete(item: InstalledItem, nowMs: number = Date.now()): boolean {
-  const days = daysSinceIsoDate(item.installDate, nowMs);
+  const days = daysSinceIsoDate(itemVersionDate(item), nowMs);
   return days !== null && days >= OBSOLETE_DAYS_THRESHOLD;
 }
 

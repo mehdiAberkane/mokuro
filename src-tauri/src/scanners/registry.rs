@@ -140,6 +140,7 @@ pub fn parse_registry_entry(
         size_bytes,
         size_source,
         install_date: raw.install_date.as_deref().and_then(normalize_install_date),
+        version_date: None,
         last_used_at: None,
         uninstall_string,
         display_icon,

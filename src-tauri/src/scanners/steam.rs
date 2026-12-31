@@ -200,6 +200,7 @@ pub fn parse_app_manifest_acf(content: &str, steamapps_dir: &Path) -> Option<Ins
         size_bytes,
         size_source,
         install_date: last_updated.and_then(unix_secs_to_iso_date),
+        version_date: None,
         last_used_at: last_played.and_then(unix_secs_to_iso_date),
         uninstall_string: Some(format!("steam://uninstall/{app_id}")),
         display_icon: None,

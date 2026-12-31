@@ -1485,6 +1485,7 @@ Visual Studio Code       Microsoft.VisualStudioCode 1.95.0    1.96.2      winget
             size_bytes: None,
             size_source: SizeSource::Unknown,
             install_date: None,
+            version_date: None,
             last_used_at: None,
             uninstall_string: None,
             display_icon: None,

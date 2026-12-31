@@ -39,7 +39,7 @@ import {
   cancelItemSignature,
   verifyItemSignature,
 } from "../../services/inventoryService";
-import { isItemObsolete } from "../../utils/inventoryFilter";
+import { isItemObsolete, itemVersionDate } from "../../utils/inventoryFilter";
 import { forgetItemDetail, loadItemDetail, storeItemDetail } from "../../utils/itemDetailCache";
 import { isMacPlatform } from "../../utils/platform";
 import { isWeakMacSignature } from "../../utils/macSignature";
@@ -834,7 +834,7 @@ export function ItemDetailDrawer({
               <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                 <span>
-                  Ce programme n&apos;a pas été mis à jour depuis plus de 2 ans ({item.installDate}).
+                  Ce programme n&apos;a pas été mis à jour depuis plus de 2 ans ({itemVersionDate(item)}).
                 </span>
               </div>
             ) : null}

@@ -23,7 +23,7 @@ import {
   upgradePackage,
 } from "../services/inventoryService";
 import { useSessionState } from "../hooks/useSessionState";
-import { isItemObsolete } from "../utils/inventoryFilter";
+import { isItemObsolete, itemVersionDate } from "../utils/inventoryFilter";
 import { daysSinceIsoDate } from "../utils/storageAnalytics";
 import { formatItemSize } from "../utils/format";
 import { Card } from "../components/ui/Card";
@@ -73,7 +73,7 @@ export function UpdatesPage({
       .filter((item) => isItemObsolete(item, nowMs))
       .map((item) => ({
         item,
-        ageDays: daysSinceIsoDate(item.installDate, nowMs) ?? 730,
+        ageDays: daysSinceIsoDate(itemVersionDate(item), nowMs) ?? 730,
       }))
       .sort((a, b) => b.ageDays - a.ageDays || (b.item.sizeBytes ?? 0) - (a.item.sizeBytes ?? 0));
   }, [items]);
@@ -298,7 +298,7 @@ export function UpdatesPage({
             {obsoleteItems.length}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
-            Date d&apos;installation antérieure à 730 jours
+            {mac ? "Version antérieure à 730 jours" : "Date d'installation antérieure à 730 jours"}
           </p>
         </Card>
 
@@ -470,7 +470,7 @@ export function UpdatesPage({
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium text-zinc-100">{item.name}</div>
                     <div className="truncate text-xs text-zinc-500">
-                      Installé le {item.installDate} ({Math.floor(ageDays / 365)} an(s))
+                      {item.versionDate ? "Version du" : "Installé le"} {itemVersionDate(item)} ({Math.floor(ageDays / 365)} an(s))
                     </div>
                   </div>
                 </div>
