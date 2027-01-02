@@ -9,6 +9,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   Square,
@@ -37,6 +38,7 @@ import {
   type ActivityCategory,
   type ActivityJournalEntry,
   type ActivityStatus,
+  type RestoreTargetRef,
 } from "../utils/activityJournal";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -49,6 +51,7 @@ interface UninstallQueuePageProps {
   isScanning: boolean;
   onRefreshInventory: () => void;
   onOpenLeftovers: () => void;
+  onOpenRestoreTarget?: (target: RestoreTargetRef) => void;
 }
 
 function statusBadge(status: QueueItemStatus) {
@@ -103,6 +106,7 @@ export function UninstallQueuePage({
   isScanning,
   onRefreshInventory,
   onOpenLeftovers,
+  onOpenRestoreTarget,
 }: UninstallQueuePageProps) {
   const { entries, running, stopRequested, lastRunSummary, journal } = queue;
   const readyEntries = entries.filter((e) => e.status === "ready" && e.plan !== null);
@@ -507,7 +511,19 @@ export function UninstallQueuePage({
                           </div>
                         ) : null}
                         {err ? <div className="mt-1 text-[11px] text-rose-300">{err}</div> : null}
-                        {!detail && !err ? <span className="text-zinc-600">—</span> : null}
+                        {entry.restoreRef && onOpenRestoreTarget ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRestoreTarget(entry.restoreRef!)}
+                            className="mt-1.5 inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Voir dans Restaurer
+                          </button>
+                        ) : null}
+                        {!detail && !err && !entry.restoreRef ? (
+                          <span className="text-zinc-600">—</span>
+                        ) : null}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
                         <Badge

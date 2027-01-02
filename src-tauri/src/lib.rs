@@ -693,6 +693,55 @@ fn cancel_orphan_scan(coordinator: State<'_, OrphanScanCoordinator>) {
 }
 
 #[tauri::command]
+async fn list_orphan_archives() -> Result<Vec<footprint::OrphanArchiveInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backups_dir = default_orphan_backups_dir()?;
+        Ok(footprint::list_orphan_archives(&backups_dir))
+    })
+    .await
+    .map_err(|err| format!("Échec du listage des archives de résidus : {err}"))?
+}
+
+#[tauri::command]
+async fn restore_orphan_archive(
+    file_name: String,
+) -> Result<footprint::OrphanRestoreResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        let backups_dir = default_orphan_backups_dir()?;
+        footprint::restore_orphan_archive(&backups_dir, &file_name, &roots, now_secs())
+    })
+    .await
+    .map_err(|err| format!("Échec de la restauration de l'archive : {err}"))?
+}
+
+#[tauri::command]
+async fn open_orphan_backups_dir() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backups_dir = default_orphan_backups_dir()?;
+        footprint::open_orphan_backups_dir(&backups_dir)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'ouverture du dossier des archives : {err}"))?
+}
+
+#[tauri::command]
+async fn list_registry_backups(
+    app: AppHandle,
+) -> Result<Vec<registry_audit::RegistryBackupInfo>, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Impossible de résoudre le dossier de données : {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = registry_audit::registry_backups_dir(&app_data_dir);
+        registry_audit::list_registry_backups(&dir)
+    })
+    .await
+    .map_err(|err| format!("Échec du listage des sauvegardes .reg : {err}"))
+}
+
+#[tauri::command]
 async fn archive_orphan_leftover(
     orphan_id: String,
     orphan_store: State<'_, OrphanStore>,
@@ -1965,6 +2014,10 @@ pub fn run() {
             open_orphan_location,
             archive_orphan_leftover,
             trash_orphan_leftover,
+            list_orphan_archives,
+            restore_orphan_archive,
+            open_orphan_backups_dir,
+            list_registry_backups,
             verify_item_signature,
             cancel_item_signature,
             measure_item_size_full,

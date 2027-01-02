@@ -78,6 +78,8 @@ import { StartupPage } from "./pages/StartupPage";
 import { ExtensionsPage } from "./pages/ExtensionsPage";
 import { VirtualizationPage } from "./pages/VirtualizationPage";
 import { SystemCleanPage } from "./pages/SystemCleanPage";
+import { RestoreCenterPage } from "./pages/RestoreCenterPage";
+import type { RestoreTargetRef } from "./utils/activityJournal";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
 // Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
@@ -129,6 +131,7 @@ const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>("dashboard");
+  const [restoreHighlight, setRestoreHighlight] = useState<RestoreTargetRef | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   // Le champ suit la frappe ; les listes filtrent ensuite, en rendu interruptible.
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -842,6 +845,22 @@ export default function App() {
             isScanning={isScanning}
             onRefreshInventory={handleRefresh}
             onOpenLeftovers={() => setActivePage("leftovers")}
+            onOpenRestoreTarget={(target) => {
+              setRestoreHighlight(target);
+              setActivePage("restore");
+            }}
+          />
+        );
+      case "restore":
+        return (
+          <RestoreCenterPage
+            items={displayItems}
+            privacyMode={privacyMode}
+            highlightedRef={restoreHighlight}
+            onClearHighlight={() => setRestoreHighlight(null)}
+            onSelectItem={handleSelectItem}
+            onOpenStartup={() => setActivePage("startup")}
+            onOpenSystemClean={() => setActivePage("system-clean")}
           />
         );
       case "settings":

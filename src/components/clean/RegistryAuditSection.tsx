@@ -102,12 +102,16 @@ export function RegistryAuditSection({ privacyMode }: RegistryAuditSectionProps)
       setLastResult(result);
       setConfirming(false);
       setSelectedIds(new Set());
+      const backupFileName = result.backupPath.split(/[\\/]/).pop() ?? "";
       appendActivityEntry({
         category: "registry",
         title: `Nettoyage Registre Windows (${result.removedCount} entrée(s))`,
         detail: result.backupPath,
         status: result.errors.length > 0 && result.removedCount === 0 ? "failed" : "done",
         error: result.errors.length > 0 ? result.errors.join(" · ") : null,
+        restoreRef: backupFileName
+          ? { kind: "registry", targetId: backupFileName }
+          : null,
       });
       const refreshed = await scanRegistryAudit();
       setReport(refreshed);

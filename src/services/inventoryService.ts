@@ -26,7 +26,9 @@ import type {
   ItemFootprint,
   ItemSizeUpdate,
   MokuroSettings,
+  OrphanArchiveInfo,
   OrphanArchiveResult,
+  OrphanRestoreResult,
   OrphanScanReport,
   SizeUpdateBatch,
   StartupManagerReport,
@@ -41,6 +43,7 @@ import type {
   PackageUpdatesReport,
   PackageUpgradeResult,
   RegistryAuditReport,
+  RegistryBackupInfo,
   RegistryCleanResult,
   RestorePointActionResult,
   RestorePointsReport,
@@ -124,6 +127,22 @@ export async function openOrphanLocation(orphanId: string): Promise<void> {
 
 export async function archiveOrphanLeftover(orphanId: string): Promise<OrphanArchiveResult> {
   return invoke<OrphanArchiveResult>("archive_orphan_leftover", { orphanId });
+}
+
+export async function listOrphanArchives(): Promise<OrphanArchiveInfo[]> {
+  return invoke<OrphanArchiveInfo[]>("list_orphan_archives");
+}
+
+export async function restoreOrphanArchive(fileName: string): Promise<OrphanRestoreResult> {
+  return invoke<OrphanRestoreResult>("restore_orphan_archive", { fileName });
+}
+
+export async function openOrphanBackupsDir(): Promise<void> {
+  return invoke<void>("open_orphan_backups_dir");
+}
+
+export async function listRegistryBackups(): Promise<RegistryBackupInfo[]> {
+  return invoke<RegistryBackupInfo[]>("list_registry_backups");
 }
 
 export async function trashOrphanLeftover(orphanId: string): Promise<void> {

@@ -8,12 +8,15 @@ import {
   prepareRestoreGameSaves,
 } from "../../services/inventoryService";
 import { loadItemDetail } from "../../utils/itemDetailCache";
+import { appendActivityEntry } from "../../utils/activityJournal";
+import { appendGameSaveArchive } from "../../utils/gameSavesJournal";
 import { formatBytes } from "../../utils/format";
 import { isMacPlatform } from "../../utils/platform";
 import { Badge } from "../ui/Badge";
 
 interface GameSavesSectionProps {
   itemId: string;
+  itemName?: string;
   scanId: number | null;
   displayText: (value: string) => string;
 }
@@ -34,10 +37,12 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
  */
 export function ArchiveSavesButton({
   itemId,
+  itemName,
   displayText,
   label = "Archiver les sauvegardes",
 }: {
   itemId: string;
+  itemName?: string;
   displayText: (value: string) => string;
   label?: string;
 }) {
@@ -54,6 +59,22 @@ export function ArchiveSavesButton({
           try {
             const result = await archiveGameSaves(itemId);
             if (result) {
+              const saved = appendGameSaveArchive({
+                itemId,
+                gameName: itemName ?? itemId,
+                archivePath: result.archivePath,
+                foldersArchived: result.foldersArchived,
+                filesArchived: result.filesArchived,
+                archiveBytes: result.archiveBytes,
+              });
+              appendActivityEntry({
+                category: "game_saves",
+                title: `Archive sauvegardes · ${itemName ?? itemId}`,
+                subtitle: `${result.filesArchived} fichier(s) · ${result.foldersArchived} dossier(s)`,
+                detail: result.archivePath,
+                status: "done",
+                restoreRef: { kind: "game_save", targetId: saved.id },
+              });
               setFeedback({
                 tone: "success",
                 text: `${result.filesArchived} fichier(s) de ${result.foldersArchived} dossier(s) copiés dans ${displayText(result.archivePath)} (${formatBytes(result.archiveBytes)}).`,
@@ -87,7 +108,7 @@ function FeedbackLine({ feedback }: { feedback: NonNullable<Feedback> }) {
 }
 
 /** Dossiers de sauvegardes probables d'un jeu, avec archivage et restauration. */
-export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSectionProps) {
+export function GameSavesSection({ itemId, itemName, scanId, displayText }: GameSavesSectionProps) {
   const [saves, setSaves] = useState<GameSaves | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [preparingRestore, setPreparingRestore] = useState(false);
@@ -230,7 +251,7 @@ export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSecti
         <div className="space-y-2 border-t border-zinc-800/70 pt-3">
           <div className="flex flex-wrap items-start gap-2">
             {saves && saves.folders.length > 0 ? (
-              <ArchiveSavesButton itemId={itemId} displayText={displayText} />
+              <ArchiveSavesButton itemId={itemId} itemName={itemName} displayText={displayText} />
             ) : null}
             <button
               type="button"
