@@ -157,6 +157,48 @@ struct VirtualizationStore {
     by_id: RwLock<HashMap<String, virtualization::StoredTarget>>,
 }
 
+struct PreparedSavesRestore {
+    item_id: String,
+    archive_path: PathBuf,
+}
+
+/// Stocke côté Rust les plans de restauration de sauvegardes préparés (MOK-97) : le frontend ne
+/// transmet jamais de chemin d'archive, seulement le jeton à usage unique confirmé par l'utilisateur.
+#[derive(Default)]
+struct SavesRestorePlanStore {
+    by_token: Mutex<HashMap<String, PreparedSavesRestore>>,
+}
+
+impl SavesRestorePlanStore {
+    fn register(&self, token: String, item_id: String, archive_path: PathBuf) {
+        if let Ok(mut guard) = self.by_token.lock() {
+            guard.retain(|_, entry| entry.item_id != item_id);
+            if guard.len() >= 16 {
+                guard.clear();
+            }
+            guard.insert(
+                token,
+                PreparedSavesRestore {
+                    item_id,
+                    archive_path,
+                },
+            );
+        }
+    }
+
+    fn take_for_item(&self, item_id: &str, token: &str) -> Option<PathBuf> {
+        let mut guard = self.by_token.lock().ok()?;
+        let matches = guard
+            .get(token)
+            .is_some_and(|entry| entry.item_id == item_id);
+        if matches {
+            guard.remove(token).map(|entry| entry.archive_path)
+        } else {
+            None
+        }
+    }
+}
+
 impl VirtualizationStore {
     fn replace_all(&self, targets: HashMap<String, virtualization::StoredTarget>) {
         if let Ok(mut map) = self.by_id.write() {
@@ -523,7 +565,7 @@ async fn archive_game_saves(
             ))
             .blocking_pick_folder()
         else {
-            return Ok(None);
+            return Ok::<_, String>(None);
         };
         let destination = picked
             .into_path()
@@ -540,19 +582,21 @@ async fn archive_game_saves(
     .map_err(|err| format!("Échec de l'archivage des sauvegardes : {err}"))?
 }
 
-/// Restaure une archive de sauvegardes Mokuro de ce jeu, choisie dans la boîte de dialogue
-/// système. `None` si l'utilisateur annule.
+/// Étape 1 (MOK-97) : sélectionne une archive `.zip` dans la boîte de dialogue système,
+/// valide toutes ses destinations et retourne le plan (dossiers + fichiers + jeton) sans rien écrire.
+/// Retourne `None` si l'utilisateur annule la boîte de dialogue.
 #[tauri::command]
-async fn restore_game_saves(
+async fn prepare_restore_game_saves(
     app: tauri::AppHandle,
     item_id: String,
     store: State<'_, InventoryStore>,
-) -> Result<Option<saves::SavesRestoreResult>, String> {
+    plan_store: State<'_, SavesRestorePlanStore>,
+) -> Result<Option<saves::SavesRestorePlan>, String> {
     use tauri_plugin_dialog::DialogExt;
     let item = store
         .get(&item_id)
         .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
             .dialog()
             .file()
@@ -563,18 +607,50 @@ async fn restore_game_saves(
             .add_filter("Archive de sauvegardes Mokuro", &["zip"])
             .blocking_pick_file()
         else {
-            return Ok(None);
+            return Ok::<_, String>(None);
         };
         let archive = picked
             .into_path()
             .map_err(|_| "Fichier d'archive invalide.".to_string())?;
-        saves::restore_game_saves(
+        let plan =
+            saves::prepare_restore_game_saves(&item, &saves::SaveRoots::detect_system(), &archive)?;
+        Ok(Some((plan, archive)))
+    })
+    .await
+    .map_err(|err| format!("Échec de l'inspection de l'archive : {err}"))??;
+
+    Ok(prepared.map(|(plan, archive)| {
+        plan_store.register(plan.token.clone(), item_id, archive);
+        plan
+    }))
+}
+
+/// Étape 2 (MOK-97) : exécute un plan de restauration préalablement inspecté et confirmé par son
+/// jeton à usage unique. Re-valide l'archive et les destinations avant toute écriture.
+#[tauri::command]
+async fn execute_restore_game_saves(
+    item_id: String,
+    plan_token: String,
+    store: State<'_, InventoryStore>,
+    plan_store: State<'_, SavesRestorePlanStore>,
+) -> Result<saves::SavesRestoreResult, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    let archive = plan_store
+        .take_for_item(&item_id, &plan_token)
+        .ok_or_else(|| {
+            "Plan de restauration expiré ou invalide : sélectionnez à nouveau l'archive."
+                .to_string()
+        })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        saves::execute_restore_game_saves(
             &item,
             &saves::SaveRoots::detect_system(),
             &archive,
+            &plan_token,
             now_secs(),
         )
-        .map(Some)
     })
     .await
     .map_err(|err| format!("Échec de la restauration des sauvegardes : {err}"))?
@@ -957,7 +1033,7 @@ async fn pick_disk_analyzer_folder(app: AppHandle) -> Result<Option<String>, Str
             .set_title("Choisir un dossier à analyser")
             .blocking_pick_folder()
         else {
-            return Ok(None);
+            return Ok::<_, String>(None);
         };
         let path = picked
             .into_path()
@@ -1853,6 +1929,7 @@ pub fn run() {
         .manage(duplicates::DuplicateStore::default())
         .manage(VirtualizationScanCoordinator::default())
         .manage(VirtualizationStore::default())
+        .manage(SavesRestorePlanStore::default())
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         .manage(Arc::new(registry_audit::RegistryAuditStore::default()))
         .manage(Arc::new(restore_points::RestorePointStore::default()))
@@ -1881,7 +1958,8 @@ pub fn run() {
             get_item_footprint,
             get_game_saves,
             archive_game_saves,
-            restore_game_saves,
+            prepare_restore_game_saves,
+            execute_restore_game_saves,
             scan_orphan_leftovers,
             cancel_orphan_scan,
             open_orphan_location,
