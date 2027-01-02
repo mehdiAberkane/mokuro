@@ -37,6 +37,8 @@ vi.mock("./services/inventoryService", () => ({
     return Promise.resolve(() => {});
   },
   listenIconUpdates: () => Promise.resolve(() => {}),
+  listenTrayNavigate: () => Promise.resolve(() => {}),
+  listenTrayRescan: () => Promise.resolve(() => {}),
   listenUninstallFinished: (handler: (event: unknown) => void) => {
     emitUninstallFinished = () => handler({ itemId: "x", itemName: "X", exitCode: 0 });
     return Promise.resolve(() => {});
