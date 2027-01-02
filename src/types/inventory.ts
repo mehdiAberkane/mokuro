@@ -202,6 +202,24 @@ export interface SavesArchiveResult {
   archiveBytes: number;
 }
 
+export interface SavesRestoreTargetPreview {
+  location: SaveLocation;
+  targetPath: string;
+  filesCount: number;
+  sizeBytes: number;
+  willSetAsideExisting: boolean;
+}
+
+export interface SavesRestorePlan {
+  token: string;
+  itemId: string;
+  gameName: string;
+  archivePath: string;
+  folders: SavesRestoreTargetPreview[];
+  totalFiles: number;
+  totalBytes: number;
+}
+
 export interface SavesRestoreResult {
   foldersRestored: number;
   filesRestored: number;

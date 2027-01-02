@@ -21,6 +21,7 @@ import type {
   InventorySnapshot,
   GameSaves,
   SavesArchiveResult,
+  SavesRestorePlan,
   SavesRestoreResult,
   ItemFootprint,
   ItemSizeUpdate,
@@ -96,9 +97,17 @@ export async function archiveGameSaves(itemId: string): Promise<SavesArchiveResu
   return invoke<SavesArchiveResult | null>("archive_game_saves", { itemId });
 }
 
-/** Ouvre le choix de l'archive côté système ; `null` si l'utilisateur annule. */
-export async function restoreGameSaves(itemId: string): Promise<SavesRestoreResult | null> {
-  return invoke<SavesRestoreResult | null>("restore_game_saves", { itemId });
+/** Étape 1 (MOK-97) : ouvre le choix de l'archive et retourne l'aperçu validé sans écrire ; `null` si annulé. */
+export async function prepareRestoreGameSaves(itemId: string): Promise<SavesRestorePlan | null> {
+  return invoke<SavesRestorePlan | null>("prepare_restore_game_saves", { itemId });
+}
+
+/** Étape 2 (MOK-97) : exécute le plan de restauration confirmé via son jeton à usage unique. */
+export async function executeRestoreGameSaves(
+  itemId: string,
+  planToken: string,
+): Promise<SavesRestoreResult> {
+  return invoke<SavesRestoreResult>("execute_restore_game_saves", { itemId, planToken });
 }
 
 export async function scanOrphanLeftovers(): Promise<OrphanScanReport> {

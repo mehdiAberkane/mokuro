@@ -189,9 +189,10 @@ pub fn resolve_analysis_target(target: &str) -> Result<PathBuf, String> {
         return Err("Cible d'analyse vide.".to_string());
     }
 
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").map(PathBuf::from);
 
     let preset: Option<PathBuf> = match trimmed.to_ascii_lowercase().as_str() {
         "home" => home.clone(),

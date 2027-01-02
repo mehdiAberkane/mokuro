@@ -136,15 +136,20 @@ pub struct FootprintRoots {
 
 impl FootprintRoots {
     pub fn detect_system() -> Self {
-        let appdata_roaming = env::var("APPDATA").ok().map(PathBuf::from);
-        let appdata_local = env::var("LOCALAPPDATA").ok().map(PathBuf::from);
-        let program_data = env::var("PROGRAMDATA")
-            .ok()
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from("C:\\ProgramData")));
-        let my_games = env::var("USERPROFILE")
-            .ok()
-            .map(|p| PathBuf::from(p).join("Documents").join("My Games"));
+        #[cfg(windows)]
+        let (appdata_roaming, appdata_local, program_data, my_games) = (
+            env::var("APPDATA").ok().map(PathBuf::from),
+            env::var("LOCALAPPDATA").ok().map(PathBuf::from),
+            env::var("PROGRAMDATA")
+                .ok()
+                .map(PathBuf::from)
+                .or_else(|| Some(PathBuf::from("C:\\ProgramData"))),
+            env::var("USERPROFILE")
+                .ok()
+                .map(|p| PathBuf::from(p).join("Documents").join("My Games")),
+        );
+        #[cfg(not(windows))]
+        let (appdata_roaming, appdata_local, program_data, my_games) = (None, None, None, None);
 
         let mut steam_libraries = Vec::new();
         let mut seen = HashSet::new();
@@ -1368,11 +1373,13 @@ pub fn send_orphan_to_recycle_bin(
 
 /// Dossier par défaut pour les archives `.zip` de sauvegarde avant nettoyage (`Documents\Mokuro-Backups`).
 pub fn default_orphan_backups_dir() -> Result<PathBuf, String> {
-    let home = env::var("USERPROFILE")
-        .or_else(|_| env::var("HOME"))
-        .map_err(|_| {
-            "Impossible de localiser le dossier Documents de l'utilisateur.".to_string()
-        })?;
+    #[cfg(windows)]
+    let home = env::var("USERPROFILE");
+    #[cfg(not(windows))]
+    let home = env::var("HOME");
+    let home = home.map_err(|_| {
+        "Impossible de localiser le dossier Documents de l'utilisateur.".to_string()
+    })?;
     Ok(PathBuf::from(home).join("Documents").join("Mokuro-Backups"))
 }
 
