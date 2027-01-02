@@ -9,9 +9,18 @@ const mocks = vi.hoisted(() => ({
   cancelVirtualizationScan: vi.fn(),
   openVirtualizationLocation: vi.fn(),
   deleteVirtualizationItem: vi.fn(),
+  openFullDiskAccessSettings: vi.fn(),
 }));
 
-vi.mock("../services/inventoryService", () => mocks);
+vi.mock("../services/inventoryService", () => ({
+  scanVirtualization: mocks.scanVirtualization,
+  cancelVirtualizationScan: mocks.cancelVirtualizationScan,
+  openVirtualizationLocation: mocks.openVirtualizationLocation,
+  deleteVirtualizationItem: mocks.deleteVirtualizationItem,
+}));
+vi.mock("../services/fullDiskAccessService", () => ({
+  openFullDiskAccessSettings: mocks.openFullDiskAccessSettings,
+}));
 
 describe("VirtualizationPage", () => {
   beforeEach(() => {
@@ -95,5 +104,54 @@ describe("VirtualizationPage", () => {
       expect(mocks.deleteVirtualizationItem).toHaveBeenCalledWith("docker:img:abc");
       expect(screen.queryByText("postgres:16")).toBeNull();
     });
+  });
+
+  it("nomme les sources non lues sans accès complet au disque et distingue CLI Docker introuvable", async () => {
+    const user = userEvent.setup();
+
+    mocks.scanVirtualization.mockResolvedValueOnce({
+      items: [],
+      totalBytes: 0,
+      docker: {
+        installed: true,
+        cliAvailable: false,
+        daemonRunning: false,
+        diskPath: null,
+        diskSizeBytes: null,
+        note: "Disque virtuel Docker Desktop détecté, mais le binaire `docker` est introuvable.",
+      },
+      customDirs: [],
+      skippedSources: [
+        {
+          label: "UTM",
+          path: "/Users/Alice/Library/Containers/com.utmapp.UTM/Data/Documents",
+          reason: "full_disk_access_required",
+          detail: "Non lu sans l'accès complet au disque.",
+        },
+        {
+          label: "Dossier personnalisé",
+          path: "/Volumes/Private/VMs",
+          reason: "permission_denied",
+          detail: "Accès refusé à ce dossier par le système.",
+        },
+      ],
+      scannedAtMs: 2,
+      cancelled: false,
+    });
+    mocks.openFullDiskAccessSettings.mockResolvedValueOnce(undefined);
+
+    render(<VirtualizationPage privacyMode={true} />);
+
+    await user.click(screen.getByRole("button", { name: "Scanner les VM et Docker" }));
+
+    expect(await screen.findByText("Sources non lues (2)")).toBeTruthy();
+    expect(screen.getByText("UTM", { selector: "span" })).toBeTruthy();
+    expect(screen.getByText(/Non lu sans l'accès complet au disque/)).toBeTruthy();
+    expect(screen.getByText(/Accès refusé à ce dossier par le système/)).toBeTruthy();
+    expect(screen.getByText("CLI introuvable")).toBeTruthy();
+    expect(screen.queryByText(/Alice/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Ouvrir Réglages Système" }));
+    expect(mocks.openFullDiskAccessSettings).toHaveBeenCalledOnce();
   });
 });

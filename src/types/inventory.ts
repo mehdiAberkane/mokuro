@@ -107,10 +107,23 @@ export interface VirtualizationItem {
 
 export interface DockerStatus {
   installed: boolean;
+  cliAvailable?: boolean;
   daemonRunning: boolean;
   diskPath: string | null;
   diskSizeBytes: number | null;
   note: string | null;
+}
+
+export type SkippedSourceReason =
+  | "full_disk_access_required"
+  | "permission_denied"
+  | "read_error";
+
+export interface SkippedVirtualizationSource {
+  label: string;
+  path: string;
+  reason: SkippedSourceReason;
+  detail: string;
 }
 
 export interface VirtualizationReport {
@@ -118,6 +131,7 @@ export interface VirtualizationReport {
   totalBytes: number;
   docker: DockerStatus;
   customDirs: string[];
+  skippedSources?: SkippedVirtualizationSource[];
   scannedAtMs: number;
   cancelled: boolean;
 }

@@ -62,6 +62,30 @@ fn is_prompting_folder(path: &Path, home: &Path) -> bool {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn is_inside_prompting_folder(path: &Path, home: &Path) -> bool {
+    path.strip_prefix(home).is_ok_and(|relative| {
+        PROMPTING_FOLDERS
+            .iter()
+            .any(|folder| relative.starts_with(Path::new(folder)))
+    })
+}
+
+/// Vrai si `path` est un dossier protégé de macOS ou un de ses sous-dossiers (MOK-143).
+/// À utiliser avant toute lecture directe d'un emplacement par défaut (ex. UTM dans
+/// `~/Library/Containers/...`, VMware dans `~/Documents/...`, disque Docker).
+#[cfg(target_os = "macos")]
+pub fn is_protected_macos_path(path: &Path) -> bool {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .is_some_and(|home| home.is_absolute() && is_inside_prompting_folder(path, &home))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_protected_macos_path(_path: &Path) -> bool {
+    false
+}
+
 /// Vrai si descendre dans ce sous-dossier ferait surgir une demande d'autorisation de macOS
 /// (MOK-55). Un dossier choisi par l'utilisateur, lui, est lu directement : seul un parcours
 /// qui tombe dessus par hasard passe par ici.
@@ -525,6 +549,37 @@ mod tests {
             assert!(!is_prompting_folder(&home.join(name), home), "{name}");
         }
         assert!(!is_prompting_folder(Path::new("/Documents"), home));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn nested_paths_inside_prompting_folders_are_detected() {
+        let home = Path::new("/Users/test");
+        for name in [
+            "Documents",
+            "Documents/Virtual Machines.localized",
+            "Library/Containers",
+            "Library/Containers/com.utmapp.UTM/Data/Documents",
+            "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw",
+        ] {
+            assert!(is_inside_prompting_folder(&home.join(name), home), "{name}");
+        }
+        for name in [
+            "",
+            "VirtualBox VMs",
+            "Parallels",
+            "Library/Caches",
+            "Virtual Machines.localized",
+        ] {
+            assert!(
+                !is_inside_prompting_folder(&home.join(name), home),
+                "{name}"
+            );
+        }
+        assert!(!is_inside_prompting_folder(
+            Path::new("/Users/Shared/Parallels"),
+            home
+        ));
     }
 
     #[cfg(target_os = "macos")]
