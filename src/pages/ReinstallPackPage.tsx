@@ -18,7 +18,8 @@ import { useSessionState } from "../hooks/useSessionState";
 import { useWindowedList } from "../hooks/useWindowedList";
 import { compareText } from "../utils/collator";
 import { buildBrewfile, isValidBrewName } from "../utils/brewfile";
-import { downloadTextFile } from "../utils/exportFiles";
+import { buildCycloneDxBom } from "../utils/cyclonedxExport";
+import { downloadTextFile, fileDateStamp } from "../utils/exportFiles";
 import { useItemAnnotations } from "../utils/itemAnnotations";
 import {
   assertImportSize,
@@ -327,6 +328,22 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
   const handleCopyMokuroPack = () =>
     copyManifest("mokuro", buildMokuroPackManifest(selectedItems, wingetByItemId, packLabel, new Date(), annotations));
 
+  const handleDownloadCycloneDx = () => {
+    const outcome = buildCycloneDxBom(selectedItems, {
+      wingetByItemId,
+      label: packLabel,
+    });
+    const filename = `mokuro-inventaire-${fileDateStamp()}.cdx.json`;
+    downloadJsonFile(filename, outcome.bom);
+    const skipped =
+      outcome.skippedNoVersionCount > 0
+        ? ` (${outcome.skippedNoVersionCount} sans version ignoré(s))`
+        : "";
+    setFeedback(
+      `SBOM CycloneDX 1.5 exporté (${outcome.exportedCount} composant(s)${skipped}, aucun chemin personnel). Analysez-le avec Nyx : nyx scan ${filename} --vulns`,
+    );
+  };
+
   const handleImportJsonText = (raw: string) => {
     setImportError(null);
     try {
@@ -633,6 +650,16 @@ export function ReinstallPackPage({ items, onSelectItem }: ReinstallPackPageProp
                     <Copy className="h-3.5 w-3.5" />
                   )}
                   {copiedKind === "mokuro" ? "Copié" : "Copier JSON"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleDownloadCycloneDx}
+                  disabled={selectedItems.length === 0}
+                  title="Exporte un SBOM CycloneDX 1.5 (.cdx.json) sans chemin personnel, prêt pour nyx scan --vulns"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  Exporter pour analyse de failles (Nyx / .cdx.json)
                 </Button>
               </div>
             </Card>
