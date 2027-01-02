@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   setAutostartEnabled: vi.fn<(enable: boolean) => Promise<AutostartStatus>>(),
   getSettings: vi.fn<() => Promise<MokuroSettings>>(),
   updateTraySettings: vi.fn<(params: Record<string, boolean>) => Promise<MokuroSettings>>(),
+  updateDiskAlertsConfig: vi.fn<(config: unknown) => Promise<MokuroSettings>>(),
 }));
 
 vi.mock("../services/inventoryService", () => ({
@@ -17,6 +18,7 @@ vi.mock("../services/inventoryService", () => ({
   setAutostartEnabled: mocks.setAutostartEnabled,
   getSettings: mocks.getSettings,
   updateTraySettings: mocks.updateTraySettings,
+  updateDiskAlertsConfig: mocks.updateDiskAlertsConfig,
 }));
 
 describe("SettingsPage — Démarrage automatique", () => {
@@ -26,6 +28,7 @@ describe("SettingsPage — Démarrage automatique", () => {
     mocks.setAutostartEnabled.mockReset();
     mocks.getSettings.mockReset();
     mocks.updateTraySettings.mockReset();
+    mocks.updateDiskAlertsConfig.mockReset();
     mocks.getSettings.mockResolvedValue({
       customPortableDirs: [],
       privacyMode: false,

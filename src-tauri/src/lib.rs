@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod browser_clean;
 pub mod browser_extensions;
 pub mod cache;
+pub mod disk_alerts;
 pub mod disk_analyzer;
 pub mod disk_size;
 pub mod drivers;
@@ -418,6 +419,31 @@ async fn update_tray_settings(
     app.state::<tray::TrayRuntimeState>()
         .apply_settings(&updated);
     tray::sync_tray_icon(&app)?;
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn update_disk_alerts_config(
+    app: AppHandle,
+    mut config: settings::DiskAlertsConfig,
+) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    config.sanitize();
+    let app_for_bg = app.clone();
+    let updated = tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.disk_alerts = config;
+        current.save_to_path(&settings_path)?;
+        let volumes = collect_local_drive_volumes();
+        let state = app_for_bg.state::<disk_alerts::DiskAlertState>();
+        disk_alerts::check_and_notify(&app_for_bg, &state, &volumes, &current.disk_alerts);
+        Ok::<_, String>(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour des alertes disque : {err}"))??;
+
+    mini_window::notify_summary_changed(&app);
     Ok(updated)
 }
 
@@ -1550,6 +1576,7 @@ async fn scan_installed_programs(
     let settings_path = resolve_settings_path(&app);
     let icon_cache_paths = resolve_icon_cache_paths(&app);
     let icon_cache_paths_for_bg = icon_cache_paths.clone();
+    let app_for_alert = app.clone();
 
     let (snapshot, size_targets, icon_candidates) =
         tauri::async_runtime::spawn_blocking(move || {
@@ -1617,6 +1644,13 @@ async fn scan_installed_programs(
             let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
             log_scan_timings(scan_duration_ms, items.len(), targets.len(), &timings);
             let drives = collect_local_drive_volumes();
+            let alert_state = app_for_alert.state::<disk_alerts::DiskAlertState>();
+            disk_alerts::check_and_notify(
+                &app_for_alert,
+                &alert_state,
+                &drives,
+                &settings.disk_alerts,
+            );
             let snapshot = InventorySnapshot {
                 items,
                 drives,
@@ -1819,9 +1853,21 @@ fn is_mini_window_open(app: AppHandle) -> bool {
 #[tauri::command]
 async fn get_mini_summary(app: AppHandle) -> Result<mini_window::MiniSummary, String> {
     let widget_dir = resolve_widget_dir(&app);
-    tauri::async_runtime::spawn_blocking(move || mini_window::load_summary(widget_dir.as_deref()))
-        .await
-        .map_err(|err| format!("Lecture du résumé : {err}"))
+    let settings_path = resolve_settings_path(&app);
+    let app_for_bg = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let disk_alerts = settings_path
+            .as_deref()
+            .map(MokuroSettings::load_from_path)
+            .unwrap_or_default()
+            .disk_alerts;
+        let (summary, volumes) = mini_window::load_summary(widget_dir.as_deref(), &disk_alerts);
+        let state = app_for_bg.state::<disk_alerts::DiskAlertState>();
+        disk_alerts::check_and_notify(&app_for_bg, &state, &volumes, &disk_alerts);
+        summary
+    })
+    .await
+    .map_err(|err| format!("Lecture du résumé : {err}"))
 }
 
 #[tauri::command]
@@ -2046,6 +2092,13 @@ fn spawn_daily_background_scan_loop(app: AppHandle) {
                     startup::enrich_items_with_startup(&mut items, &startup_signals);
                     cache.apply_cached_sizes(&mut items, now_ms);
                     let drives = collect_local_drive_volumes();
+                    let alert_state = app.state::<disk_alerts::DiskAlertState>();
+                    disk_alerts::check_and_notify(
+                        &app,
+                        &alert_state,
+                        &drives,
+                        &settings.disk_alerts,
+                    );
                     let snapshot = InventorySnapshot {
                         items,
                         drives,
@@ -2081,6 +2134,7 @@ pub fn run() {
             }
         }))
         .manage(tray::TrayRuntimeState::default())
+        .manage(disk_alerts::DiskAlertState::default())
         .manage(ScanCoordinator::default())
         .manage(OrphanScanCoordinator::default())
         .manage(FootprintScanCoordinator::default())
@@ -2102,6 +2156,7 @@ pub fn run() {
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
@@ -2140,6 +2195,7 @@ pub fn run() {
             remove_portable_dir,
             set_privacy_mode,
             update_tray_settings,
+            update_disk_alerts_config,
             export_anonymized_inventory,
             open_item_location,
             inspect_item_uninstall,

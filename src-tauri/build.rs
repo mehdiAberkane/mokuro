@@ -6,6 +6,7 @@ fn main() {
         "remove_portable_dir",
         "set_privacy_mode",
         "update_tray_settings",
+        "update_disk_alerts_config",
         "export_anonymized_inventory",
         "get_cached_inventory",
         "scan_installed_programs",

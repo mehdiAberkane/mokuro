@@ -10,6 +10,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::disk_size::collect_local_drive_volumes;
+use crate::models::DriveVolumeInfo;
+use crate::settings::DiskAlertsConfig;
 use crate::widget_summary::{self, WidgetSummary};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -25,6 +27,8 @@ const MINI_WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(280.0, 216.0);
 pub struct MiniDisk {
     pub total_bytes: u64,
     pub free_bytes: u64,
+    /// `true` si le volume de démarrage est sous le seuil d'alerte configuré (MOK-122).
+    pub alert: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,8 +62,10 @@ impl From<WidgetSummary> for MiniScan {
 }
 
 /// Capacité et espace libre du volume de démarrage, comme sur la page Stockage.
-fn startup_disk() -> Option<MiniDisk> {
-    let volumes = collect_local_drive_volumes();
+fn startup_disk_from(
+    volumes: &[DriveVolumeInfo],
+    disk_alerts: &DiskAlertsConfig,
+) -> Option<MiniDisk> {
     let chosen = if cfg!(windows) {
         let system_drive = std::env::var("SystemDrive")
             .ok()
@@ -73,17 +79,27 @@ fn startup_disk() -> Option<MiniDisk> {
     } else {
         volumes.iter().find(|volume| volume.drive == "/")
     }?;
-    (chosen.total_bytes > 0).then_some(MiniDisk {
+    (chosen.total_bytes > 0).then(|| MiniDisk {
         total_bytes: chosen.total_bytes,
         free_bytes: chosen.free_bytes,
+        alert: disk_alerts.is_volume_below_threshold(
+            &chosen.drive,
+            chosen.total_bytes,
+            chosen.free_bytes,
+        ),
     })
 }
 
-pub fn load_summary(widget_dir: Option<&Path>) -> MiniSummary {
-    MiniSummary {
+pub fn load_summary(
+    widget_dir: Option<&Path>,
+    disk_alerts: &DiskAlertsConfig,
+) -> (MiniSummary, Vec<DriveVolumeInfo>) {
+    let volumes = collect_local_drive_volumes();
+    let summary = MiniSummary {
         scan: widget_dir.and_then(widget_summary::read).map(Into::into),
-        disk: startup_disk(),
-    }
+        disk: startup_disk_from(&volumes, disk_alerts),
+    };
+    (summary, volumes)
 }
 
 pub fn is_open(app: &AppHandle) -> bool {
@@ -237,13 +253,20 @@ mod tests {
 
     #[test]
     fn without_a_finished_scan_only_the_disk_is_reported() {
-        assert!(load_summary(None).scan.is_none());
+        assert!(
+            load_summary(None, &DiskAlertsConfig::default())
+                .0
+                .scan
+                .is_none()
+        );
     }
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn reads_the_startup_volume() {
-        let disk = startup_disk().expect("volume de démarrage");
+        let volumes = collect_local_drive_volumes();
+        let disk =
+            startup_disk_from(&volumes, &DiskAlertsConfig::default()).expect("volume de démarrage");
         assert!(disk.free_bytes > 0 && disk.free_bytes <= disk.total_bytes);
     }
 
