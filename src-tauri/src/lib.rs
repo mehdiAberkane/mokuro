@@ -975,14 +975,15 @@ async fn analyze_disk_space(
     store: State<'_, disk_analyzer::DiskAnalyzerStore>,
 ) -> Result<disk_analyzer::DiskAnalysisReport, String> {
     let cancel = coordinator.0.start_new_generation();
+    let cancel_for_scan = Arc::clone(&cancel);
     let root = disk_analyzer::resolve_analysis_target(&target)?;
-    let (report, id_pairs) = tauri::async_runtime::spawn_blocking(move || {
-        disk_analyzer::analyze_directory(&root, &cancel)
+    let (report, tracked_files) = tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::analyze_directory(&root, &cancel_for_scan)
     })
     .await
     .map_err(|err| format!("Échec de l'analyse d'espace disque : {err}"))?;
-    store.replace_all(&id_pairs);
-    Ok(report)
+    let still_current = !cancel.load(Ordering::Relaxed);
+    Ok(store.register(report, &tracked_files, still_current))
 }
 
 #[tauri::command]
@@ -995,12 +996,14 @@ async fn open_analyzed_file_location(
     file_id: String,
     store: State<'_, disk_analyzer::DiskAnalyzerStore>,
 ) -> Result<(), String> {
-    let path = store
+    let entry = store
         .get(&file_id)
         .ok_or_else(|| "Fichier introuvable dans la dernière analyse.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || disk_analyzer::open_analyzed_file_location(&path))
-        .await
-        .map_err(|err| format!("Échec d'ouverture de l'emplacement : {err}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::open_analyzed_file_location(&entry.path)
+    })
+    .await
+    .map_err(|err| format!("Échec d'ouverture de l'emplacement : {err}"))?
 }
 
 #[tauri::command]
@@ -1008,12 +1011,14 @@ async fn trash_analyzed_file(
     file_id: String,
     store: State<'_, disk_analyzer::DiskAnalyzerStore>,
 ) -> Result<(), String> {
-    let path = store
+    let entry = store
         .get(&file_id)
         .ok_or_else(|| "Fichier introuvable dans la dernière analyse.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || disk_analyzer::trash_analyzed_file(&path))
-        .await
-        .map_err(|err| format!("Échec d'envoi vers la Corbeille : {err}"))??;
+    tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::trash_analyzed_file_verified(&entry.path, entry.size_bytes)
+    })
+    .await
+    .map_err(|err| format!("Échec d'envoi vers la Corbeille : {err}"))??;
     store.remove(&file_id);
     Ok(())
 }
