@@ -19,6 +19,7 @@ const MAX_WALK_DEPTH: usize = 16;
 const MAX_WALK_FILES: usize = 80_000;
 const MAX_SAMPLE_ENTRIES: usize = 5;
 /// Seuil d'âge minimal (24 h) pour `user_temp` afin de ne pas supprimer des fichiers d'installeurs actifs (MOK-98).
+#[cfg_attr(not(windows), allow(dead_code))]
 const USER_TEMP_MIN_AGE_SECS: u64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
