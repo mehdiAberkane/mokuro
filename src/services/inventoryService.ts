@@ -8,6 +8,7 @@ import type {
   BrowserCleanReport,
   BrowserExtensionsReport,
   CloseBrowserResult,
+  DiskAlertsConfig,
   DiskAnalysisReport,
   DriversInventoryReport,
   DriverUpdatesReport,
@@ -77,6 +78,12 @@ export async function updateTraySettings(params: {
   dailyBackgroundScan: boolean;
 }): Promise<MokuroSettings> {
   return invoke<MokuroSettings>("update_tray_settings", params);
+}
+
+export async function updateDiskAlertsConfig(
+  config: DiskAlertsConfig,
+): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("update_disk_alerts_config", { config });
 }
 
 export async function exportAnonymizedInventory(): Promise<string> {

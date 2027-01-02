@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -10,6 +11,128 @@ pub const MAX_CUSTOM_PORTABLE_DIRS: usize = 32;
 
 fn default_true() -> bool {
     true
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskThresholdUnit {
+    Percent,
+    Gb,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskAlertRule {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub unit: DiskThresholdUnit,
+    /// Seuil minimal d'espace libre (en % ou en Go).
+    pub value: u32,
+}
+
+impl Default for DiskAlertRule {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            unit: DiskThresholdUnit::Percent,
+            value: 10,
+        }
+    }
+}
+
+impl DiskAlertRule {
+    pub fn is_below_threshold(&self, total_bytes: u64, free_bytes: u64) -> bool {
+        if !self.enabled || self.value == 0 || total_bytes == 0 {
+            return false;
+        }
+        match self.unit {
+            DiskThresholdUnit::Percent => {
+                let pct = u64::from(self.value.min(99));
+                free_bytes.saturating_mul(100) < total_bytes.saturating_mul(pct)
+            }
+            DiskThresholdUnit::Gb => {
+                let threshold_bytes = u64::from(self.value).saturating_mul(1024 * 1024 * 1024);
+                free_bytes < threshold_bytes
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskAlertsConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub default_rule: DiskAlertRule,
+    #[serde(default)]
+    pub per_volume: HashMap<String, DiskAlertRule>,
+}
+
+impl Default for DiskAlertsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_rule: DiskAlertRule::default(),
+            per_volume: HashMap::new(),
+        }
+    }
+}
+
+impl DiskAlertsConfig {
+    pub fn normalize_volume_key(drive: &str) -> String {
+        let trimmed = drive.trim();
+        if trimmed.len() == 2 && trimmed.ends_with(':') {
+            trimmed.to_ascii_uppercase()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    /// Retourne la règle active pour un volume, ou `None` si l'alerte est coupée.
+    pub fn effective_rule(&self, drive: &str) -> Option<&DiskAlertRule> {
+        if !self.enabled {
+            return None;
+        }
+        let key = Self::normalize_volume_key(drive);
+        let rule = self
+            .per_volume
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+            .map(|(_, r)| r)
+            .unwrap_or(&self.default_rule);
+        (rule.enabled && rule.value > 0).then_some(rule)
+    }
+
+    pub fn is_volume_below_threshold(
+        &self,
+        drive: &str,
+        total_bytes: u64,
+        free_bytes: u64,
+    ) -> bool {
+        self.effective_rule(drive)
+            .is_some_and(|rule| rule.is_below_threshold(total_bytes, free_bytes))
+    }
+
+    pub fn sanitize(&mut self) {
+        self.default_rule.value = match self.default_rule.unit {
+            DiskThresholdUnit::Percent => self.default_rule.value.clamp(1, 95),
+            DiskThresholdUnit::Gb => self.default_rule.value.clamp(1, 100_000),
+        };
+        let mut cleaned = HashMap::new();
+        for (k, mut rule) in std::mem::take(&mut self.per_volume) {
+            let norm = Self::normalize_volume_key(&k);
+            if norm.is_empty() || norm.len() > 128 {
+                continue;
+            }
+            rule.value = match rule.unit {
+                DiskThresholdUnit::Percent => rule.value.clamp(1, 95),
+                DiskThresholdUnit::Gb => rule.value.clamp(1, 100_000),
+            };
+            cleaned.insert(norm, rule);
+        }
+        self.per_volume = cleaned;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,6 +154,9 @@ pub struct MokuroSettings {
     /// Effectue au plus un scan silencieux par jour en arrière-plan pour alimenter l'historique (MOK-123).
     #[serde(default)]
     pub daily_background_scan: bool,
+    /// Alertes d'espace disque libre réglables par volume (MOK-122).
+    #[serde(default)]
+    pub disk_alerts: DiskAlertsConfig,
 }
 
 impl Default for MokuroSettings {
@@ -42,6 +168,7 @@ impl Default for MokuroSettings {
             close_to_tray: false,
             start_minimized: false,
             daily_background_scan: false,
+            disk_alerts: DiskAlertsConfig::default(),
         }
     }
 }

@@ -13,6 +13,7 @@ import {
 import type { PageId } from "./types/navigation";
 import type {
   AppInfo,
+  DiskAlertsConfig,
   DriveVolumeInfo,
   HistorySnapshot,
   InstalledItem,
@@ -47,6 +48,10 @@ import { isMacPlatform } from "./utils/platform";
 import { FullDiskAccessBanner } from "./components/FullDiskAccessBanner";
 import { useMiniWindow } from "./hooks/useMiniWindow";
 import { createUpdateBatcher } from "./utils/updateBatcher";
+import {
+  DEFAULT_DISK_ALERTS_CONFIG,
+  normalizeDiskAlertsConfig,
+} from "./utils/diskAlerts";
 import { newItemIds, previousScan } from "./utils/scanHistory";
 import { clearSessionState } from "./hooks/useSessionState";
 import {
@@ -150,6 +155,9 @@ export default function App() {
   const [previousSnapshot, setPreviousSnapshot] = useState<HistorySnapshot | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
+  const [diskAlertsConfig, setDiskAlertsConfig] = useState<DiskAlertsConfig>(
+    DEFAULT_DISK_ALERTS_CONFIG,
+  );
   // Tant que le réglage n'est pas chargé (`null`), on masque les chemins pour éviter tout flash au démarrage (MOK-33).
   const [privacyModeSetting, setPrivacyModeState] = useState<boolean | null>(null);
   const privacyMode = privacyModeSetting ?? true;
@@ -320,6 +328,7 @@ export default function App() {
         if (active) {
           setPortableDirs(settings.customPortableDirs);
           setPrivacyModeState(Boolean(settings.privacyMode));
+          setDiskAlertsConfig(normalizeDiskAlertsConfig(settings.diskAlerts));
         }
       })
       .catch(() => {
@@ -776,6 +785,8 @@ export default function App() {
           <DashboardPage
             items={displayItems}
             drives={drives}
+            diskAlertsConfig={diskAlertsConfig}
+            onNavigate={setActivePage}
             scannedAtMs={scannedAtMs}
             scanDurationMs={scanDurationMs}
             scanState={scanState}
@@ -901,6 +912,8 @@ export default function App() {
           <SettingsPage
             appInfo={appInfo}
             portableDirs={portableDirs}
+            drives={drives}
+            onDiskAlertsChange={setDiskAlertsConfig}
             onAddPortableDir={handleAddPortableDir}
             onRemovePortableDir={handleRemovePortableDir}
             privacyMode={privacyMode}

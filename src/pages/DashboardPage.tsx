@@ -1,11 +1,19 @@
 import { useMemo } from "react";
-import { Clock, Flame, Gamepad2, HardDrive, Package } from "lucide-react";
+import { AlertTriangle, Clock, Eraser, Flame, Gamepad2, HardDrive, Package, Sparkles } from "lucide-react";
 import type {
+  DiskAlertsConfig,
   DriveVolumeInfo,
   InstalledItem,
   ScanState,
   SizeScanProgress,
 } from "../types/inventory";
+import type { PageId } from "../types/navigation";
+import {
+  DEFAULT_DISK_ALERTS_CONFIG,
+  evaluateDiskAlerts,
+  formatDiskThreshold,
+} from "../utils/diskAlerts";
+import { Button } from "../components/ui/Button";
 import { computeInventoryStats } from "../utils/inventoryFilter";
 import {
   formatBytes,
@@ -24,6 +32,8 @@ import { platformLabels } from "../utils/platform";
 interface DashboardPageProps {
   items: InstalledItem[];
   drives?: DriveVolumeInfo[];
+  diskAlertsConfig?: DiskAlertsConfig;
+  onNavigate?: (page: PageId) => void;
   scannedAtMs: number | null;
   scanDurationMs: number | null;
   scanState: ScanState;
@@ -38,6 +48,8 @@ interface DashboardPageProps {
 export function DashboardPage({
   items,
   drives = [],
+  diskAlertsConfig = DEFAULT_DISK_ALERTS_CONFIG,
+  onNavigate,
   scannedAtMs,
   scanDurationMs,
   scanState,
@@ -53,6 +65,14 @@ export function DashboardPage({
   const breakdownByDrive = useMemo(
     () => new Map(stats.driveBreakdown.map((entry) => [entry.drive.toUpperCase(), entry])),
     [stats.driveBreakdown],
+  );
+  const triggeredAlerts = useMemo(
+    () => evaluateDiskAlerts(drives, diskAlertsConfig),
+    [drives, diskAlertsConfig],
+  );
+  const alertDriveKeys = useMemo(
+    () => new Set(triggeredAlerts.map((a) => a.volume.drive.toUpperCase())),
+    [triggeredAlerts],
   );
 
   const kpiCards = [
@@ -99,6 +119,43 @@ export function DashboardPage({
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
+      {triggeredAlerts.length > 0 ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/12 px-4 py-3 text-sm text-rose-100"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <div className="space-y-0.5">
+              <p className="font-medium">
+                Espace disque faible sur{" "}
+                {triggeredAlerts
+                  .map(
+                    ({ volume, rule }) =>
+                      `${formatVolumeName(volume.drive)} (${formatBytes(volume.freeBytes)} libres, seuil ${formatDiskThreshold(rule)})`,
+                  )
+                  .join(" · ")}
+              </p>
+              <p className="text-xs text-rose-200/80">
+                Libérez de l&apos;espace ou ajustez vos seuils dans Paramètres.
+              </p>
+            </div>
+          </div>
+          {onNavigate ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" size="sm" onClick={() => onNavigate("cleanup")}>
+                <Sparkles className="h-3.5 w-3.5" />
+                Libérer de l&apos;espace
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => onNavigate("system-clean")}>
+                <Eraser className="h-3.5 w-3.5" />
+                Nettoyage système
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicateurs clés">
         {kpiCards.map(({ label, value, hint, icon: Icon, accent }) => (
@@ -147,12 +204,12 @@ export function DashboardPage({
                     tracked && vol.totalBytes > 0
                       ? Math.min(usedPct, Math.round((tracked.totalBytes / vol.totalBytes) * 100))
                       : 0;
-                  const barTone =
-                    usedPct >= 90
-                      ? "bg-rose-500/80"
-                      : usedPct >= 80
-                        ? "bg-amber-500/80"
-                        : "bg-sky-500/70";
+                  const isBelowThreshold = alertDriveKeys.has(vol.drive.toUpperCase());
+                  const barTone = isBelowThreshold
+                    ? "bg-rose-500/80"
+                    : usedPct >= 80
+                      ? "bg-amber-500/80"
+                      : "bg-sky-500/70";
                   return (
                     <div key={vol.drive} className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

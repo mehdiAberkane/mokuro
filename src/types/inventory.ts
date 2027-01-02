@@ -26,6 +26,21 @@ export type ItemSource =
 /** Façon dont un élément est désinstallé (`trash` et `brew` : portage macOS). */
 export type UninstallMethod = "msiexec" | "steam_uri" | "executable" | "appx" | "trash" | "brew";
 
+export type DiskThresholdUnit = "percent" | "gb";
+
+export interface DiskAlertRule {
+  enabled: boolean;
+  unit: DiskThresholdUnit;
+  /** Seuil minimal d'espace libre (en % ou en Go). */
+  value: number;
+}
+
+export interface DiskAlertsConfig {
+  enabled: boolean;
+  defaultRule: DiskAlertRule;
+  perVolume: Record<string, DiskAlertRule>;
+}
+
 export interface MokuroSettings {
   customPortableDirs: string[];
   privacyMode: boolean;
@@ -33,6 +48,7 @@ export interface MokuroSettings {
   closeToTray?: boolean;
   startMinimized?: boolean;
   dailyBackgroundScan?: boolean;
+  diskAlerts?: DiskAlertsConfig;
 }
 
 export interface AutostartStatus {
