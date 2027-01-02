@@ -99,18 +99,14 @@ fn is_system_declared_package(path: &Path) -> bool {
 
 /// Vrai si `path` est un paquet macOS (application, photothèque, VM, etc.), reconnu soit par la
 /// liste d'extensions connues, soit par macOS (`NSURLIsPackageKey`).
+#[cfg(target_os = "macos")]
 pub fn is_macos_package_dir(path: &Path) -> bool {
-    if has_package_extension(path) {
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        is_system_declared_package(path)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
+    has_package_extension(path) || is_system_declared_package(path)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_macos_package_dir(path: &Path) -> bool {
+    has_package_extension(path)
 }
 
 /// Vrai si `path` se trouve à l'intérieur d'un paquet macOS (un de ses dossiers parents est un paquet).

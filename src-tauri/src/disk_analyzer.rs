@@ -283,6 +283,7 @@ fn is_forbidden_system_root(path: &Path) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn is_under_dir(path: &Path, dir: &Path) -> bool {
     path == dir || path.starts_with(dir)
 }
