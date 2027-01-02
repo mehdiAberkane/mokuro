@@ -2,7 +2,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Check, Copy, EyeOff, FolderPlus, Info, Layers, Palette, Power, ShieldCheck, Trash2 } from "lucide-react";
 import type { AppInfo, AutostartStatus } from "../types/inventory";
 import type { UpdateState } from "../services/updaterService";
-import { getAutostartStatus, setAutostartEnabled } from "../services/inventoryService";
+import {
+  getAutostartStatus,
+  getSettings,
+  setAutostartEnabled,
+  updateTraySettings,
+} from "../services/inventoryService";
 import { appendActivityEntry } from "../utils/activityJournal";
 import { anonymizePathText } from "../utils/privacy";
 import { getThemeOption, loadTheme, setTheme, THEMES, type ThemeId } from "../utils/theme";
@@ -61,6 +66,14 @@ export function SettingsPage({
   const [autostartLoading, setAutostartLoading] = useState(true);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
+  const [traySettings, setTraySettings] = useState({
+    trayIconEnabled: true,
+    closeToTray: false,
+    startMinimized: false,
+    dailyBackgroundScan: false,
+  });
+  const [trayBusy, setTrayBusy] = useState(false);
+  const [trayError, setTrayError] = useState<string | null>(null);
   const [activeTheme, setActiveTheme] = useState<ThemeId>(() => loadTheme());
 
   const handleSelectTheme = (id: ThemeId) => {
@@ -70,6 +83,19 @@ export function SettingsPage({
 
   useEffect(() => {
     let active = true;
+    void getSettings()
+      .then((s) => {
+        if (!active) return;
+        setTraySettings({
+          trayIconEnabled: s.trayIconEnabled ?? true,
+          closeToTray: s.closeToTray ?? false,
+          startMinimized: s.startMinimized ?? false,
+          dailyBackgroundScan: s.dailyBackgroundScan ?? false,
+        });
+      })
+      .catch(() => {
+        // Hors Tauri : valeurs par défaut conservées
+      });
     void getAutostartStatus()
       .then((status) => {
         if (active) setAutostart(status);
@@ -91,6 +117,37 @@ export function SettingsPage({
       active = false;
     };
   }, []);
+
+  const handleUpdateTray = async (
+    patch: Partial<{
+      trayIconEnabled: boolean;
+      closeToTray: boolean;
+      startMinimized: boolean;
+      dailyBackgroundScan: boolean;
+    }>,
+  ) => {
+    if (trayBusy) return;
+    const next = { ...traySettings, ...patch };
+    if (!next.trayIconEnabled) {
+      next.closeToTray = false;
+    }
+    setTrayBusy(true);
+    setTrayError(null);
+    try {
+      const saved = await updateTraySettings(next);
+      setTraySettings({
+        trayIconEnabled: saved.trayIconEnabled ?? next.trayIconEnabled,
+        closeToTray: saved.closeToTray ?? next.closeToTray,
+        startMinimized: saved.startMinimized ?? next.startMinimized,
+        dailyBackgroundScan: saved.dailyBackgroundScan ?? next.dailyBackgroundScan,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setTrayError(privacyMode ? anonymizePathText(msg) : msg);
+    } finally {
+      setTrayBusy(false);
+    }
+  };
 
   const handleToggleAutostart = async () => {
     if (!autostart || !autostart.supported || autostartBusy) return;
@@ -306,6 +363,137 @@ export function SettingsPage({
             {autostartError}
           </p>
         ) : null}
+
+        <div className="space-y-2.5 border-t border-zinc-800/70 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">
+                Afficher l&apos;icône dans{" "}
+                {isMacPlatform() ? "la barre de menus" : "la zone de notification"}
+              </p>
+              <p className="text-xs text-zinc-500">
+                Accès rapide : ouvrir Mokuro, mini-fenêtre, relancer un scan, mises à jour en
+                attente et quitter.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Afficher l'icône dans la zone de notification"
+              aria-checked={traySettings.trayIconEnabled}
+              disabled={trayBusy}
+              onClick={() =>
+                void handleUpdateTray({ trayIconEnabled: !traySettings.trayIconEnabled })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                traySettings.trayIconEnabled ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.trayIconEnabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">
+                Fermer la fenêtre garde Mokuro actif
+              </p>
+              <p className="text-xs text-zinc-500">
+                La croix masque la fenêtre en arrière-plan ; utilisez « Quitter » dans le menu
+                d&apos;icône pour arrêter Mokuro.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Fermer la fenêtre garde Mokuro actif"
+              aria-checked={traySettings.closeToTray}
+              disabled={trayBusy || !traySettings.trayIconEnabled}
+              onClick={() => void handleUpdateTray({ closeToTray: !traySettings.closeToTray })}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                traySettings.closeToTray ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.closeToTray ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">Démarrer réduit</p>
+              <p className="text-xs text-zinc-500">
+                Utilisé par le lancement au démarrage (<code>--minimized</code>) : ouvre Mokuro
+                discrètement sans afficher la fenêtre principale.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Démarrer réduit"
+              aria-checked={traySettings.startMinimized}
+              disabled={trayBusy}
+              onClick={() =>
+                void handleUpdateTray({ startMinimized: !traySettings.startMinimized })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                traySettings.startMinimized ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.startMinimized ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">
+                Scan quotidien en arrière-plan
+              </p>
+              <p className="text-xs text-zinc-500">
+                Enregistre au plus un point par jour dans l&apos;historique de l&apos;inventaire
+                sans ouvrir la fenêtre.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Scan quotidien en arrière-plan"
+              aria-checked={traySettings.dailyBackgroundScan}
+              disabled={trayBusy}
+              onClick={() =>
+                void handleUpdateTray({
+                  dailyBackgroundScan: !traySettings.dailyBackgroundScan,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                traySettings.dailyBackgroundScan ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.dailyBackgroundScan ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {trayError ? (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {trayError}
+            </p>
+          ) : null}
+        </div>
       </Card>
 
       {/* Custom Portable Folders */}

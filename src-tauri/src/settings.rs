@@ -8,13 +8,42 @@ use crate::models::normalize_path;
 
 pub const MAX_CUSTOM_PORTABLE_DIRS: usize = 32;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MokuroSettings {
     #[serde(default)]
     pub custom_portable_dirs: Vec<String>,
     #[serde(default)]
     pub privacy_mode: bool,
+    /// Affiche l'icône dans la zone de notification (Windows) ou la barre de menus (macOS) (MOK-123).
+    #[serde(default = "default_true")]
+    pub tray_icon_enabled: bool,
+    /// Fermer la fenêtre principale la masque en arrière-plan au lieu de quitter Mokuro (MOK-123).
+    #[serde(default)]
+    pub close_to_tray: bool,
+    /// Lance Mokuro réduit (sans ouvrir la fenêtre), utilisé par le démarrage automatique (MOK-123).
+    #[serde(default)]
+    pub start_minimized: bool,
+    /// Effectue au plus un scan silencieux par jour en arrière-plan pour alimenter l'historique (MOK-123).
+    #[serde(default)]
+    pub daily_background_scan: bool,
+}
+
+impl Default for MokuroSettings {
+    fn default() -> Self {
+        Self {
+            custom_portable_dirs: Vec::new(),
+            privacy_mode: false,
+            tray_icon_enabled: true,
+            close_to_tray: false,
+            start_minimized: false,
+            daily_background_scan: false,
+        }
+    }
 }
 
 impl MokuroSettings {
