@@ -23,6 +23,7 @@ import {
   openVirtualizationLocation,
   scanVirtualization,
 } from "../services/inventoryService";
+import { openFullDiskAccessSettings } from "../services/fullDiskAccessService";
 import { useSessionState } from "../hooks/useSessionState";
 import { formatBytes } from "../utils/format";
 import { anonymizePathText } from "../utils/privacy";
@@ -200,6 +201,20 @@ export function VirtualizationPage({ privacyMode }: VirtualizationPageProps) {
     [report],
   );
 
+  const skippedSources = report?.skippedSources ?? [];
+  const hasFullDiskAccessSkipped = skippedSources.some(
+    (s) => s.reason === "full_disk_access_required",
+  );
+
+  const handleOpenFullDiskAccess = async () => {
+    setError(null);
+    try {
+      await openFullDiskAccessSettings();
+    } catch (err) {
+      setError(safe(err instanceof Error ? err.message : String(err)));
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       {/* Header & custom VM folders */}
@@ -334,7 +349,9 @@ export function VirtualizationPage({ privacyMode }: VirtualizationPageProps) {
                 {report.docker.daemonRunning
                   ? "Actif"
                   : report.docker.installed
-                    ? "Éteint"
+                    ? report.docker.cliAvailable === false
+                      ? "CLI introuvable"
+                      : "Éteint"
                     : "Non détecté"}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
@@ -344,6 +361,46 @@ export function VirtualizationPage({ privacyMode }: VirtualizationPageProps) {
               </p>
             </Card>
           </section>
+
+          {skippedSources.length > 0 ? (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 space-y-2">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">
+                      Sources non lues ({skippedSources.length})
+                    </p>
+                    <p className="text-amber-100/90">
+                      {hasFullDiskAccessSkipped
+                        ? "Certains dossiers protégés par macOS n'ont pas été lus sans l'accès complet au disque."
+                        : "Certains dossiers de machines virtuelles n'ont pas pu être lus."}
+                    </p>
+                  </div>
+                </div>
+                {hasFullDiskAccessSkipped ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleOpenFullDiskAccess()}
+                  >
+                    Ouvrir Réglages Système
+                  </Button>
+                ) : null}
+              </div>
+              <ul className="space-y-1 pl-6 list-disc text-amber-100/90">
+                {skippedSources.map((source) => (
+                  <li key={`${source.label}:${source.path}`}>
+                    <span className="font-medium text-amber-50">{source.label}</span> —{" "}
+                    {source.detail}{" "}
+                    <span className="font-mono text-[11px] text-amber-200/75 break-all">
+                      ({safe(source.path)})
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {report.docker.note ? (
             <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
@@ -393,8 +450,16 @@ export function VirtualizationPage({ privacyMode }: VirtualizationPageProps) {
           {filteredItems.length === 0 ? (
             <EmptyState
               icon={Box}
-              title="Aucune VM ou image dans ce filtre"
-              description="Ajoutez un dossier personnalisé de VM ci-dessus ou démarrez Docker Desktop si vous utilisez des conteneurs."
+              title={
+                skippedSources.length > 0 && report.items.length === 0
+                  ? "Aucune VM lue dans les dossiers accessibles"
+                  : "Aucune VM ou image dans ce filtre"
+              }
+              description={
+                skippedSources.length > 0 && report.items.length === 0
+                  ? "Certaines sources protégées n'ont pas été lues (voir la liste ci-dessus). Accordez l'accès complet au disque ou ajoutez un dossier personnalisé."
+                  : "Ajoutez un dossier personnalisé de VM ci-dessus ou démarrez Docker Desktop si vous utilisez des conteneurs."
+              }
             />
           ) : (
             <div className="space-y-3">

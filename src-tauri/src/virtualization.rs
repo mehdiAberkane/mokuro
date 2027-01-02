@@ -10,13 +10,16 @@
 //!   silencieuse), les ressources Docker passent par `docker rm` / `docker rmi` sans `-f`.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 const MAX_WALK_DEPTH: usize = 6;
 const MAX_WALK_ENTRIES: usize = 40_000;
@@ -63,10 +66,28 @@ pub struct VirtualizationItem {
 #[serde(rename_all = "camelCase")]
 pub struct DockerStatus {
     pub installed: bool,
+    pub cli_available: bool,
     pub daemon_running: bool,
     pub disk_path: Option<String>,
     pub disk_size_bytes: Option<u64>,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkippedSourceReason {
+    FullDiskAccessRequired,
+    PermissionDenied,
+    ReadError,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedVirtualizationSource {
+    pub label: String,
+    pub path: String,
+    pub reason: SkippedSourceReason,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,6 +97,7 @@ pub struct VirtualizationReport {
     pub total_bytes: u64,
     pub docker: DockerStatus,
     pub custom_dirs: Vec<String>,
+    pub skipped_sources: Vec<SkippedVirtualizationSource>,
     pub scanned_at_ms: u64,
     pub cancelled: bool,
 }
@@ -83,6 +105,8 @@ pub struct VirtualizationReport {
 #[derive(Debug, Clone)]
 pub enum StoredTarget {
     LocalVm {
+        engine: VirtualizationEngine,
+        name: String,
         path: PathBuf,
         running: bool,
         running_reason: Option<String>,
@@ -160,7 +184,154 @@ struct DirStats {
     bytes: u64,
     latest_mtime: Option<SystemTime>,
     has_lock: bool,
+    access_denied: bool,
     visited: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ProcessSnapshot {
+    name: String,
+    exe: Option<PathBuf>,
+    cmd: Vec<String>,
+}
+
+fn collect_running_processes() -> Vec<ProcessSnapshot> {
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always),
+    );
+    system
+        .processes()
+        .values()
+        .map(|proc| ProcessSnapshot {
+            name: proc.name().to_string_lossy().into_owned(),
+            exe: proc.exe().map(Path::to_path_buf),
+            cmd: proc
+                .cmd()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect(),
+        })
+        .collect()
+}
+
+fn detect_running_reason(
+    engine: VirtualizationEngine,
+    vm_path: &Path,
+    vm_name: &str,
+    has_lock: bool,
+    processes: &[ProcessSnapshot],
+) -> Option<String> {
+    if has_lock {
+        return Some("Verrou actif (.lck) détecté : VM en cours d'exécution.".to_string());
+    }
+
+    let vm_path_lower = vm_path.to_string_lossy().to_ascii_lowercase();
+    let canonical_lower = fs::canonicalize(vm_path)
+        .ok()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase());
+    let file_name_lower = vm_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    let vm_name_lower = vm_name.to_ascii_lowercase();
+
+    for proc in processes {
+        let proc_name_lower = proc.name.to_ascii_lowercase();
+        let exe_lower = proc
+            .exe
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+
+        // 1. Correspondance directe dans la ligne de commande (chemin de la VM ou bundle)
+        let cmd_matches_vm = proc.cmd.iter().any(|arg| {
+            let arg_lower = arg.to_ascii_lowercase();
+            (!vm_path_lower.is_empty() && arg_lower.contains(&vm_path_lower))
+                || canonical_lower
+                    .as_deref()
+                    .is_some_and(|c| !c.is_empty() && arg_lower.contains(c))
+                || file_name_lower.as_deref().is_some_and(|fname| {
+                    (fname.ends_with(".utm")
+                        || fname.ends_with(".vmwarevm")
+                        || fname.ends_with(".pvm"))
+                        && arg_lower.contains(fname)
+                })
+        });
+        if cmd_matches_vm {
+            return Some(format!(
+                "Processus actif détecté ({}) : VM en cours d'exécution.",
+                proc.name
+            ));
+        }
+
+        // VirtualBox : `VirtualBoxVM --startvm <nom>` ou `VBoxHeadless --startvm <nom>`
+        if engine == VirtualizationEngine::Virtualbox
+            && (proc_name_lower.contains("virtualboxvm")
+                || proc_name_lower.contains("vboxheadless"))
+            && proc.cmd.windows(2).any(|w| {
+                let flag = w[0].to_ascii_lowercase();
+                (flag == "--startvm" || flag == "-s") && w[1].to_ascii_lowercase() == vm_name_lower
+            })
+        {
+            return Some(format!(
+                "Processus VirtualBox actif ({}) : VM en cours d'exécution.",
+                proc.name
+            ));
+        }
+
+        // 2. Détection par processus hyperviseur (utile notamment pour UTM Apple Virtualization
+        //    qui exécute la VM dans le processus UTM sans argument de chemin).
+        match engine {
+            VirtualizationEngine::Utm => {
+                if proc_name_lower == "utm"
+                    || proc_name_lower.starts_with("qemu-system-")
+                    || proc_name_lower.contains("qemuhelper")
+                    || exe_lower.contains("/utm.app/")
+                {
+                    return Some(
+                        "UTM est en cours d'exécution : fermez UTM pour confirmer que la VM est arrêtée."
+                            .to_string(),
+                    );
+                }
+            }
+            VirtualizationEngine::Parallels => {
+                if proc_name_lower == "prl_vm_app" || proc_name_lower.contains("prl_vm_app") {
+                    return Some(
+                        "Processus Parallels (prl_vm_app) actif : VM en cours d'exécution."
+                            .to_string(),
+                    );
+                }
+            }
+            VirtualizationEngine::Virtualbox => {
+                if proc_name_lower.contains("virtualboxvm")
+                    || proc_name_lower.contains("vboxheadless")
+                {
+                    return Some(
+                        "Processus VirtualBox actif : fermez les VM VirtualBox avant suppression."
+                            .to_string(),
+                    );
+                }
+            }
+            VirtualizationEngine::Vmware => {
+                if proc_name_lower == "vmware-vmx" || proc_name_lower == "vmware-vmx.exe" {
+                    return Some(
+                        "Processus VMware (vmware-vmx) actif : VM en cours d'exécution."
+                            .to_string(),
+                    );
+                }
+            }
+            VirtualizationEngine::Docker | VirtualizationEngine::HypervWsl => {}
+        }
+    }
+
+    None
 }
 
 fn measure_vm_tree(path: &Path, depth: usize, cancel: &AtomicBool, stats: &mut DirStats) {
@@ -195,14 +366,20 @@ fn measure_vm_tree(path: &Path, depth: usize, cancel: &AtomicBool, stats: &mut D
         return;
     }
 
-    if meta.is_dir()
-        && let Ok(entries) = fs::read_dir(path)
-    {
-        for entry in entries.flatten() {
-            if cancel.load(Ordering::Relaxed) || stats.visited >= MAX_WALK_ENTRIES {
-                break;
+    if meta.is_dir() {
+        match fs::read_dir(path) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    if cancel.load(Ordering::Relaxed) || stats.visited >= MAX_WALK_ENTRIES {
+                        break;
+                    }
+                    measure_vm_tree(&entry.path(), depth + 1, cancel, stats);
+                }
             }
-            measure_vm_tree(&entry.path(), depth + 1, cancel, stats);
+            Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+                stats.access_denied = true;
+            }
+            Err(_) => {}
         }
     }
 }
@@ -266,18 +443,71 @@ fn has_live_lock(path: &Path) -> bool {
     stats.has_lock
 }
 
+#[derive(Debug, Clone)]
+struct VmRoot {
+    label: String,
+    path: PathBuf,
+    is_default: bool,
+}
+
+#[derive(Default)]
+struct VmScanAccumulator {
+    seen_paths: HashSet<PathBuf>,
+    items: Vec<VirtualizationItem>,
+    targets: HashMap<String, StoredTarget>,
+    skipped_sources: Vec<SkippedVirtualizationSource>,
+}
+
 fn scan_vm_root(
-    root: &Path,
+    root: &VmRoot,
+    can_read_protected: bool,
+    processes: &[ProcessSnapshot],
     cancel: &AtomicBool,
-    seen_paths: &mut HashSet<PathBuf>,
-    items: &mut Vec<VirtualizationItem>,
-    targets: &mut HashMap<String, StoredTarget>,
+    acc: &mut VmScanAccumulator,
 ) {
-    if cancel.load(Ordering::Relaxed) || !root.is_dir() {
+    if cancel.load(Ordering::Relaxed) {
         return;
     }
-    let Ok(entries) = fs::read_dir(root) else {
+
+    // Sur macOS, ne jamais toucher un dossier protégé par défaut sans l'accès complet au disque
+    // afin d'éviter une demande d'autorisation macOS non sollicitée (MOK-143).
+    if root.is_default
+        && !can_read_protected
+        && crate::fs_guard::is_protected_macos_path(&root.path)
+    {
+        acc.skipped_sources.push(SkippedVirtualizationSource {
+            label: root.label.clone(),
+            path: root.path.to_string_lossy().into_owned(),
+            reason: SkippedSourceReason::FullDiskAccessRequired,
+            detail: "Non lu sans l'accès complet au disque.".to_string(),
+        });
         return;
+    }
+
+    let entries = match fs::read_dir(&root.path) {
+        Ok(entries) => entries,
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            // Dossier absent : l'hyperviseur n'est simplement pas présent ici.
+            return;
+        }
+        Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+            acc.skipped_sources.push(SkippedVirtualizationSource {
+                label: root.label.clone(),
+                path: root.path.to_string_lossy().into_owned(),
+                reason: SkippedSourceReason::PermissionDenied,
+                detail: "Accès refusé à ce dossier par le système.".to_string(),
+            });
+            return;
+        }
+        Err(err) => {
+            acc.skipped_sources.push(SkippedVirtualizationSource {
+                label: root.label.clone(),
+                path: root.path.to_string_lossy().into_owned(),
+                reason: SkippedSourceReason::ReadError,
+                detail: format!("Lecture impossible : {err}"),
+            });
+            return;
+        }
     };
 
     for entry in entries.flatten() {
@@ -295,15 +525,24 @@ fn scan_vm_root(
         if meta.is_dir() {
             if let Some((engine, name)) = detect_vm_in_dir(&path) {
                 let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                if !seen_paths.insert(canonical) {
+                if !acc.seen_paths.insert(canonical) {
                     continue;
                 }
                 let mut stats = DirStats::default();
                 measure_vm_tree(&path, 0, cancel, &mut stats);
-                let id = format!("vm:{}", items.len() + 1);
-                let running = stats.has_lock;
-                let running_reason = running
-                    .then(|| "Verrou actif (.lck) détecté : VM en cours d'exécution.".to_string());
+                if stats.access_denied {
+                    acc.skipped_sources.push(SkippedVirtualizationSource {
+                        label: format!("{} ({name})", root.label),
+                        path: path.to_string_lossy().into_owned(),
+                        reason: SkippedSourceReason::PermissionDenied,
+                        detail: "Taille partielle : certains sous-dossiers sont inaccessibles."
+                            .to_string(),
+                    });
+                }
+                let id = format!("vm:{}", acc.items.len() + 1);
+                let running_reason =
+                    detect_running_reason(engine, &path, &name, stats.has_lock, processes);
+                let running = running_reason.is_some();
                 let subtitle = match engine {
                     VirtualizationEngine::Vmware => Some("Machine virtuelle VMware".to_string()),
                     VirtualizationEngine::Virtualbox => {
@@ -315,15 +554,17 @@ fn scan_vm_root(
                     }
                     _ => None,
                 };
-                targets.insert(
+                acc.targets.insert(
                     id.clone(),
                     StoredTarget::LocalVm {
+                        engine,
+                        name: name.clone(),
                         path: path.clone(),
                         running,
                         running_reason: running_reason.clone(),
                     },
                 );
-                items.push(VirtualizationItem {
+                acc.items.push(VirtualizationItem {
                     id,
                     engine,
                     kind: VirtualizationItemKind::Vm,
@@ -343,7 +584,7 @@ fn scan_vm_root(
             let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if lower.ends_with(".vhdx") || lower.ends_with(".vhd") {
                 let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                if !seen_paths.insert(canonical) {
+                if !acc.seen_paths.insert(canonical) {
                     continue;
                 }
                 let name = path
@@ -351,16 +592,18 @@ fn scan_vm_root(
                     .and_then(|s| s.to_str())
                     .unwrap_or("Disque Hyper-V")
                     .to_string();
-                let id = format!("vm:{}", items.len() + 1);
-                targets.insert(
+                let id = format!("vm:{}", acc.items.len() + 1);
+                acc.targets.insert(
                     id.clone(),
                     StoredTarget::LocalVm {
+                        engine: VirtualizationEngine::HypervWsl,
+                        name: name.clone(),
                         path: path.clone(),
                         running: false,
                         running_reason: None,
                     },
                 );
-                items.push(VirtualizationItem {
+                acc.items.push(VirtualizationItem {
                     id,
                     engine: VirtualizationEngine::HypervWsl,
                     kind: VirtualizationItemKind::Vm,
@@ -452,48 +695,93 @@ fn scan_wsl_vhdx(
 }
 
 #[cfg(windows)]
-fn default_vm_roots() -> Vec<PathBuf> {
+fn default_vm_roots() -> Vec<VmRoot> {
     let mut roots = Vec::new();
     if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-        roots.push(profile.join("Documents").join("Virtual Machines"));
-        roots.push(profile.join("Virtual Machines"));
-        roots.push(profile.join("VirtualBox VMs"));
+        roots.push(VmRoot {
+            label: "VMware (Documents)".to_string(),
+            path: profile.join("Documents").join("Virtual Machines"),
+            is_default: true,
+        });
+        roots.push(VmRoot {
+            label: "VMware".to_string(),
+            path: profile.join("Virtual Machines"),
+            is_default: true,
+        });
+        roots.push(VmRoot {
+            label: "VirtualBox".to_string(),
+            path: profile.join("VirtualBox VMs"),
+            is_default: true,
+        });
     }
-    roots.push(PathBuf::from(
-        r"C:\Users\Public\Documents\Hyper-V\Virtual Hard Disks",
-    ));
-    roots.push(PathBuf::from(
-        r"C:\ProgramData\Microsoft\Windows\Hyper-V\Virtual Hard Disks",
-    ));
+    roots.push(VmRoot {
+        label: "Hyper-V (Public)".to_string(),
+        path: PathBuf::from(r"C:\Users\Public\Documents\Hyper-V\Virtual Hard Disks"),
+        is_default: true,
+    });
+    roots.push(VmRoot {
+        label: "Hyper-V (ProgramData)".to_string(),
+        path: PathBuf::from(r"C:\ProgramData\Microsoft\Windows\Hyper-V\Virtual Hard Disks"),
+        is_default: true,
+    });
     roots
 }
 
 #[cfg(target_os = "macos")]
-fn default_vm_roots() -> Vec<PathBuf> {
+fn default_vm_roots() -> Vec<VmRoot> {
     let mut roots = Vec::new();
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        roots.push(home.join("Virtual Machines.localized"));
-        roots.push(home.join("Documents").join("Virtual Machines.localized"));
-        roots.push(home.join("VirtualBox VMs"));
-        roots.push(
-            home.join("Library")
+    if let Some(home) = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|h| h.is_absolute())
+    {
+        roots.push(VmRoot {
+            label: "VMware Fusion".to_string(),
+            path: home.join("Virtual Machines.localized"),
+            is_default: true,
+        });
+        roots.push(VmRoot {
+            label: "VMware Fusion (Documents)".to_string(),
+            path: home.join("Documents").join("Virtual Machines.localized"),
+            is_default: true,
+        });
+        roots.push(VmRoot {
+            label: "VirtualBox".to_string(),
+            path: home.join("VirtualBox VMs"),
+            is_default: true,
+        });
+        roots.push(VmRoot {
+            label: "UTM".to_string(),
+            path: home
+                .join("Library")
                 .join("Containers")
                 .join("com.utmapp.UTM")
                 .join("Data")
                 .join("Documents"),
-        );
-        roots.push(home.join("Parallels"));
+            is_default: true,
+        });
+        roots.push(VmRoot {
+            label: "Parallels Desktop".to_string(),
+            path: home.join("Parallels"),
+            is_default: true,
+        });
     }
-    roots.push(PathBuf::from("/Users/Shared/Parallels"));
+    roots.push(VmRoot {
+        label: "Parallels Desktop (Partagé)".to_string(),
+        path: PathBuf::from("/Users/Shared/Parallels"),
+        is_default: true,
+    });
     roots
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn default_vm_roots() -> Vec<PathBuf> {
+fn default_vm_roots() -> Vec<VmRoot> {
     Vec::new()
 }
 
-fn find_docker_desktop_disk() -> Option<(PathBuf, u64)> {
+fn find_docker_desktop_disk(
+    can_read_protected: bool,
+    skipped_sources: &mut Vec<SkippedVirtualizationSource>,
+) -> Option<(PathBuf, u64)> {
     #[cfg(windows)]
     let candidates: Vec<PathBuf> = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -516,6 +804,7 @@ fn find_docker_desktop_disk() -> Option<(PathBuf, u64)> {
     #[cfg(target_os = "macos")]
     let candidates: Vec<PathBuf> = std::env::var_os("HOME")
         .map(PathBuf::from)
+        .filter(|h| h.is_absolute())
         .map(|home| {
             vec![
                 home.join("Library")
@@ -534,10 +823,28 @@ fn find_docker_desktop_disk() -> Option<(PathBuf, u64)> {
     let candidates: Vec<PathBuf> = Vec::new();
 
     for path in candidates {
-        if let Ok(meta) = fs::symlink_metadata(&path)
-            && meta.is_file()
-        {
-            return Some((path, allocated_file_bytes(&meta)));
+        if !can_read_protected && crate::fs_guard::is_protected_macos_path(&path) {
+            skipped_sources.push(SkippedVirtualizationSource {
+                label: "Disque virtuel Docker Desktop".to_string(),
+                path: path.to_string_lossy().into_owned(),
+                reason: SkippedSourceReason::FullDiskAccessRequired,
+                detail: "Non lu sans l'accès complet au disque.".to_string(),
+            });
+            continue;
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                return Some((path, allocated_file_bytes(&meta)));
+            }
+            Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+                skipped_sources.push(SkippedVirtualizationSource {
+                    label: "Disque virtuel Docker Desktop".to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                    reason: SkippedSourceReason::PermissionDenied,
+                    detail: "Accès refusé au disque virtuel Docker Desktop.".to_string(),
+                });
+            }
+            _ => {}
         }
     }
     None
@@ -734,9 +1041,119 @@ fn parse_docker_payloads(
     (items, targets)
 }
 
-fn docker_command(args: &[&str]) -> std::io::Result<std::process::Output> {
-    let mut cmd = Command::new("docker");
+#[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111) != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+fn docker_known_candidates(home: Option<&Path>) -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut candidates = vec![
+            PathBuf::from("/usr/local/bin/docker"),
+            PathBuf::from("/Applications/Docker.app/Contents/Resources/bin/docker"),
+            PathBuf::from("/opt/homebrew/bin/docker"),
+        ];
+        if let Some(h) = home.filter(|h| h.is_absolute()) {
+            candidates.push(h.join(".docker").join("bin").join("docker"));
+        }
+        candidates
+    }
+
+    #[cfg(windows)]
+    {
+        let _ = home;
+        let mut candidates = Vec::new();
+        if let Some(pf) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+            candidates.push(
+                pf.join("Docker")
+                    .join("Docker")
+                    .join("resources")
+                    .join("bin")
+                    .join("docker.exe"),
+            );
+        }
+        candidates
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = home;
+        vec![
+            PathBuf::from("/usr/bin/docker"),
+            PathBuf::from("/usr/local/bin/docker"),
+        ]
+    }
+}
+
+fn resolve_docker_in(candidates: &[PathBuf], path_env: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(found) = candidates.iter().find(|p| is_executable_file(p)) {
+        return Some(found.clone());
+    }
+    let bin_name = if cfg!(windows) {
+        "docker.exe"
+    } else {
+        "docker"
+    };
+    if let Some(raw_path) = path_env {
+        for dir in std::env::split_paths(raw_path) {
+            let candidate = dir.join(bin_name);
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn find_docker_binary() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let candidates = docker_known_candidates(home.as_deref());
+    resolve_docker_in(&candidates, std::env::var_os("PATH").as_deref())
+}
+
+fn docker_command_with_binary(
+    docker_bin: &Path,
+    args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    let mut cmd = Command::new(docker_bin);
     cmd.args(args);
+    #[cfg(target_os = "macos")]
+    {
+        // Depuis le Finder/Dock, le PATH est minimal (`/usr/bin:/bin:/usr/sbin:/sbin`).
+        // On ajoute le dossier du binaire Docker et les emplacements standards pour que les
+        // helpers Docker (ex. `docker-credential-desktop`) soient aussi résolus.
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(parent) = docker_bin.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+        for extra in [
+            "/Applications/Docker.app/Contents/Resources/bin",
+            "/usr/local/bin",
+            "/opt/homebrew/bin",
+        ] {
+            let p = PathBuf::from(extra);
+            if !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+        let base_path = std::env::var_os("PATH")
+            .unwrap_or_else(|| std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin"));
+        for dir in std::env::split_paths(&base_path) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        if let Ok(joined) = std::env::join_paths(dirs) {
+            cmd.env("PATH", joined);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -746,26 +1163,55 @@ fn docker_command(args: &[&str]) -> std::io::Result<std::process::Output> {
     cmd.output()
 }
 
+fn docker_command(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let docker_bin = find_docker_binary().ok_or_else(|| {
+        std::io::Error::new(
+            ErrorKind::NotFound,
+            "Binaire `docker` introuvable dans les emplacements standards et le PATH.",
+        )
+    })?;
+    docker_command_with_binary(&docker_bin, args)
+}
+
 fn scan_docker(
+    can_read_protected: bool,
     items: &mut Vec<VirtualizationItem>,
     targets: &mut HashMap<String, StoredTarget>,
+    skipped_sources: &mut Vec<SkippedVirtualizationSource>,
 ) -> DockerStatus {
-    let disk = find_docker_desktop_disk();
+    let disk = find_docker_desktop_disk(can_read_protected, skipped_sources);
     let disk_path = disk.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
     let disk_size_bytes = disk.as_ref().map(|(_, s)| *s);
 
-    let info_out = match docker_command(&["info", "--format", "{{.ServerVersion}}"]) {
+    let Some(docker_bin) = find_docker_binary() else {
+        return DockerStatus {
+            installed: disk.is_some(),
+            cli_available: false,
+            daemon_running: false,
+            disk_path,
+            disk_size_bytes,
+            note: disk.as_ref().map(|_| {
+                "Disque virtuel Docker Desktop détecté, mais le binaire `docker` est introuvable dans les emplacements standards ou le PATH."
+                    .to_string()
+            }),
+        };
+    };
+
+    let info_out = match docker_command_with_binary(
+        &docker_bin,
+        &["info", "--format", "{{.ServerVersion}}"],
+    ) {
         Ok(out) => out,
         Err(_) => {
             return DockerStatus {
-                installed: disk.is_some(),
+                installed: true,
+                cli_available: false,
                 daemon_running: false,
                 disk_path,
                 disk_size_bytes,
-                note: disk.as_ref().map(|_| {
-                    "Disque virtuel Docker Desktop détecté, mais la commande `docker` est indisponible."
-                        .to_string()
-                }),
+                note: Some(
+                    "Le binaire `docker` a été trouvé mais n'a pas pu être exécuté.".to_string(),
+                ),
             };
         }
     };
@@ -801,26 +1247,33 @@ fn scan_docker(
         }
         return DockerStatus {
             installed: true,
+            cli_available: true,
             daemon_running: false,
             disk_path,
             disk_size_bytes,
             note: Some(
-                "Docker est installé mais le daemon est arrêté. Démarrez Docker Desktop pour inventorier les images et conteneurs."
+                "Docker est installé mais le daemon ne répond pas. Démarrez Docker Desktop pour inventorier les images et conteneurs."
                     .to_string(),
             ),
         };
     }
 
-    let images_raw = docker_command(&["images", "--no-trunc", "--format", "{{json .}}"])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let containers_raw = docker_command(&["ps", "-a", "--size", "--format", "{{json .}}"])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let images_raw = docker_command_with_binary(
+        &docker_bin,
+        &["images", "--no-trunc", "--format", "{{json .}}"],
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
+    let containers_raw = docker_command_with_binary(
+        &docker_bin,
+        &["ps", "-a", "--size", "--format", "{{json .}}"],
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
 
     let (docker_items, docker_targets) = parse_docker_payloads(&images_raw, &containers_raw);
     items.extend(docker_items);
@@ -828,6 +1281,7 @@ fn scan_docker(
 
     DockerStatus {
         installed: true,
+        cli_available: true,
         daemon_running: true,
         disk_path,
         disk_size_bytes,
@@ -839,15 +1293,20 @@ pub fn scan_virtualization(
     custom_dirs: &[String],
     cancel: &AtomicBool,
 ) -> VirtualizationScanOutput {
-    let mut items = Vec::new();
-    let mut targets = HashMap::new();
-    let mut seen_paths = HashSet::new();
+    let mut acc = VmScanAccumulator::default();
+
+    let can_read_protected = crate::full_disk_access::detect().can_read_protected();
+    let processes = collect_running_processes();
 
     let mut roots = default_vm_roots();
     for raw in custom_dirs {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
-            roots.push(PathBuf::from(trimmed));
+            roots.push(VmRoot {
+                label: "Dossier personnalisé".to_string(),
+                path: PathBuf::from(trimmed),
+                is_default: false,
+            });
         }
     }
 
@@ -855,27 +1314,38 @@ pub fn scan_virtualization(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        scan_vm_root(root, cancel, &mut seen_paths, &mut items, &mut targets);
+        scan_vm_root(root, can_read_protected, &processes, cancel, &mut acc);
     }
 
     #[cfg(windows)]
     if !cancel.load(Ordering::Relaxed) {
-        scan_wsl_vhdx(cancel, &mut seen_paths, &mut items, &mut targets);
+        scan_wsl_vhdx(
+            cancel,
+            &mut acc.seen_paths,
+            &mut acc.items,
+            &mut acc.targets,
+        );
     }
 
     let docker = if cancel.load(Ordering::Relaxed) {
         DockerStatus {
             installed: false,
+            cli_available: false,
             daemon_running: false,
             disk_path: None,
             disk_size_bytes: None,
             note: None,
         }
     } else {
-        scan_docker(&mut items, &mut targets)
+        scan_docker(
+            can_read_protected,
+            &mut acc.items,
+            &mut acc.targets,
+            &mut acc.skipped_sources,
+        )
     };
 
-    items.sort_by(|a, b| {
+    acc.items.sort_by(|a, b| {
         b.size_bytes.cmp(&a.size_bytes).then_with(|| {
             a.name
                 .to_ascii_lowercase()
@@ -883,21 +1353,22 @@ pub fn scan_virtualization(
         })
     });
 
-    let total_bytes = items
-        .iter()
-        .fold(0u64, |acc, item| acc.saturating_add(item.size_bytes));
+    let total_bytes = acc.items.iter().fold(0u64, |acc_bytes, item| {
+        acc_bytes.saturating_add(item.size_bytes)
+    });
     let cancelled = cancel.load(Ordering::Relaxed);
 
     VirtualizationScanOutput {
         report: VirtualizationReport {
-            items,
+            items: acc.items,
             total_bytes,
             docker,
             custom_dirs: custom_dirs.to_vec(),
+            skipped_sources: acc.skipped_sources,
             scanned_at_ms: now_epoch_ms(),
             cancelled,
         },
-        targets,
+        targets: acc.targets,
     }
 }
 
@@ -944,15 +1415,26 @@ pub fn open_target_location(target: &StoredTarget) -> Result<(), String> {
 pub fn delete_target(target: &StoredTarget) -> Result<String, String> {
     match target {
         StoredTarget::LocalVm {
+            engine,
+            name,
             path,
             running,
             running_reason,
         } => {
-            if *running || has_live_lock(path) {
-                return Err(running_reason.clone().unwrap_or_else(|| {
-                    "Suppression bloquée : cette machine virtuelle semble en cours d'exécution."
-                        .to_string()
-                }));
+            let live_reason = detect_running_reason(
+                *engine,
+                path,
+                name,
+                has_live_lock(path),
+                &collect_running_processes(),
+            );
+            if *running || live_reason.is_some() {
+                return Err(live_reason
+                    .or_else(|| running_reason.clone())
+                    .unwrap_or_else(|| {
+                        "Suppression bloquée : cette machine virtuelle semble en cours d'exécution."
+                            .to_string()
+                    }));
             }
             crate::disk_analyzer::trash_analyzed_file(path)?;
             Ok("Machine virtuelle envoyée vers la Corbeille (réversible).".to_string())
@@ -1079,23 +1561,232 @@ mod tests {
         fs::write(vbox.join("Debian.vdi"), vec![b'y'; 2048]).unwrap();
 
         let cancel = AtomicBool::new(false);
-        let mut seen = HashSet::new();
-        let mut items = Vec::new();
-        let mut targets = HashMap::new();
-        scan_vm_root(&root, &cancel, &mut seen, &mut items, &mut targets);
+        let mut acc = VmScanAccumulator::default();
+        let vm_root = VmRoot {
+            label: "Test".to_string(),
+            path: root.clone(),
+            is_default: false,
+        };
+        scan_vm_root(&vm_root, true, &[], &cancel, &mut acc);
 
-        assert_eq!(items.len(), 2);
-        let vm_item = items.iter().find(|i| i.name == "Ubuntu-Dev").unwrap();
+        assert!(acc.skipped_sources.is_empty());
+        assert_eq!(acc.items.len(), 2);
+        let vm_item = acc.items.iter().find(|i| i.name == "Ubuntu-Dev").unwrap();
         assert_eq!(vm_item.engine, VirtualizationEngine::Vmware);
         assert!(vm_item.running);
         assert!(!vm_item.can_delete);
-        assert!(delete_target(targets.get(&vm_item.id).unwrap()).is_err());
+        assert!(delete_target(acc.targets.get(&vm_item.id).unwrap()).is_err());
 
-        let vbox_item = items.iter().find(|i| i.name == "Debian-Test").unwrap();
+        let vbox_item = acc.items.iter().find(|i| i.name == "Debian-Test").unwrap();
         assert_eq!(vbox_item.engine, VirtualizationEngine::Virtualbox);
         assert!(!vbox_item.running);
         assert!(vbox_item.can_delete);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_docker_binary_outside_path() {
+        let dir = temp_dir("docker-bin");
+        let fake_docker = dir.join(if cfg!(windows) {
+            "docker.exe"
+        } else {
+            "docker"
+        });
+        fs::write(&fake_docker, b"#!/bin/sh\necho ok\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&fake_docker).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&fake_docker, perms).unwrap();
+        }
+
+        // PATH minimal (comme depuis le Finder) : ne contient pas `dir`.
+        let minimal_path = OsStr::new("/usr/bin:/bin");
+        let found = resolve_docker_in(std::slice::from_ref(&fake_docker), Some(minimal_path));
+        assert_eq!(found.as_deref(), Some(fake_docker.as_path()));
+
+        // Sans candidat connu ni présence dans PATH : None.
+        let missing = dir.join("missing-docker");
+        let not_found = resolve_docker_in(&[missing], Some(minimal_path));
+        assert!(not_found.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_root_produces_no_skipped_note() {
+        let root = temp_dir("missing-root");
+        let absent = root.join("does-not-exist");
+        let cancel = AtomicBool::new(false);
+        let mut acc = VmScanAccumulator::default();
+        let vm_root = VmRoot {
+            label: "Absent".to_string(),
+            path: absent,
+            is_default: false,
+        };
+        scan_vm_root(&vm_root, true, &[], &cancel, &mut acc);
+        assert!(acc.items.is_empty());
+        assert!(acc.skipped_sources.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_root_records_permission_denied_note() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_dir("unreadable-root");
+        let locked = root.join("Restricted");
+        fs::create_dir_all(&locked).unwrap();
+        let mut perms = fs::metadata(&locked).unwrap().permissions();
+        perms.set_mode(0o000);
+        fs::set_permissions(&locked, perms).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let mut acc = VmScanAccumulator::default();
+        let vm_root = VmRoot {
+            label: "Dossier restreint".to_string(),
+            path: locked.clone(),
+            is_default: false,
+        };
+        scan_vm_root(&vm_root, true, &[], &cancel, &mut acc);
+
+        // Restaurer les permissions avant nettoyage
+        let mut restore = fs::metadata(&locked).unwrap().permissions();
+        restore.set_mode(0o755);
+        fs::set_permissions(&locked, restore).unwrap();
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(acc.skipped_sources.len(), 1);
+        assert_eq!(
+            acc.skipped_sources[0].reason,
+            SkippedSourceReason::PermissionDenied
+        );
+        assert_eq!(acc.skipped_sources[0].label, "Dossier restreint");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn protected_macos_default_root_is_skipped_without_full_disk_access() {
+        let Some(home) = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|h| h.is_absolute())
+        else {
+            return;
+        };
+        let utm_root = VmRoot {
+            label: "UTM".to_string(),
+            path: home
+                .join("Library")
+                .join("Containers")
+                .join("com.utmapp.UTM")
+                .join("Data")
+                .join("Documents"),
+            is_default: true,
+        };
+        let cancel = AtomicBool::new(false);
+        let mut acc = VmScanAccumulator::default();
+
+        scan_vm_root(&utm_root, false, &[], &cancel, &mut acc);
+
+        assert!(acc.items.is_empty());
+        assert_eq!(acc.skipped_sources.len(), 1);
+        assert_eq!(
+            acc.skipped_sources[0].reason,
+            SkippedSourceReason::FullDiskAccessRequired
+        );
+        assert!(
+            acc.skipped_sources[0]
+                .detail
+                .contains("accès complet au disque")
+        );
+    }
+
+    #[test]
+    fn detects_running_utm_parallels_and_virtualbox_via_processes() {
+        let utm_path =
+            PathBuf::from("/Users/test/Library/Containers/com.utmapp.UTM/Data/Documents/Linux.utm");
+        let utm_qemu = vec![ProcessSnapshot {
+            name: "qemu-system-aarch64".to_string(),
+            exe: Some(PathBuf::from(
+                "/Applications/UTM.app/Contents/XPCServices/QEMUHelper.xpc/Contents/MacOS/qemu-system-aarch64",
+            )),
+            cmd: vec![
+                "qemu-system-aarch64".to_string(),
+                "-drive".to_string(),
+                format!("file={}/Data/disk.qcow2", utm_path.display()),
+            ],
+        }];
+        assert!(
+            detect_running_reason(
+                VirtualizationEngine::Utm,
+                &utm_path,
+                "Linux",
+                false,
+                &utm_qemu
+            )
+            .is_some()
+        );
+
+        let utm_app_only = vec![ProcessSnapshot {
+            name: "UTM".to_string(),
+            exe: Some(PathBuf::from("/Applications/UTM.app/Contents/MacOS/UTM")),
+            cmd: vec!["/Applications/UTM.app/Contents/MacOS/UTM".to_string()],
+        }];
+        assert!(
+            detect_running_reason(
+                VirtualizationEngine::Utm,
+                &utm_path,
+                "Linux",
+                false,
+                &utm_app_only,
+            )
+            .is_some()
+        );
+
+        let parallels_path = PathBuf::from("/Users/test/Parallels/Windows 11.pvm");
+        let parallels_proc = vec![ProcessSnapshot {
+            name: "prl_vm_app".to_string(),
+            exe: None,
+            cmd: vec!["prl_vm_app".to_string()],
+        }];
+        assert!(
+            detect_running_reason(
+                VirtualizationEngine::Parallels,
+                &parallels_path,
+                "Windows 11",
+                false,
+                &parallels_proc,
+            )
+            .is_some()
+        );
+
+        let vbox_path = PathBuf::from("/Users/test/VirtualBox VMs/Debian");
+        let vbox_proc = vec![ProcessSnapshot {
+            name: "VirtualBoxVM".to_string(),
+            exe: None,
+            cmd: vec![
+                "VirtualBoxVM".to_string(),
+                "--startvm".to_string(),
+                "Debian".to_string(),
+            ],
+        }];
+        assert!(
+            detect_running_reason(
+                VirtualizationEngine::Virtualbox,
+                &vbox_path,
+                "Debian",
+                false,
+                &vbox_proc,
+            )
+            .is_some()
+        );
+
+        assert!(
+            detect_running_reason(VirtualizationEngine::Utm, &utm_path, "Linux", false, &[])
+                .is_none()
+        );
     }
 }
