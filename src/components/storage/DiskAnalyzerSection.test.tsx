@@ -164,4 +164,34 @@ describe("DiskAnalyzerSection", () => {
       expect(mocks.trashAnalyzedFile).toHaveBeenCalledWith("file-1-1");
     });
   });
+
+  it("affiche un paquet macOS avec son badge et masque la Corbeille quand canTrash vaut false", async () => {
+    mocks.analyzeDiskSpace.mockResolvedValueOnce({
+      ...SAMPLE_REPORT,
+      largestFiles: [
+        {
+          id: "file-pkg-1",
+          name: "Photos Library.photoslibrary",
+          path: "/Users/Alice/Pictures/Photos Library.photoslibrary",
+          sizeBytes: 12 * GB,
+          category: "other",
+          modifiedDate: "2026-12-28",
+          isPackage: true,
+          canTrash: false,
+        },
+      ],
+    });
+
+    render(<DiskAnalyzerSection drives={[]} privacyMode={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Téléchargements" }));
+
+    expect(await screen.findByText("Photos Library.photoslibrary")).toBeTruthy();
+    expect(screen.getByText("Paquet")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Ouvrir l'emplacement de Photos Library\.photoslibrary/i }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /Mettre Photos Library\.photoslibrary à la Corbeille/i }),
+    ).toBeNull();
+  });
 });

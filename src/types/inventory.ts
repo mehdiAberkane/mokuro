@@ -677,6 +677,8 @@ export interface AnalyzedFileEntry {
   sizeBytes: number;
   category: FileTypeCategory;
   modifiedDate: string | null;
+  isPackage?: boolean;
+  canTrash?: boolean;
 }
 
 export interface AnalyzedDirEntry {
