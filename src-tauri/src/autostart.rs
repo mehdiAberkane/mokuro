@@ -30,10 +30,14 @@ pub struct AutostartStatus {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn quote_windows_run_command(exe_path: &Path) -> String {
+fn quote_windows_run_command(exe_path: &Path, start_minimized: bool) -> String {
     let raw = exe_path.to_string_lossy();
     let trimmed = raw.trim().trim_matches('"');
-    format!("\"{trimmed}\"")
+    if start_minimized {
+        format!("\"{trimmed}\" --minimized")
+    } else {
+        format!("\"{trimmed}\"")
+    }
 }
 
 /// Dans `StartupApproved\Run`, un premier octet impair (ex. `0x03`, `0x01`) indique que
@@ -60,8 +64,13 @@ fn xml_escape(input: &str) -> String {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn build_launch_agent_plist(exe_path: &Path) -> String {
+fn build_launch_agent_plist(exe_path: &Path, start_minimized: bool) -> String {
     let escaped_path = xml_escape(&exe_path.to_string_lossy());
+    let extra_arg = if start_minimized {
+        "\n    <string>--minimized</string>"
+    } else {
+        ""
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -71,7 +80,7 @@ fn build_launch_agent_plist(exe_path: &Path) -> String {
   <string>{MACOS_LAUNCH_AGENT_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{escaped_path}</string>
+    <string>{escaped_path}</string>{extra_arg}
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -119,7 +128,10 @@ pub fn get_autostart_status() -> Result<AutostartStatus, String> {
 }
 
 #[cfg(windows)]
-pub fn set_autostart_enabled(enable: bool) -> Result<AutostartStatus, String> {
+pub fn set_autostart_enabled(
+    enable: bool,
+    start_minimized: bool,
+) -> Result<AutostartStatus, String> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
@@ -128,7 +140,7 @@ pub fn set_autostart_enabled(enable: bool) -> Result<AutostartStatus, String> {
     if enable {
         let exe = std::env::current_exe()
             .map_err(|err| format!("Impossible de localiser l'exécutable Mokuro : {err}"))?;
-        let command = quote_windows_run_command(&exe);
+        let command = quote_windows_run_command(&exe, start_minimized);
         let (run_key, _) = hkcu.create_subkey(WINDOWS_RUN_KEY).map_err(|err| {
             format!("Impossible d'ouvrir la clé de démarrage utilisateur : {err}")
         })?;
@@ -180,7 +192,10 @@ pub fn get_autostart_status() -> Result<AutostartStatus, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn set_autostart_enabled(enable: bool) -> Result<AutostartStatus, String> {
+pub fn set_autostart_enabled(
+    enable: bool,
+    start_minimized: bool,
+) -> Result<AutostartStatus, String> {
     let plist_path = macos_launch_agent_path()?;
     if enable {
         let exe = std::env::current_exe()
@@ -189,7 +204,7 @@ pub fn set_autostart_enabled(enable: bool) -> Result<AutostartStatus, String> {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("Impossible de créer ~/Library/LaunchAgents : {err}"))?;
         }
-        let content = build_launch_agent_plist(&exe);
+        let content = build_launch_agent_plist(&exe, start_minimized);
         std::fs::write(&plist_path, content)
             .map_err(|err| format!("Impossible d'écrire le LaunchAgent : {err}"))?;
     } else if let Err(err) = std::fs::remove_file(&plist_path)
@@ -212,7 +227,10 @@ pub fn get_autostart_status() -> Result<AutostartStatus, String> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn set_autostart_enabled(_enable: bool) -> Result<AutostartStatus, String> {
+pub fn set_autostart_enabled(
+    _enable: bool,
+    _start_minimized: bool,
+) -> Result<AutostartStatus, String> {
     Err("Le démarrage automatique n'est pas pris en charge sur cette plateforme.".to_string())
 }
 
@@ -225,8 +243,12 @@ mod tests {
     fn quotes_windows_run_command_safely() {
         let path = PathBuf::from(r"C:\Program Files\Mokuro\mokuro.exe");
         assert_eq!(
-            quote_windows_run_command(&path),
+            quote_windows_run_command(&path, false),
             r#""C:\Program Files\Mokuro\mokuro.exe""#
+        );
+        assert_eq!(
+            quote_windows_run_command(&path, true),
+            r#""C:\Program Files\Mokuro\mokuro.exe" --minimized"#
         );
     }
 
@@ -239,11 +261,19 @@ mod tests {
 
     #[test]
     fn builds_valid_macos_launch_agent_plist_with_xml_escaping() {
-        let plist = build_launch_agent_plist(Path::new(
-            "/Applications/Mokuro & Co.app/Contents/MacOS/mokuro",
-        ));
+        let plist = build_launch_agent_plist(
+            Path::new("/Applications/Mokuro & Co.app/Contents/MacOS/mokuro"),
+            false,
+        );
         assert!(plist.contains("<string>com.mokuro.app</string>"));
         assert!(plist.contains("/Applications/Mokuro &amp; Co.app/Contents/MacOS/mokuro"));
+        assert!(!plist.contains("--minimized"));
         assert!(plist.contains("<key>RunAtLoad</key>"));
+
+        let minimized_plist = build_launch_agent_plist(
+            Path::new("/Applications/Mokuro.app/Contents/MacOS/mokuro"),
+            true,
+        );
+        assert!(minimized_plist.contains("<string>--minimized</string>"));
     }
 }

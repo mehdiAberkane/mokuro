@@ -6,7 +6,6 @@
 //! système exclus) et ne sont jamais proposés comme résidus de confiance haute.
 
 use std::collections::HashSet;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,15 +72,28 @@ pub struct SaveRoots {
 
 impl SaveRoots {
     pub fn detect_system() -> Self {
-        let profile = env::var("USERPROFILE").ok().map(PathBuf::from);
-        Self {
-            my_games: profile
-                .as_ref()
-                .map(|p| p.join("Documents").join("My Games")),
-            saved_games: profile.as_ref().map(|p| p.join("Saved Games")),
-            appdata_locallow: profile.as_ref().map(|p| p.join("AppData").join("LocalLow")),
-            appdata_roaming: env::var("APPDATA").ok().map(PathBuf::from),
-            steam_roots: detect_steam_root_paths(),
+        #[cfg(windows)]
+        {
+            let profile = std::env::var("USERPROFILE").ok().map(PathBuf::from);
+            Self {
+                my_games: profile
+                    .as_ref()
+                    .map(|p| p.join("Documents").join("My Games")),
+                saved_games: profile.as_ref().map(|p| p.join("Saved Games")),
+                appdata_locallow: profile.as_ref().map(|p| p.join("AppData").join("LocalLow")),
+                appdata_roaming: std::env::var("APPDATA").ok().map(PathBuf::from),
+                steam_roots: detect_steam_root_paths(),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            Self {
+                my_games: None,
+                saved_games: None,
+                appdata_locallow: None,
+                appdata_roaming: None,
+                steam_roots: detect_steam_root_paths(),
+            }
         }
     }
 
@@ -354,6 +366,28 @@ pub struct SavesArchiveResult {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct SavesRestoreTargetPreview {
+    pub location: SaveLocation,
+    pub target_path: String,
+    pub files_count: usize,
+    pub size_bytes: u64,
+    pub will_set_aside_existing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavesRestorePlan {
+    pub token: String,
+    pub item_id: String,
+    pub game_name: String,
+    pub archive_path: String,
+    pub folders: Vec<SavesRestoreTargetPreview>,
+    pub total_files: usize,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct SavesRestoreResult {
     pub folders_restored: usize,
     pub files_restored: usize,
@@ -493,20 +527,61 @@ pub fn archive_game_saves(
     })
 }
 
-/// Racines où une restauration a le droit d'écrire, résolues sur le disque.
-fn allowed_restore_roots(roots: &SaveRoots) -> Vec<PathBuf> {
-    roots
-        .zones()
-        .into_iter()
-        .map(|(_, _, p)| p.to_path_buf())
-        .chain(roots.steam_roots.iter().map(|r| r.join("userdata")))
-        .filter_map(|p| fs::canonicalize(p).ok())
-        .collect()
+fn comparable_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
-/// Le chemin d'origine noté dans l'archive vient d'un fichier : il n'est accepté que s'il
-/// désigne un dossier situé sous une racine de sauvegardes de cette machine.
-fn resolve_restore_target(original: &str, allowed: &[PathBuf]) -> Result<PathBuf, String> {
+fn overlaps_install_location(candidate: &Path, install_location: Option<&str>) -> bool {
+    let Some(install) = install_location.map(|loc| loc.replace('\\', "/").to_lowercase()) else {
+        return false;
+    };
+    let comp = comparable_path(candidate);
+    comp == install
+        || comp.starts_with(&format!("{install}/"))
+        || install.starts_with(&format!("{comp}/"))
+}
+
+fn is_valid_dir_no_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.is_dir() && !should_skip_entry_metadata(&meta))
+        .unwrap_or(false)
+}
+
+fn matches_game_name_in_zone(
+    location: SaveLocation,
+    name: &str,
+    keys: &[String],
+    under_publisher: bool,
+) -> bool {
+    let Some(dir_key) = useful_key(name) else {
+        return false;
+    };
+    if keys.contains(&dir_key) {
+        return true;
+    }
+    if under_publisher || location != SaveLocation::AppdataRoaming {
+        return keys.iter().any(|k| is_close(k, &dir_key));
+    }
+    false
+}
+
+/// Valide strictement une destination de restauration lue dans le manifeste d'une archive (MOK-97).
+///
+/// N'accepte la cible que si :
+/// - aucun composant n'est `..`, aucun nom (cible ou dossier éditeur) n'est protégé, aucun
+///   maillon existant n'est un lien symbolique / point d'analyse, et la cible passe `is_safe_scannable_dir` ;
+/// - elle ne chevauche pas le dossier d'installation du jeu ;
+/// - elle est soit égale à un dossier actuellement repéré par `find_game_saves` pour ce jeu,
+///   soit un emplacement légitime pour ce jeu :
+///   - Steam : exactement `<steam_root>/userdata/<compte>/<AppID du jeu>`,
+///   - zone Windows : enfant direct `<zone>/<jeu>` ou `<zone>/<éditeur>/<jeu>` correspondant aux clés du jeu
+///     (sans nom approché à la racine de `AppData\Roaming`).
+fn resolve_restore_target(
+    original: &str,
+    item: &InstalledItem,
+    roots: &SaveRoots,
+    known_now: &HashSet<PathBuf>,
+) -> Result<(SaveLocation, PathBuf), String> {
     let refused = || format!("Emplacement refusé pour la restauration : {original}");
     let target = PathBuf::from(original);
     let name = target
@@ -514,8 +589,9 @@ fn resolve_restore_target(original: &str, allowed: &[PathBuf]) -> Result<PathBuf
         .and_then(|n| n.to_str())
         .ok_or_else(refused)?;
     if name.is_empty()
-        || name == ".."
         || name == "."
+        || name == ".."
+        || is_protected_folder_name(name)
         || target
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -523,20 +599,156 @@ fn resolve_restore_target(original: &str, allowed: &[PathBuf]) -> Result<PathBuf
         return Err(refused());
     }
     let parent = target.parent().ok_or_else(refused)?;
-    let canonical_parent = fs::canonicalize(parent).map_err(|_| refused())?;
-    if !allowed
-        .iter()
-        .any(|root| canonical_parent.starts_with(root))
-    {
-        return Err(refused());
-    }
-    let resolved = canonical_parent.join(name);
+
+    // Résout `parent` (ou `grandparent` si `<zone>/<éditeur>/<jeu>` et `<éditeur>` n'existe pas encore)
+    // en refusant tout lien symbolique ou point d'analyse.
+    let (resolved, parent_exists, parent_canonical) = if parent.exists() {
+        if !is_valid_dir_no_symlink(parent) {
+            return Err(refused());
+        }
+        let cp = fs::canonicalize(parent).map_err(|_| refused())?;
+        (cp.join(name), true, Some(cp))
+    } else {
+        let parent_name = parent
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(refused)?;
+        if parent_name.is_empty()
+            || parent_name == "."
+            || parent_name == ".."
+            || is_protected_folder_name(parent_name)
+        {
+            return Err(refused());
+        }
+        let gp = parent.parent().ok_or_else(refused)?;
+        if !is_valid_dir_no_symlink(gp) {
+            return Err(refused());
+        }
+        let cgp = fs::canonicalize(gp).map_err(|_| refused())?;
+        (cgp.join(parent_name).join(name), false, None)
+    };
+
     if let Ok(meta) = fs::symlink_metadata(&resolved)
         && (!meta.is_dir() || should_skip_entry_metadata(&meta))
     {
         return Err(refused());
     }
-    Ok(resolved)
+    if !is_safe_scannable_dir(&resolved.to_string_lossy())
+        || overlaps_install_location(&resolved, item.install_location.as_deref())
+    {
+        return Err(refused());
+    }
+
+    // 1. Dossier actuellement repéré par `find_game_saves` pour ce jeu.
+    if let Ok(canon_resolved) = fs::canonicalize(&resolved)
+        && known_now.contains(&canon_resolved)
+    {
+        let location = infer_location(&canon_resolved, roots).ok_or_else(refused)?;
+        return Ok((location, resolved));
+    }
+
+    // 2. Steam : exactement `<steam_root>/userdata/<compte>/<AppID du jeu>`.
+    if let (Some(app_id), Some(cp)) = (item.steam_app_id, parent_canonical.as_deref())
+        && name == app_id.to_string()
+    {
+        let account_name = cp.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !account_name.is_empty() && !is_protected_folder_name(account_name) {
+            for steam_root in &roots.steam_roots {
+                let userdata = steam_root.join("userdata");
+                if !is_valid_dir_no_symlink(&userdata) {
+                    continue;
+                }
+                if let Ok(canon_userdata) = fs::canonicalize(&userdata)
+                    && cp.parent() == Some(canon_userdata.as_path())
+                {
+                    return Ok((SaveLocation::SteamUserdata, resolved));
+                }
+            }
+        }
+    }
+
+    // 3. Zones Windows : enfant direct `<zone>/<jeu>` ou `<zone>/<éditeur>/<jeu>`.
+    let keys = game_keys(item);
+    if keys.is_empty() {
+        return Err(refused());
+    }
+    let publisher_key = item.publisher.as_deref().and_then(useful_key);
+
+    for (location, _, zone_path) in roots.zones() {
+        if !is_valid_dir_no_symlink(zone_path) {
+            continue;
+        }
+        let Ok(canon_zone) = fs::canonicalize(zone_path) else {
+            continue;
+        };
+
+        // Enfant direct `<zone>/<jeu>`
+        if parent_exists
+            && parent_canonical.as_deref() == Some(canon_zone.as_path())
+            && matches_game_name_in_zone(location, name, &keys, false)
+        {
+            return Ok((location, resolved));
+        }
+
+        // Petit-enfant `<zone>/<éditeur>/<jeu>`
+        let Some(expected_pub) = publisher_key.as_deref() else {
+            continue;
+        };
+        let parent_dir = resolved.parent();
+        let grandparent_dir = parent_dir.and_then(|p| p.parent());
+        if grandparent_dir == Some(canon_zone.as_path())
+            && let Some(pub_name) = parent_dir
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+            && !is_protected_folder_name(pub_name)
+            && useful_key(pub_name).as_deref() == Some(expected_pub)
+            && matches_game_name_in_zone(location, name, &keys, true)
+        {
+            return Ok((location, resolved));
+        }
+    }
+
+    Err(refused())
+}
+
+fn infer_location(canonical_target: &Path, roots: &SaveRoots) -> Option<SaveLocation> {
+    for steam_root in &roots.steam_roots {
+        if let Ok(canon_userdata) = fs::canonicalize(steam_root.join("userdata"))
+            && canonical_target.starts_with(&canon_userdata)
+        {
+            return Some(SaveLocation::SteamUserdata);
+        }
+    }
+    for (location, _, zone_path) in roots.zones() {
+        if let Ok(canon_zone) = fs::canonicalize(zone_path)
+            && canonical_target.starts_with(&canon_zone)
+        {
+            return Some(location);
+        }
+    }
+    None
+}
+
+fn restore_plan_token(
+    item_id: &str,
+    canonical_archive: &Path,
+    folders: &[SavesRestoreTargetPreview],
+) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |part: &str| {
+        for byte in part.bytes().chain(std::iter::once(0x1f)) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    feed(item_id);
+    feed(&canonical_archive.to_string_lossy());
+    for folder in folders {
+        feed(&folder.target_path);
+        feed(&folder.files_count.to_string());
+        feed(&folder.size_bytes.to_string());
+    }
+    format!("{hash:016x}")
 }
 
 fn dir_has_entries(dir: &Path) -> bool {
@@ -545,16 +757,14 @@ fn dir_has_entries(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Remet en place les sauvegardes d'une archive Mokuro de ce jeu. Un dossier déjà présent et
-/// non vide est d'abord renommé à côté (`… avant restauration <date>`), jamais écrasé.
-pub fn restore_game_saves(
+fn open_and_validate_archive(
     item: &InstalledItem,
-    roots: &SaveRoots,
     archive: &Path,
-    now_secs: u64,
-) -> Result<SavesRestoreResult, String> {
-    let file =
-        fs::File::open(archive).map_err(|e| format!("Impossible d'ouvrir l'archive : {e}"))?;
+) -> Result<(zip::ZipArchive<fs::File>, SavesManifest, PathBuf), String> {
+    let canonical_archive =
+        fs::canonicalize(archive).map_err(|e| format!("Impossible d'ouvrir l'archive : {e}"))?;
+    let file = fs::File::open(&canonical_archive)
+        .map_err(|e| format!("Impossible d'ouvrir l'archive : {e}"))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|_| "Ce fichier n'est pas une archive .zip valide.".to_string())?;
     if zip.len() > MAX_RESTORE_ENTRIES {
@@ -590,21 +800,106 @@ pub fn restore_game_saves(
         return Err("Archive refusée : son contenu dépasse le plafond de sécurité.".to_string());
     }
 
-    // Toutes les destinations sont validées avant la première écriture.
-    let allowed = allowed_restore_roots(roots);
-    let targets = manifest
+    Ok((zip, manifest, canonical_archive))
+}
+
+/// Étape 1 (MOK-97) : inspecte une archive de sauvegardes, valide toutes les destinations
+/// visées sans rien écrire et retourne le plan (dossiers + nombre de fichiers + jeton).
+pub fn prepare_restore_game_saves(
+    item: &InstalledItem,
+    roots: &SaveRoots,
+    archive: &Path,
+) -> Result<SavesRestorePlan, String> {
+    let (mut zip, manifest, canonical_archive) = open_and_validate_archive(item, archive)?;
+
+    let known_now: HashSet<PathBuf> = find_game_saves(item, roots, &AtomicBool::new(false))
+        .folders
+        .into_iter()
+        .filter_map(|f| fs::canonicalize(f.path).ok())
+        .collect();
+
+    let resolved_targets = manifest
         .folders
         .iter()
-        .map(|folder| resolve_restore_target(&folder.original_path, &allowed))
+        .map(|folder| resolve_restore_target(&folder.original_path, item, roots, &known_now))
         .collect::<Result<Vec<_>, _>>()?;
 
+    let mut previews = Vec::with_capacity(resolved_targets.len());
+    let mut total_files = 0usize;
+    let mut total_bytes = 0u64;
+
+    for (index, (location, target)) in resolved_targets.into_iter().enumerate() {
+        let prefix = format!("saves/{index}/");
+        let mut files_count = 0usize;
+        let mut size_bytes = 0u64;
+        for entry_index in 0..zip.len() {
+            let entry = zip
+                .by_index(entry_index)
+                .map_err(|e| format!("Archive illisible : {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(relative) = entry
+                .enclosed_name()
+                .and_then(|p| p.strip_prefix(&prefix).ok().map(Path::to_path_buf))
+            else {
+                continue;
+            };
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            files_count += 1;
+            size_bytes = size_bytes.saturating_add(entry.size());
+        }
+        total_files += files_count;
+        total_bytes = total_bytes.saturating_add(size_bytes);
+        previews.push(SavesRestoreTargetPreview {
+            location,
+            target_path: target.to_string_lossy().into_owned(),
+            files_count,
+            size_bytes,
+            will_set_aside_existing: dir_has_entries(&target),
+        });
+    }
+
+    let token = restore_plan_token(&item.id, &canonical_archive, &previews);
+    Ok(SavesRestorePlan {
+        token,
+        item_id: item.id.clone(),
+        game_name: manifest.game_name,
+        archive_path: canonical_archive.to_string_lossy().into_owned(),
+        folders: previews,
+        total_files,
+        total_bytes,
+    })
+}
+
+/// Étape 2 (MOK-97) : re-valide le plan et son jeton, puis restaure les sauvegardes uniquement
+/// vers les destinations confirmées. Un dossier déjà présent et non vide est renommé à côté.
+pub fn execute_restore_game_saves(
+    item: &InstalledItem,
+    roots: &SaveRoots,
+    archive: &Path,
+    confirmed_token: &str,
+    now_secs: u64,
+) -> Result<SavesRestoreResult, String> {
+    let plan = prepare_restore_game_saves(item, roots, archive)?;
+    if plan.token != confirmed_token {
+        return Err(
+            "Le plan de restauration a changé depuis l'aperçu : recommencez la sélection de l'archive."
+                .to_string(),
+        );
+    }
+
+    let (mut zip, _, _) = open_and_validate_archive(item, archive)?;
     let mut result = SavesRestoreResult {
         folders_restored: 0,
         files_restored: 0,
         set_aside: Vec::new(),
     };
     let mut written = 0u64;
-    for (index, target) in targets.iter().enumerate() {
+    for (index, preview) in plan.folders.iter().enumerate() {
+        let target = Path::new(&preview.target_path);
         if dir_has_entries(target) {
             let name = target
                 .file_name()
@@ -686,7 +981,8 @@ mod tests {
             .unwrap()
             .as_nanos();
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("mokuro_saves_{}_{nanos}_{n}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("mokuro_saves_{}_{nanos}_{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -859,12 +1155,28 @@ mod tests {
         let my_games_save = temp.join("MyGames/Nebula Drift/profiles/p1.sav");
         assert!(my_games_save.is_file());
 
-        // Le joueur continue : la sauvegarde change, puis il restaure l'archive.
+        // Le joueur continue : la sauvegarde change, puis il prépare et confirme la restauration.
         fs::write(&my_games_save, b"newer").unwrap();
-        let restored = restore_game_saves(
+        let plan =
+            prepare_restore_game_saves(&item, &roots, Path::new(&archive.archive_path)).unwrap();
+        assert_eq!((plan.folders.len(), plan.total_files), (2, 2));
+        assert!(plan.folders.iter().all(|f| f.will_set_aside_existing));
+        // Un jeton falsifié ou obsolète est refusé avant toute écriture.
+        assert!(
+            execute_restore_game_saves(
+                &item,
+                &roots,
+                Path::new(&archive.archive_path),
+                "0000000000000000",
+                1_766_100_000,
+            )
+            .is_err()
+        );
+        let restored = execute_restore_game_saves(
             &item,
             &roots,
             Path::new(&archive.archive_path),
+            &plan.token,
             1_766_100_000,
         )
         .unwrap();
@@ -884,10 +1196,19 @@ mod tests {
         // Un dossier supprimé depuis est recréé, sans rien mettre de côté.
         fs::remove_dir_all(temp.join("Steam/userdata/123/900100")).unwrap();
         fs::remove_dir_all(temp.join("MyGames/Nebula Drift")).unwrap();
-        let again = restore_game_saves(
+        let plan_again =
+            prepare_restore_game_saves(&item, &roots, Path::new(&archive.archive_path)).unwrap();
+        assert!(
+            plan_again
+                .folders
+                .iter()
+                .all(|f| !f.will_set_aside_existing)
+        );
+        let again = execute_restore_game_saves(
             &item,
             &roots,
             Path::new(&archive.archive_path),
+            &plan_again.token,
             1_766_200_000,
         )
         .unwrap();
@@ -903,7 +1224,10 @@ mod tests {
     #[test]
     fn refuses_unsafe_destinations_other_games_and_foreign_paths() {
         let temp = temp_dir();
-        let roots = roots_with_saves(&temp);
+        let mut roots = roots_with_saves(&temp);
+        let roaming = temp.join("Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        roots.appdata_roaming = Some(roaming.clone());
         let item = game(&temp.join("install"));
         let backups = temp.join("Backups");
         fs::create_dir_all(&backups).unwrap();
@@ -917,24 +1241,19 @@ mod tests {
         let archive = archive_game_saves(&item, &roots, &backups, 2).unwrap();
         let mut other = game(&temp.join("install"));
         other.id = "steam:42".to_string();
-        let err =
-            restore_game_saves(&other, &roots, Path::new(&archive.archive_path), 3).unwrap_err();
+        let err = prepare_restore_game_saves(&other, &roots, Path::new(&archive.archive_path))
+            .unwrap_err();
         assert!(err.contains("Nebula Drift"), "{err}");
 
-        // Archive forgée : un chemin d'origine hors des racines de sauvegardes est refusé
-        // avant toute écriture, et une entrée `../` ne sort jamais du dossier cible.
+        // Archive forgée : helper de construction.
         let forged = backups.join("forged.zip");
-        let outside = temp.join("Outside").join("victim");
-        fs::create_dir_all(outside.parent().unwrap()).unwrap();
-        let manifest = |path: &Path| {
-            serde_json::json!({
+        let build = |location: &str, path: &Path| {
+            let manifest_json = serde_json::json!({
                 "format": SAVES_ARCHIVE_FORMAT, "version": 1, "itemId": item.id,
                 "gameName": item.name, "createdAtSecs": 0,
-                "folders": [{ "location": "my_games", "originalPath": path.to_string_lossy(), "sizeBytes": 1 }]
+                "folders": [{ "location": location, "originalPath": path.to_string_lossy(), "sizeBytes": 1 }]
             })
-            .to_string()
-        };
-        let build = |manifest_json: String| {
+            .to_string();
             let mut zip = zip::ZipWriter::new(fs::File::create(&forged).unwrap());
             let options = zip::write::SimpleFileOptions::default();
             zip.start_file(MANIFEST_NAME, options).unwrap();
@@ -946,23 +1265,72 @@ mod tests {
             zip.write_all(b"ok").unwrap();
             zip.finish().unwrap();
         };
-        build(manifest(&outside));
+
+        // 1. Chemin hors racines de sauvegardes -> refusé.
+        let outside = temp.join("Outside").join("victim");
+        fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        build("my_games", &outside);
         assert!(
-            restore_game_saves(&item, &roots, &forged, 4)
+            prepare_restore_game_saves(&item, &roots, &forged)
                 .unwrap_err()
                 .starts_with("Emplacement refusé")
         );
         assert!(!outside.exists());
 
-        let inside = temp.join("MyGames").join("Forged Target");
-        build(manifest(&inside));
-        let restored = restore_game_saves(&item, &roots, &forged, 5).unwrap();
+        // 2. Sous-dossier quelconque dans AppData\Roaming (ex. Roaming\AutreProgramme\Profil) -> refusé (MOK-97).
+        let roaming_other = roaming.join("AutreProgramme").join("Profil");
+        fs::create_dir_all(roaming_other.parent().unwrap()).unwrap();
+        build("appdata_roaming", &roaming_other);
+        assert!(
+            prepare_restore_game_saves(&item, &roots, &forged)
+                .unwrap_err()
+                .starts_with("Emplacement refusé")
+        );
+        assert!(!roaming_other.exists());
+
+        // 3. Dossier de nom protégé -> refusé (MOK-97).
+        let protected_dir = roaming.join("Microsoft");
+        build("appdata_roaming", &protected_dir);
+        assert!(
+            prepare_restore_game_saves(&item, &roots, &forged)
+                .unwrap_err()
+                .starts_with("Emplacement refusé")
+        );
+        assert!(!protected_dir.exists());
+
+        // 4. Autre AppID dans Steam userdata/<compte>/<autre AppID> -> refusé (MOK-97).
+        let other_appid = temp.join("Steam/userdata/123/999999");
+        build("steam_userdata", &other_appid);
+        assert!(
+            prepare_restore_game_saves(&item, &roots, &forged)
+                .unwrap_err()
+                .starts_with("Emplacement refusé")
+        );
+        assert!(!other_appid.exists());
+
+        // 5. Dossier non lié au jeu dans My Games -> refusé (MOK-97).
+        let unrelated = temp.join("MyGames").join("Forged Target");
+        build("my_games", &unrelated);
+        assert!(
+            prepare_restore_game_saves(&item, &roots, &forged)
+                .unwrap_err()
+                .starts_with("Emplacement refusé")
+        );
+        assert!(!unrelated.exists());
+
+        // 6. Dossier légitime du jeu (MyGames\Nebula Drift) -> accepté, et `../../escaped.txt` ne sort pas.
+        let legitimate = temp.join("MyGames").join("Nebula Drift");
+        fs::remove_dir_all(&legitimate).unwrap();
+        build("my_games", &legitimate);
+        let plan = prepare_restore_game_saves(&item, &roots, &forged).unwrap();
+        assert_eq!(plan.total_files, 1);
+        let restored = execute_restore_game_saves(&item, &roots, &forged, &plan.token, 5).unwrap();
         assert_eq!(restored.files_restored, 1);
-        assert!(inside.join("ok.sav").is_file());
+        assert!(legitimate.join("ok.sav").is_file());
         assert!(!temp.join("MyGames/escaped.txt").exists() && !temp.join("escaped.txt").exists());
 
         fs::write(&forged, b"not a zip").unwrap();
-        assert!(restore_game_saves(&item, &roots, &forged, 6).is_err());
+        assert!(prepare_restore_game_saves(&item, &roots, &forged).is_err());
 
         let _ = fs::remove_dir_all(&temp);
     }

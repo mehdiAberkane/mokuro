@@ -26,9 +26,29 @@ export type ItemSource =
 /** Façon dont un élément est désinstallé (`trash` et `brew` : portage macOS). */
 export type UninstallMethod = "msiexec" | "steam_uri" | "executable" | "appx" | "trash" | "brew";
 
+export type DiskThresholdUnit = "percent" | "gb";
+
+export interface DiskAlertRule {
+  enabled: boolean;
+  unit: DiskThresholdUnit;
+  /** Seuil minimal d'espace libre (en % ou en Go). */
+  value: number;
+}
+
+export interface DiskAlertsConfig {
+  enabled: boolean;
+  defaultRule: DiskAlertRule;
+  perVolume: Record<string, DiskAlertRule>;
+}
+
 export interface MokuroSettings {
   customPortableDirs: string[];
   privacyMode: boolean;
+  trayIconEnabled?: boolean;
+  closeToTray?: boolean;
+  startMinimized?: boolean;
+  dailyBackgroundScan?: boolean;
+  diskAlerts?: DiskAlertsConfig;
 }
 
 export interface AutostartStatus {
@@ -107,10 +127,23 @@ export interface VirtualizationItem {
 
 export interface DockerStatus {
   installed: boolean;
+  cliAvailable?: boolean;
   daemonRunning: boolean;
   diskPath: string | null;
   diskSizeBytes: number | null;
   note: string | null;
+}
+
+export type SkippedSourceReason =
+  | "full_disk_access_required"
+  | "permission_denied"
+  | "read_error";
+
+export interface SkippedVirtualizationSource {
+  label: string;
+  path: string;
+  reason: SkippedSourceReason;
+  detail: string;
 }
 
 export interface VirtualizationReport {
@@ -118,6 +151,7 @@ export interface VirtualizationReport {
   totalBytes: number;
   docker: DockerStatus;
   customDirs: string[];
+  skippedSources?: SkippedVirtualizationSource[];
   scannedAtMs: number;
   cancelled: boolean;
 }
@@ -202,6 +236,24 @@ export interface SavesArchiveResult {
   archiveBytes: number;
 }
 
+export interface SavesRestoreTargetPreview {
+  location: SaveLocation;
+  targetPath: string;
+  filesCount: number;
+  sizeBytes: number;
+  willSetAsideExisting: boolean;
+}
+
+export interface SavesRestorePlan {
+  token: string;
+  itemId: string;
+  gameName: string;
+  archivePath: string;
+  folders: SavesRestoreTargetPreview[];
+  totalFiles: number;
+  totalBytes: number;
+}
+
 export interface SavesRestoreResult {
   foldersRestored: number;
   filesRestored: number;
@@ -247,6 +299,23 @@ export interface OrphanArchiveResult {
   archiveBytes: number;
 }
 
+export interface OrphanArchiveInfo {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string | null;
+  name: string;
+  originalPath: string | null;
+  filesArchived: number | null;
+  canRestore: boolean;
+}
+
+export interface OrphanRestoreResult {
+  restoredPath: string;
+  filesRestored: number;
+  setAside: string | null;
+}
+
 export type SignatureStatus = "valid" | "unsigned" | "invalid" | "unavailable";
 
 export interface AuthenticodeInfo {
@@ -288,6 +357,8 @@ export interface PackageUpdatesReport {
   updates: PackageUpdate[];
   skippedCount?: number;
   checkedAtMs: number;
+  indexUpdatedAtMs?: number | null;
+  indexWarning?: string | null;
   error: string | null;
 }
 
@@ -508,6 +579,7 @@ export interface SystemCleanReport {
   totalBytes: number;
   totalFiles: number;
   scannedAtMs: number;
+  runningAsAdmin?: boolean;
 }
 
 export interface CleanCategoryExecution {
@@ -642,6 +714,8 @@ export interface AnalyzedFileEntry {
   sizeBytes: number;
   category: FileTypeCategory;
   modifiedDate: string | null;
+  isPackage?: boolean;
+  canTrash?: boolean;
 }
 
 export interface AnalyzedDirEntry {

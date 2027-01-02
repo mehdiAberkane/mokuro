@@ -1,16 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { GameSaves, SavesArchiveResult, SavesRestoreResult } from "../../types/inventory";
+import type {
+  GameSaves,
+  SavesArchiveResult,
+  SavesRestorePlan,
+  SavesRestoreResult,
+} from "../../types/inventory";
 import { GameSavesSection } from "./GameSavesSection";
 
 const mockGetGameSaves = vi.fn<(id: string) => Promise<GameSaves>>();
 const mockArchive = vi.fn<(id: string) => Promise<SavesArchiveResult | null>>();
-const mockRestore = vi.fn<(id: string) => Promise<SavesRestoreResult | null>>();
+const mockPrepareRestore = vi.fn<(id: string) => Promise<SavesRestorePlan | null>>();
+const mockExecuteRestore = vi.fn<(id: string, token: string) => Promise<SavesRestoreResult>>();
 vi.mock("../../services/inventoryService", () => ({
   getGameSaves: (id: string) => mockGetGameSaves(id),
   archiveGameSaves: (id: string) => mockArchive(id),
-  restoreGameSaves: (id: string) => mockRestore(id),
+  prepareRestoreGameSaves: (id: string) => mockPrepareRestore(id),
+  executeRestoreGameSaves: (id: string, token: string) => mockExecuteRestore(id, token),
 }));
 
 afterEach(() => {
@@ -105,17 +112,54 @@ describe("GameSavesSection", () => {
     );
     expect(mockArchive).toHaveBeenCalledWith("g");
 
-    mockRestore.mockRejectedValueOnce(new Error("Cette archive contient les sauvegardes de « Autre »"));
+    mockPrepareRestore.mockRejectedValueOnce(
+      new Error("Cette archive contient les sauvegardes de « Autre »"),
+    );
     await user.click(screen.getByRole("button", { name: "Restaurer une archive…" }));
     expect((await screen.findByRole("alert")).textContent).toContain("« Autre »");
 
-    mockRestore.mockResolvedValueOnce({
+    const plan: SavesRestorePlan = {
+      token: "deadbeef01234567",
+      itemId: "g",
+      gameName: "Nebula",
+      archivePath: "C:\\Users\\Alice\\Backups\\Nebula-sauvegardes-1.zip",
+      totalFiles: 3,
+      totalBytes: 2048,
+      folders: [
+        {
+          location: "my_games",
+          targetPath: "C:\\Users\\Alice\\Documents\\My Games\\Nebula",
+          filesCount: 3,
+          sizeBytes: 2048,
+          willSetAsideExisting: true,
+        },
+      ],
+    };
+    mockPrepareRestore.mockResolvedValueOnce(plan);
+    await user.click(screen.getByRole("button", { name: "Restaurer une archive…" }));
+    const preview = await screen.findByRole("region", { name: "Aperçu de la restauration" });
+    expect(preview.textContent).toContain("3 fichier(s)");
+    expect(preview.textContent).toContain("%USERPROFILE%\\Documents\\My Games\\Nebula");
+    expect(preview.textContent).not.toContain("Alice");
+    expect(preview.textContent).toContain("Existant mis de côté");
+    expect(mockExecuteRestore).not.toHaveBeenCalled();
+
+    // Annuler ferme l'aperçu sans rien exécuter.
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(screen.queryByRole("region", { name: "Aperçu de la restauration" })).toBeNull();
+    expect(mockExecuteRestore).not.toHaveBeenCalled();
+
+    // Préparer puis confirmer exécute avec le jeton et recharge les sauvegardes.
+    mockPrepareRestore.mockResolvedValueOnce(plan);
+    mockExecuteRestore.mockResolvedValueOnce({
       foldersRestored: 1,
       filesRestored: 3,
       setAside: ["C:\\Users\\Alice\\Documents\\My Games\\Nebula avant restauration 2026-12-19"],
     });
     const callsBefore = mockGetGameSaves.mock.calls.length;
     await user.click(screen.getByRole("button", { name: "Restaurer une archive…" }));
+    await user.click(await screen.findByRole("button", { name: "Confirmer la restauration" }));
+    expect(mockExecuteRestore).toHaveBeenCalledWith("g", "deadbeef01234567");
     expect(await screen.findByText(/3 fichier\(s\) restauré\(s\)/)).toBeTruthy();
     expect(screen.getByText(/Nebula avant restauration 2026-12-19/).textContent).not.toContain("Alice");
     expect(mockGetGameSaves.mock.calls.length).toBe(callsBefore + 1);

@@ -14,7 +14,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -91,6 +91,8 @@ pub struct AnalyzedFileEntry {
     pub size_bytes: u64,
     pub category: FileTypeCategory,
     pub modified_date: Option<String>,
+    pub is_package: bool,
+    pub can_trash: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -117,23 +119,57 @@ pub struct DiskAnalysisReport {
     pub largest_dirs: Vec<AnalyzedDirEntry>,
 }
 
-/// Stocke en mémoire les chemins correspondant aux identifiants opaques de la dernière analyse.
+#[derive(Debug, Clone)]
+pub struct StoredAnalyzedFile {
+    pub path: PathBuf,
+    pub size_bytes: u64,
+}
+
+/// Stocke en mémoire les chemins et tailles correspondant aux identifiants opaques de la dernière
+/// analyse **complète** (jamais remplacée par une analyse annulée ou dépassée — MOK-107).
 #[derive(Default)]
 pub struct DiskAnalyzerStore {
-    files_by_id: Mutex<HashMap<String, PathBuf>>,
+    generation: AtomicU64,
+    files_by_id: Mutex<HashMap<String, StoredAnalyzedFile>>,
 }
 
 impl DiskAnalyzerStore {
-    pub fn replace_all(&self, entries: &[(String, PathBuf)]) {
+    /// Enregistre le résultat d'une analyse uniquement si elle n'a pas été annulée ni dépassée.
+    /// Attribue des identifiants générationnels (`file-<gen>-<n>`) pour rejeter tout ID périmé.
+    pub fn register(
+        &self,
+        mut report: DiskAnalysisReport,
+        files: &[(PathBuf, u64)],
+        still_current: bool,
+    ) -> DiskAnalysisReport {
+        if report.cancelled || !still_current {
+            report.cancelled = true;
+            return report;
+        }
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         if let Ok(mut guard) = self.files_by_id.lock() {
             guard.clear();
-            for (id, path) in entries {
-                guard.insert(id.clone(), path.clone());
+            for (idx, (entry, (path, size_bytes))) in report
+                .largest_files
+                .iter_mut()
+                .zip(files.iter())
+                .enumerate()
+            {
+                let id = format!("file-{generation}-{}", idx + 1);
+                entry.id = id.clone();
+                guard.insert(
+                    id,
+                    StoredAnalyzedFile {
+                        path: path.clone(),
+                        size_bytes: *size_bytes,
+                    },
+                );
             }
         }
+        report
     }
 
-    pub fn get(&self, id: &str) -> Option<PathBuf> {
+    pub fn get(&self, id: &str) -> Option<StoredAnalyzedFile> {
         self.files_by_id
             .lock()
             .ok()
@@ -155,9 +191,10 @@ pub fn resolve_analysis_target(target: &str) -> Result<PathBuf, String> {
         return Err("Cible d'analyse vide.".to_string());
     }
 
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").map(PathBuf::from);
 
     let preset: Option<PathBuf> = match trimmed.to_ascii_lowercase().as_str() {
         "home" => home.clone(),
@@ -228,13 +265,91 @@ fn is_forbidden_system_root(path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
+        const FORBIDDEN_UNIX_ROOTS: [&str; 9] = [
+            "/system",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/dev",
+            "/private/var/vm",
+            "/etc",
+            "/private/etc",
+            "/cores",
+        ];
         let norm = clean.trim_end_matches('/');
-        matches!(
-            norm,
-            "/system" | "/usr" | "/bin" | "/sbin" | "/dev" | "/private/var/vm" | "/etc" | "/cores"
-        ) || norm.starts_with("/system/")
-            || norm.starts_with("/dev/")
+        FORBIDDEN_UNIX_ROOTS
+            .iter()
+            .any(|root| norm == *root || norm.starts_with(&format!("{root}/")))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn is_under_dir(path: &Path, dir: &Path) -> bool {
+    path == dir || path.starts_with(dir)
+}
+
+#[cfg(target_os = "macos")]
+fn is_protected_macos_location(path: &Path) -> Option<&'static str> {
+    let clean = strip_win_verbatim(path);
+    let p = Path::new(&clean);
+    if is_under_dir(p, Path::new("/Applications"))
+        || is_under_dir(p, Path::new("/System/Applications"))
+    {
+        return Some(
+            "Refusé : utilisez la page Inventaire pour désinstaller une application macOS.",
+        );
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|h| h.is_absolute())
+    {
+        let home_apps = home.join("Applications");
+        let home_lib = home.join("Library");
+        let canon_home = fs::canonicalize(&home).ok();
+        if is_under_dir(p, &home_apps)
+            || canon_home
+                .as_ref()
+                .is_some_and(|ch| is_under_dir(p, &ch.join("Applications")))
+        {
+            return Some(
+                "Refusé : utilisez la page Inventaire pour désinstaller une application macOS.",
+            );
+        }
+        if is_under_dir(p, &home_lib)
+            || canon_home
+                .as_ref()
+                .is_some_and(|ch| is_under_dir(p, &ch.join("Library")))
+        {
+            return Some(
+                "Refusé : les fichiers de ~/Library sont protégés dans l'analyseur de disque.",
+            );
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_protected_macos_location(_path: &Path) -> Option<&'static str> {
+    None
+}
+
+/// Vérifie si une cible est interdite de mise à la Corbeille depuis l'analyseur de disque
+/// (dossier système, paquet macOS ou contenu d'un paquet, `~/Library`, `Applications`).
+pub(crate) fn protected_trash_reason(path: &Path) -> Option<&'static str> {
+    if is_forbidden_system_root(path) {
+        return Some("Refusé : ce fichier appartient à un dossier système protégé.");
+    }
+    if crate::fs_guard::is_macos_package_dir(path) {
+        return Some(
+            "Refusé : un paquet macOS ne peut pas être envoyé à la Corbeille depuis l'analyseur de disque.",
+        );
+    }
+    if crate::fs_guard::is_inside_macos_package(path) {
+        return Some(
+            "Refusé : ce fichier se trouve à l'intérieur d'un paquet macOS (application, photothèque ou machine virtuelle).",
+        );
+    }
+    is_protected_macos_location(path)
 }
 
 fn should_skip_dir_name(name: &str) -> bool {
@@ -313,6 +428,8 @@ struct RankedFile {
     name: String,
     category: FileTypeCategory,
     modified_date: Option<String>,
+    is_package: bool,
+    can_trash: bool,
 }
 
 impl Ord for RankedFile {
@@ -371,6 +488,7 @@ impl<'a> WalkState<'a> {
         *self.cat_bytes.entry(category).or_insert(0) += size;
         *self.cat_counts.entry(category).or_insert(0) += 1;
 
+        let can_trash = protected_trash_reason(&path).is_none();
         if size > 0 {
             let should_push = self.top_files.len() < TOP_FILES_LIMIT
                 || self
@@ -384,6 +502,74 @@ impl<'a> WalkState<'a> {
                     name,
                     category,
                     modified_date: format_modified_date(meta),
+                    is_package: false,
+                    can_trash,
+                }));
+                if self.top_files.len() > TOP_FILES_LIMIT {
+                    self.top_files.pop();
+                }
+            }
+        }
+        size
+    }
+
+    fn measure_package_size(&mut self, dir: &Path, depth: usize) -> u64 {
+        if self.cancel.load(Ordering::Relaxed) || depth > MAX_DEPTH {
+            return 0;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            self.skipped_count += 1;
+            return 0;
+        };
+        let mut bytes = 0u64;
+        for entry in entries.flatten() {
+            if self.cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if is_skipped_metadata(&meta) {
+                continue;
+            }
+            if meta.is_file() {
+                bytes = bytes.saturating_add(file_disk_size(&meta));
+            } else if meta.is_dir() {
+                bytes = bytes.saturating_add(self.measure_package_size(&path, depth + 1));
+            }
+        }
+        bytes
+    }
+
+    fn record_package(&mut self, path: PathBuf, meta: &fs::Metadata, depth: usize) -> u64 {
+        let size = self.measure_package_size(&path, depth + 1);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let category = FileTypeCategory::Other;
+
+        self.total_bytes = self.total_bytes.saturating_add(size);
+        self.total_files += 1;
+        *self.cat_bytes.entry(category).or_insert(0) += size;
+        *self.cat_counts.entry(category).or_insert(0) += 1;
+
+        if size > 0 {
+            let should_push = self.top_files.len() < TOP_FILES_LIMIT
+                || self
+                    .top_files
+                    .peek()
+                    .is_some_and(|smallest| size > smallest.0.size_bytes);
+            if should_push {
+                self.top_files.push(Reverse(RankedFile {
+                    size_bytes: size,
+                    path,
+                    name,
+                    category,
+                    modified_date: format_modified_date(meta),
+                    is_package: true,
+                    can_trash: false,
                 }));
                 if self.top_files.len() > TOP_FILES_LIMIT {
                     self.top_files.pop();
@@ -441,9 +627,15 @@ impl<'a> WalkState<'a> {
                     self.skipped_count += 1;
                     continue;
                 }
-                let (sub_bytes, sub_files) = self.walk_dir(&path, depth + 1);
-                dir_bytes = dir_bytes.saturating_add(sub_bytes);
-                dir_files = dir_files.saturating_add(sub_files);
+                if crate::fs_guard::is_macos_package_dir(&path) {
+                    let pkg_bytes = self.record_package(path, &meta, depth);
+                    dir_bytes = dir_bytes.saturating_add(pkg_bytes);
+                    dir_files += 1;
+                } else {
+                    let (sub_bytes, sub_files) = self.walk_dir(&path, depth + 1);
+                    dir_bytes = dir_bytes.saturating_add(sub_bytes);
+                    dir_files = dir_files.saturating_add(sub_files);
+                }
             }
         }
 
@@ -451,11 +643,12 @@ impl<'a> WalkState<'a> {
     }
 }
 
-/// Analyse un dossier ou volume local et retourne le rapport + la liste des IDs opaques à enregistrer.
+/// Analyse un dossier ou volume local et retourne le rapport + les `(chemin, taille)` des plus
+/// gros fichiers à enregistrer dans `DiskAnalyzerStore`.
 pub fn analyze_directory(
     root: &Path,
     cancel: &AtomicBool,
-) -> (DiskAnalysisReport, Vec<(String, PathBuf)>) {
+) -> (DiskAnalysisReport, Vec<(PathBuf, u64)>) {
     let started = Instant::now();
     let mut state = WalkState::new(cancel);
     let mut direct_dirs: Vec<AnalyzedDirEntry> = Vec::new();
@@ -486,14 +679,18 @@ pub fn analyze_directory(
                     state.skipped_count += 1;
                     continue;
                 }
-                let (dir_bytes, dir_files) = state.walk_dir(&path, 1);
-                if dir_bytes > 0 {
-                    direct_dirs.push(AnalyzedDirEntry {
-                        name,
-                        path: strip_win_verbatim(&path),
-                        total_bytes: dir_bytes,
-                        file_count: dir_files,
-                    });
+                if crate::fs_guard::is_macos_package_dir(&path) {
+                    state.record_package(path, &meta, 0);
+                } else {
+                    let (dir_bytes, dir_files) = state.walk_dir(&path, 1);
+                    if dir_bytes > 0 {
+                        direct_dirs.push(AnalyzedDirEntry {
+                            name,
+                            path: strip_win_verbatim(&path),
+                            total_bytes: dir_bytes,
+                            file_count: dir_files,
+                        });
+                    }
                 }
             }
         }
@@ -513,13 +710,13 @@ pub fn analyze_directory(
             .then_with(|| a.name.cmp(&b.name))
     });
 
-    let mut id_pairs = Vec::with_capacity(ranked.len());
+    let mut tracked_files = Vec::with_capacity(ranked.len());
     let largest_files: Vec<AnalyzedFileEntry> = ranked
         .into_iter()
         .enumerate()
         .map(|(idx, f)| {
             let id = format!("file-{}", idx + 1);
-            id_pairs.push((id.clone(), f.path.clone()));
+            tracked_files.push((f.path.clone(), f.size_bytes));
             AnalyzedFileEntry {
                 id,
                 name: f.name,
@@ -527,6 +724,8 @@ pub fn analyze_directory(
                 size_bytes: f.size_bytes,
                 category: f.category,
                 modified_date: f.modified_date,
+                is_package: f.is_package,
+                can_trash: f.can_trash,
             }
         })
         .collect();
@@ -565,7 +764,7 @@ pub fn analyze_directory(
         largest_dirs: direct_dirs,
     };
 
-    (report, id_pairs)
+    (report, tracked_files)
 }
 
 /// Construit l'argument brut `explorer.exe /select,"<chemin>"` (MOK-85).
@@ -580,11 +779,12 @@ pub(crate) fn explorer_select_raw_arg(clean_path: &str) -> String {
     format!("/select,\"{sanitized}\"")
 }
 
-/// Révèle un fichier analysé dans l'Explorateur Windows ou le Finder macOS.
+/// Révèle un fichier ou paquet macOS analysé dans l'Explorateur Windows ou le Finder macOS.
 pub fn open_analyzed_file_location(path: &Path) -> Result<(), String> {
     let canonical = fs::canonicalize(path)
         .map_err(|_| "Ce fichier n'existe plus ou est inaccessible.".to_string())?;
-    if !canonical.is_file() {
+    let is_package = canonical.is_dir() && crate::fs_guard::is_macos_package_dir(&canonical);
+    if !canonical.is_file() && !is_package {
         return Err("La cible n'est plus un fichier valide.".to_string());
     }
 
@@ -620,17 +820,41 @@ pub fn open_analyzed_file_location(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Envoie un fichier analysé vers la Corbeille (jamais de suppression définitive).
-pub fn trash_analyzed_file(path: &Path) -> Result<(), String> {
+/// Vérifie que la taille du fichier sur disque correspond toujours à celle du rapport avant
+/// d'envoyer le fichier vers la Corbeille (MOK-107).
+pub fn trash_analyzed_file_verified(path: &Path, expected_size_bytes: u64) -> Result<(), String> {
     let canonical = fs::canonicalize(path)
         .map_err(|_| "Ce fichier n'existe plus ou est inaccessible.".to_string())?;
-    if !canonical.is_file() {
+    let meta = fs::metadata(&canonical)
+        .map_err(|_| "Impossible de lire les métadonnées de ce fichier.".to_string())?;
+    if !meta.is_file() {
         return Err(
             "Seuls des fichiers individuels peuvent être envoyés à la Corbeille ici.".to_string(),
         );
     }
-    if is_forbidden_system_root(&canonical) {
-        return Err("Refusé : ce fichier appartient à un dossier système protégé.".to_string());
+    if meta.len() != expected_size_bytes {
+        return Err(
+            "Ce fichier a changé sur le disque depuis la dernière analyse (taille différente). Relancez l'analyse avant de le supprimer."
+                .to_string(),
+        );
+    }
+    trash_analyzed_file(&canonical)
+}
+
+/// Envoie un fichier analysé vers la Corbeille (jamais de suppression définitive).
+pub fn trash_analyzed_file(path: &Path) -> Result<(), String> {
+    if let Some(reason) = protected_trash_reason(path) {
+        return Err(reason.to_string());
+    }
+    let canonical = fs::canonicalize(path)
+        .map_err(|_| "Ce fichier n'existe plus ou est inaccessible.".to_string())?;
+    if let Some(reason) = protected_trash_reason(&canonical) {
+        return Err(reason.to_string());
+    }
+    if !canonical.is_file() {
+        return Err(
+            "Seuls des fichiers individuels peuvent être envoyés à la Corbeille ici.".to_string(),
+        );
     }
 
     #[cfg(windows)]
@@ -777,5 +1001,184 @@ mod tests {
         assert!(resolve_analysis_target("\\\\server\\share").is_err());
         assert!(resolve_analysis_target("relative/path").is_err());
         assert!(resolve_analysis_target("C:\\Users\\..\\Windows").is_err());
+    }
+
+    #[test]
+    fn cancelled_second_analysis_never_overwrites_previous_store_entries() {
+        let root_a = temp_test_dir("gen-a");
+        let root_b = temp_test_dir("gen-b");
+        let file_a = root_a.join("movie-a.mp4");
+        let file_b = root_b.join("movie-b.mp4");
+        fs::write(&file_a, vec![b'a'; 8192]).unwrap();
+        fs::write(&file_b, vec![b'b'; 16_384]).unwrap();
+
+        let store = DiskAnalyzerStore::default();
+
+        // Analyse A complète -> enregistrée sous génération 1 (`file-1-1`)
+        let cancel_a = AtomicBool::new(false);
+        let (raw_a, files_a) = analyze_directory(&root_a, &cancel_a);
+        let report_a = store.register(raw_a, &files_a, true);
+        assert!(!report_a.cancelled);
+        assert_eq!(report_a.largest_files.len(), 1);
+        let id_a = report_a.largest_files[0].id.clone();
+        assert_eq!(id_a, "file-1-1");
+
+        // Analyse B annulée -> ne doit JAMAIS écraser le store de A
+        let cancel_b = AtomicBool::new(false);
+        let (mut raw_b, files_b) = analyze_directory(&root_b, &cancel_b);
+        raw_b.cancelled = true;
+        let report_b = store.register(raw_b, &files_b, false);
+        assert!(report_b.cancelled);
+
+        // `id_a` pointe toujours exactement vers `file_a` (et jamais vers `file_b`)
+        let stored = store.get(&id_a).expect("entry from analysis A preserved");
+        assert_eq!(stored.path, file_a);
+        assert_eq!(stored.size_bytes, 8192);
+        assert!(store.get("file-1").is_none());
+
+        // Une nouvelle analyse B complète passe à la génération 2 et invalide `file-1-1`
+        let (raw_b2, files_b2) = analyze_directory(&root_b, &cancel_b);
+        let report_b2 = store.register(raw_b2, &files_b2, true);
+        assert_eq!(report_b2.largest_files[0].id, "file-2-1");
+        assert!(store.get(&id_a).is_none());
+        assert_eq!(store.get("file-2-1").unwrap().path, file_b);
+
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+    }
+
+    #[test]
+    fn refuses_trash_when_file_size_changed_since_analysis() {
+        let root = temp_test_dir("size-check");
+        let target = root.join("archive.zip");
+        fs::write(&target, vec![b'z'; 4096]).unwrap();
+
+        // Taille modifiée sur disque -> refus avant tout appel Corbeille
+        let err = trash_analyzed_file_verified(&target, 2048).unwrap_err();
+        assert!(err.contains("taille différente"));
+        assert!(target.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn analyzer_treats_packages_as_single_entry_and_refuses_trash_inside_them() {
+        let root = temp_test_dir("packages");
+        let photos = root.join("MaBibliotheque.photoslibrary").join("originals");
+        let app = root.join("Outil.app").join("Contents").join("MacOS");
+        let utm = root.join("Linux.utm").join("Data");
+        fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&app).unwrap();
+        fs::create_dir_all(&utm).unwrap();
+
+        let photo_file = photos.join("vacances.jpg");
+        let app_bin = app.join("Outil");
+        let utm_disk = utm.join("disk.qcow2");
+        let normal_file = root.join("video.mp4");
+        fs::write(&photo_file, vec![b'p'; 16_384]).unwrap();
+        fs::write(&app_bin, vec![b'a'; 12_288]).unwrap();
+        fs::write(&utm_disk, vec![b'u'; 20_480]).unwrap();
+        fs::write(&normal_file, vec![b'v'; 8_192]).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let (report, _) = analyze_directory(&root, &cancel);
+
+        // Aucun fichier interne d'un paquet ne doit apparaître individuellement
+        let names: Vec<&str> = report
+            .largest_files
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert!(!names.contains(&"vacances.jpg"));
+        assert!(!names.contains(&"Outil"));
+        assert!(!names.contains(&"disk.qcow2"));
+        assert!(names.contains(&"MaBibliotheque.photoslibrary"));
+        assert!(names.contains(&"Outil.app"));
+        assert!(names.contains(&"Linux.utm"));
+        assert!(names.contains(&"video.mp4"));
+
+        for pkg_name in ["MaBibliotheque.photoslibrary", "Outil.app", "Linux.utm"] {
+            let entry = report
+                .largest_files
+                .iter()
+                .find(|f| f.name == pkg_name)
+                .unwrap();
+            assert!(entry.is_package, "{pkg_name}");
+            assert!(!entry.can_trash, "{pkg_name}");
+        }
+
+        // Refus strict côté Rust dans trash_analyzed_file
+        assert!(trash_analyzed_file(&photo_file).is_err());
+        assert!(trash_analyzed_file(&app_bin).is_err());
+        assert!(trash_analyzed_file(&utm_disk).is_err());
+        assert!(photo_file.exists());
+        assert!(app_bin.exists());
+        assert!(utm_disk.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn refuses_trash_for_usr_local_and_user_library() {
+        assert!(is_forbidden_system_root(Path::new("/usr/local/bin/tool")));
+        assert!(is_forbidden_system_root(Path::new("/etc/hosts")));
+        assert!(is_forbidden_system_root(Path::new("/private/etc/hosts")));
+        assert!(trash_analyzed_file(Path::new("/usr/local/bin/tool")).is_err());
+
+        #[cfg(target_os = "macos")]
+        if let Some(home) = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|h| h.is_absolute())
+        {
+            let lib_file = home
+                .join("Library")
+                .join("Preferences")
+                .join("com.test.plist");
+            assert!(trash_analyzed_file(&lib_file).is_err());
+            let app_file = PathBuf::from("/Applications/Test.app/Contents/MacOS/Test");
+            assert!(trash_analyzed_file(&app_file).is_err());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn skips_system_declared_package_with_unlisted_extension() {
+        use objc2::rc::autoreleasepool;
+        use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsPackageKey};
+
+        let root = temp_test_dir("sys-pkg");
+        let custom_pkg = root.join("CustomBundle.unlistedext");
+        fs::create_dir_all(&custom_pkg).unwrap();
+        let inner = custom_pkg.join("secret.bin");
+        fs::write(&inner, vec![b'x'; 16_384]).unwrap();
+
+        // Déclare le dossier comme paquet auprès de macOS (bit kHasBundle via NSURLIsPackageKey).
+        let marked = autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(custom_pkg.to_str().unwrap()));
+            let yes = NSNumber::new_bool(true);
+            // SAFETY: clé Foundation constante, valeur NSNumber booléenne.
+            unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsPackageKey) }.is_ok()
+        });
+        assert!(
+            marked,
+            "macOS doit accepter NSURLIsPackageKey sur un dossier temporaire"
+        );
+        assert!(!crate::fs_guard::has_package_extension(&custom_pkg));
+        assert!(crate::fs_guard::is_macos_package_dir(&custom_pkg));
+
+        let cancel = AtomicBool::new(false);
+        let (report, _) = analyze_directory(&root, &cancel);
+        assert!(report.largest_files.iter().all(|f| f.name != "secret.bin"));
+        let entry = report
+            .largest_files
+            .iter()
+            .find(|f| f.name == "CustomBundle.unlistedext")
+            .expect("le paquet doit être compté comme un seul élément");
+        assert!(entry.is_package);
+        assert!(!entry.can_trash);
+        assert!(trash_analyzed_file(&inner).is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

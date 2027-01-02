@@ -1,8 +1,27 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, EyeOff, FolderPlus, Info, Layers, Palette, Power, ShieldCheck, Trash2 } from "lucide-react";
-import type { AppInfo, AutostartStatus } from "../types/inventory";
+import { Bell, Check, Copy, EyeOff, FolderPlus, HardDrive, Info, Layers, Palette, Power, ShieldCheck, Trash2 } from "lucide-react";
+import type {
+  AppInfo,
+  AutostartStatus,
+  DiskAlertRule,
+  DiskAlertsConfig,
+  DiskThresholdUnit,
+  DriveVolumeInfo,
+} from "../types/inventory";
 import type { UpdateState } from "../services/updaterService";
-import { getAutostartStatus, setAutostartEnabled } from "../services/inventoryService";
+import {
+  getAutostartStatus,
+  getSettings,
+  setAutostartEnabled,
+  updateDiskAlertsConfig,
+  updateTraySettings,
+} from "../services/inventoryService";
+import {
+  DEFAULT_DISK_ALERTS_CONFIG,
+  normalizeDiskAlertsConfig,
+  normalizeVolumeKey,
+} from "../utils/diskAlerts";
+import { formatVolumeName } from "../utils/format";
 import { appendActivityEntry } from "../utils/activityJournal";
 import { anonymizePathText } from "../utils/privacy";
 import { getThemeOption, loadTheme, setTheme, THEMES, type ThemeId } from "../utils/theme";
@@ -15,6 +34,8 @@ import { isMacPlatform } from "../utils/platform";
 interface SettingsPageProps {
   appInfo: AppInfo | null;
   portableDirs: string[];
+  drives?: DriveVolumeInfo[];
+  onDiskAlertsChange?: (config: DiskAlertsConfig) => void;
   onAddPortableDir: (path: string) => Promise<void>;
   onRemovePortableDir: (path: string) => Promise<void>;
   privacyMode: boolean;
@@ -44,6 +65,8 @@ const WINDOWS_ACTIVE_SOURCES = [
 export function SettingsPage({
   appInfo,
   portableDirs,
+  drives = [],
+  onDiskAlertsChange,
   onAddPortableDir,
   onRemovePortableDir,
   privacyMode,
@@ -61,6 +84,17 @@ export function SettingsPage({
   const [autostartLoading, setAutostartLoading] = useState(true);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
+  const [traySettings, setTraySettings] = useState({
+    trayIconEnabled: true,
+    closeToTray: false,
+    startMinimized: false,
+    dailyBackgroundScan: false,
+  });
+  const [trayBusy, setTrayBusy] = useState(false);
+  const [trayError, setTrayError] = useState<string | null>(null);
+  const [diskAlerts, setDiskAlerts] = useState<DiskAlertsConfig>(DEFAULT_DISK_ALERTS_CONFIG);
+  const [diskAlertsBusy, setDiskAlertsBusy] = useState(false);
+  const [diskAlertsError, setDiskAlertsError] = useState<string | null>(null);
   const [activeTheme, setActiveTheme] = useState<ThemeId>(() => loadTheme());
 
   const handleSelectTheme = (id: ThemeId) => {
@@ -70,6 +104,20 @@ export function SettingsPage({
 
   useEffect(() => {
     let active = true;
+    void getSettings()
+      .then((s) => {
+        if (!active) return;
+        setTraySettings({
+          trayIconEnabled: s.trayIconEnabled ?? true,
+          closeToTray: s.closeToTray ?? false,
+          startMinimized: s.startMinimized ?? false,
+          dailyBackgroundScan: s.dailyBackgroundScan ?? false,
+        });
+        setDiskAlerts(normalizeDiskAlertsConfig(s.diskAlerts));
+      })
+      .catch(() => {
+        // Hors Tauri : valeurs par défaut conservées
+      });
     void getAutostartStatus()
       .then((status) => {
         if (active) setAutostart(status);
@@ -91,6 +139,54 @@ export function SettingsPage({
       active = false;
     };
   }, []);
+
+  const handleUpdateTray = async (
+    patch: Partial<{
+      trayIconEnabled: boolean;
+      closeToTray: boolean;
+      startMinimized: boolean;
+      dailyBackgroundScan: boolean;
+    }>,
+  ) => {
+    if (trayBusy) return;
+    const next = { ...traySettings, ...patch };
+    if (!next.trayIconEnabled) {
+      next.closeToTray = false;
+    }
+    setTrayBusy(true);
+    setTrayError(null);
+    try {
+      const saved = await updateTraySettings(next);
+      setTraySettings({
+        trayIconEnabled: saved.trayIconEnabled ?? next.trayIconEnabled,
+        closeToTray: saved.closeToTray ?? next.closeToTray,
+        startMinimized: saved.startMinimized ?? next.startMinimized,
+        dailyBackgroundScan: saved.dailyBackgroundScan ?? next.dailyBackgroundScan,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setTrayError(privacyMode ? anonymizePathText(msg) : msg);
+    } finally {
+      setTrayBusy(false);
+    }
+  };
+
+  const handleSaveDiskAlerts = async (next: DiskAlertsConfig) => {
+    if (diskAlertsBusy) return;
+    setDiskAlertsBusy(true);
+    setDiskAlertsError(null);
+    try {
+      const saved = await updateDiskAlertsConfig(next);
+      const normalized = normalizeDiskAlertsConfig(saved.diskAlerts ?? next);
+      setDiskAlerts(normalized);
+      onDiskAlertsChange?.(normalized);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setDiskAlertsError(privacyMode ? anonymizePathText(msg) : msg);
+    } finally {
+      setDiskAlertsBusy(false);
+    }
+  };
 
   const handleToggleAutostart = async () => {
     if (!autostart || !autostart.supported || autostartBusy) return;
@@ -304,6 +400,336 @@ export function SettingsPage({
         {autostartError ? (
           <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
             {autostartError}
+          </p>
+        ) : null}
+
+        <div className="space-y-2.5 border-t border-zinc-800/70 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">
+                Afficher l&apos;icône dans{" "}
+                {isMacPlatform() ? "la barre de menus" : "la zone de notification"}
+              </p>
+              <p className="text-xs text-zinc-500">
+                Accès rapide : ouvrir Mokuro, mini-fenêtre, relancer un scan, mises à jour en
+                attente et quitter.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Afficher l'icône dans la zone de notification"
+              aria-checked={traySettings.trayIconEnabled}
+              disabled={trayBusy}
+              onClick={() =>
+                void handleUpdateTray({ trayIconEnabled: !traySettings.trayIconEnabled })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                traySettings.trayIconEnabled ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.trayIconEnabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">
+                Fermer la fenêtre garde Mokuro actif
+              </p>
+              <p className="text-xs text-zinc-500">
+                La croix masque la fenêtre en arrière-plan ; utilisez « Quitter » dans le menu
+                d&apos;icône pour arrêter Mokuro.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Fermer la fenêtre garde Mokuro actif"
+              aria-checked={traySettings.closeToTray}
+              disabled={trayBusy || !traySettings.trayIconEnabled}
+              onClick={() => void handleUpdateTray({ closeToTray: !traySettings.closeToTray })}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                traySettings.closeToTray ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.closeToTray ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">Démarrer réduit</p>
+              <p className="text-xs text-zinc-500">
+                Utilisé par le lancement au démarrage (<code>--minimized</code>) : ouvre Mokuro
+                discrètement sans afficher la fenêtre principale.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Démarrer réduit"
+              aria-checked={traySettings.startMinimized}
+              disabled={trayBusy}
+              onClick={() =>
+                void handleUpdateTray({ startMinimized: !traySettings.startMinimized })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                traySettings.startMinimized ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.startMinimized ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-zinc-100">
+                Scan quotidien en arrière-plan
+              </p>
+              <p className="text-xs text-zinc-500">
+                Enregistre au plus un point par jour dans l&apos;historique de l&apos;inventaire
+                sans ouvrir la fenêtre.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Scan quotidien en arrière-plan"
+              aria-checked={traySettings.dailyBackgroundScan}
+              disabled={trayBusy}
+              onClick={() =>
+                void handleUpdateTray({
+                  dailyBackgroundScan: !traySettings.dailyBackgroundScan,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                traySettings.dailyBackgroundScan ? "bg-indigo-600" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  traySettings.dailyBackgroundScan ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {trayError ? (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {trayError}
+            </p>
+          ) : null}
+        </div>
+      </Card>
+
+      {/* Disk space alerts (MOK-122) */}
+      <Card className="p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+              <Bell className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">Alertes d&apos;espace disque</h2>
+              <p className="text-xs text-zinc-400">
+                Affiche un bandeau sur le tableau de bord, colore la mini-fenêtre et envoie une
+                notification système (une seule fois par franchissement) lorsqu&apos;un volume fixe
+                passe sous son seuil d&apos;espace libre.
+              </p>
+            </div>
+          </div>
+          <Badge tone={diskAlerts.enabled ? "amber" : "neutral"}>
+            {diskAlerts.enabled ? "Actives" : "Coupées"}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-zinc-100">
+              Activer les alertes d&apos;espace disque faible
+            </p>
+            <p className="text-xs text-zinc-500">
+              Les volumes amovibles ou absents ne déclenchent jamais d&apos;alerte.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Activer les alertes d'espace disque faible"
+            aria-checked={diskAlerts.enabled}
+            disabled={diskAlertsBusy}
+            onClick={() =>
+              void handleSaveDiskAlerts({ ...diskAlerts, enabled: !diskAlerts.enabled })
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+              diskAlerts.enabled ? "bg-indigo-600" : "bg-zinc-700"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                diskAlerts.enabled ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+
+        {diskAlerts.enabled ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface-950/50 px-4 py-3">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-zinc-100">Seuil par défaut (espace libre)</p>
+                <p className="text-xs text-zinc-500">
+                  Appliqué à tous les volumes fixes qui n&apos;ont pas de règle dédiée.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={diskAlerts.defaultRule.unit === "percent" ? 95 : 100000}
+                  aria-label="Valeur du seuil disque par défaut"
+                  value={diskAlerts.defaultRule.value}
+                  disabled={diskAlertsBusy}
+                  onChange={(e) => {
+                    const num = Math.max(1, Number.parseInt(e.target.value || "1", 10) || 1);
+                    void handleSaveDiskAlerts({
+                      ...diskAlerts,
+                      defaultRule: { ...diskAlerts.defaultRule, value: num },
+                    });
+                  }}
+                  className="h-8 w-20 rounded-lg border border-zinc-700 bg-surface-900 px-2.5 text-xs text-white tabular-nums focus:border-indigo-500 focus:outline-none"
+                />
+                <select
+                  aria-label="Unité du seuil disque par défaut"
+                  value={diskAlerts.defaultRule.unit}
+                  disabled={diskAlertsBusy}
+                  onChange={(e) => {
+                    const unit = e.target.value as DiskThresholdUnit;
+                    const value = unit === "percent" ? Math.min(95, diskAlerts.defaultRule.value) : diskAlerts.defaultRule.value;
+                    void handleSaveDiskAlerts({
+                      ...diskAlerts,
+                      defaultRule: { ...diskAlerts.defaultRule, unit, value },
+                    });
+                  }}
+                  className="h-8 rounded-lg border border-zinc-700 bg-surface-900 px-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="percent">% libre</option>
+                  <option value="gb">Go libres</option>
+                </select>
+              </div>
+            </div>
+
+            {drives.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-zinc-400">Réglage par volume fixe</p>
+                {drives.map((vol) => {
+                  const key = normalizeVolumeKey(vol.drive);
+                  const custom: DiskAlertRule | undefined = diskAlerts.perVolume[key];
+                  const effective = custom ?? diskAlerts.defaultRule;
+                  const updateVol = (rule: DiskAlertRule | null) => {
+                    const nextPer = { ...diskAlerts.perVolume };
+                    if (rule === null) {
+                      delete nextPer[key];
+                    } else {
+                      nextPer[key] = rule;
+                    }
+                    void handleSaveDiskAlerts({ ...diskAlerts, perVolume: nextPer });
+                  };
+                  return (
+                    <div
+                      key={key}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/70 bg-surface-950/40 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <HardDrive className="h-3.5 w-3.5 text-sky-400" />
+                        <span className="font-medium text-zinc-100">
+                          {formatVolumeName(vol.drive)}
+                        </span>
+                        {custom ? (
+                          <Badge tone={custom.enabled ? "indigo" : "neutral"}>
+                            {custom.enabled ? "Personnalisé" : "Coupé"}
+                          </Badge>
+                        ) : (
+                          <Badge tone="neutral">Défaut</Badge>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={effective.unit === "percent" ? 95 : 100000}
+                          aria-label={`Seuil d'alerte pour ${vol.drive}`}
+                          value={effective.value}
+                          disabled={diskAlertsBusy || !effective.enabled}
+                          onChange={(e) => {
+                            const num = Math.max(
+                              1,
+                              Number.parseInt(e.target.value || "1", 10) || 1,
+                            );
+                            updateVol({ ...effective, enabled: true, value: num });
+                          }}
+                          className="h-7 w-16 rounded border border-zinc-700 bg-surface-900 px-2 text-xs text-white tabular-nums disabled:opacity-45"
+                        />
+                        <select
+                          aria-label={`Unité d'alerte pour ${vol.drive}`}
+                          value={effective.unit}
+                          disabled={diskAlertsBusy || !effective.enabled}
+                          onChange={(e) => {
+                            const unit = e.target.value as DiskThresholdUnit;
+                            const value =
+                              unit === "percent" ? Math.min(95, effective.value) : effective.value;
+                            updateVol({ ...effective, enabled: true, unit, value });
+                          }}
+                          className="h-7 rounded border border-zinc-700 bg-surface-900 px-1.5 text-xs text-white disabled:opacity-45"
+                        >
+                          <option value="percent">% libre</option>
+                          <option value="gb">Go libres</option>
+                        </select>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={diskAlertsBusy}
+                          onClick={() =>
+                            updateVol({ ...effective, enabled: !effective.enabled })
+                          }
+                        >
+                          {effective.enabled ? "Couper" : "Réactiver"}
+                        </Button>
+                        {custom ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={diskAlertsBusy}
+                            onClick={() => updateVol(null)}
+                          >
+                            Défaut
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {diskAlertsError ? (
+          <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {diskAlertsError}
           </p>
         ) : null}
       </Card>

@@ -25,6 +25,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 function DiskGauge({ disk }: { disk: NonNullable<MiniSummary["disk"]> }) {
   const used = Math.round(((disk.totalBytes - disk.freeBytes) / disk.totalBytes) * 100);
   const percent = Math.min(100, Math.max(0, used));
+  const isAlert = disk.alert ?? percent >= DISK_ALERT_PERCENT;
   return (
     <div>
       <p className="flex items-baseline gap-1.5">
@@ -42,7 +43,7 @@ function DiskGauge({ disk }: { disk: NonNullable<MiniSummary["disk"]> }) {
         className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-800"
       >
         <div
-          className={`h-full rounded-full ${percent >= DISK_ALERT_PERCENT ? "bg-rose-500" : "bg-indigo-500"}`}
+          className={`h-full rounded-full ${isAlert ? "bg-rose-500" : "bg-indigo-500"}`}
           style={{ width: `${percent}%` }}
         />
       </div>

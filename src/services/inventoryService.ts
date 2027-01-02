@@ -8,6 +8,7 @@ import type {
   BrowserCleanReport,
   BrowserExtensionsReport,
   CloseBrowserResult,
+  DiskAlertsConfig,
   DiskAnalysisReport,
   DriversInventoryReport,
   DriverUpdatesReport,
@@ -21,11 +22,14 @@ import type {
   InventorySnapshot,
   GameSaves,
   SavesArchiveResult,
+  SavesRestorePlan,
   SavesRestoreResult,
   ItemFootprint,
   ItemSizeUpdate,
   MokuroSettings,
+  OrphanArchiveInfo,
   OrphanArchiveResult,
+  OrphanRestoreResult,
   OrphanScanReport,
   SizeUpdateBatch,
   StartupManagerReport,
@@ -40,6 +44,7 @@ import type {
   PackageUpdatesReport,
   PackageUpgradeResult,
   RegistryAuditReport,
+  RegistryBackupInfo,
   RegistryCleanResult,
   RestorePointActionResult,
   RestorePointsReport,
@@ -64,6 +69,21 @@ export async function removePortableDir(path: string): Promise<MokuroSettings> {
 
 export async function setPrivacyMode(enabled: boolean): Promise<MokuroSettings> {
   return invoke<MokuroSettings>("set_privacy_mode", { enabled });
+}
+
+export async function updateTraySettings(params: {
+  trayIconEnabled: boolean;
+  closeToTray: boolean;
+  startMinimized: boolean;
+  dailyBackgroundScan: boolean;
+}): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("update_tray_settings", params);
+}
+
+export async function updateDiskAlertsConfig(
+  config: DiskAlertsConfig,
+): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("update_disk_alerts_config", { config });
 }
 
 export async function exportAnonymizedInventory(): Promise<string> {
@@ -96,9 +116,17 @@ export async function archiveGameSaves(itemId: string): Promise<SavesArchiveResu
   return invoke<SavesArchiveResult | null>("archive_game_saves", { itemId });
 }
 
-/** Ouvre le choix de l'archive côté système ; `null` si l'utilisateur annule. */
-export async function restoreGameSaves(itemId: string): Promise<SavesRestoreResult | null> {
-  return invoke<SavesRestoreResult | null>("restore_game_saves", { itemId });
+/** Étape 1 (MOK-97) : ouvre le choix de l'archive et retourne l'aperçu validé sans écrire ; `null` si annulé. */
+export async function prepareRestoreGameSaves(itemId: string): Promise<SavesRestorePlan | null> {
+  return invoke<SavesRestorePlan | null>("prepare_restore_game_saves", { itemId });
+}
+
+/** Étape 2 (MOK-97) : exécute le plan de restauration confirmé via son jeton à usage unique. */
+export async function executeRestoreGameSaves(
+  itemId: string,
+  planToken: string,
+): Promise<SavesRestoreResult> {
+  return invoke<SavesRestoreResult>("execute_restore_game_saves", { itemId, planToken });
 }
 
 export async function scanOrphanLeftovers(): Promise<OrphanScanReport> {
@@ -115,6 +143,22 @@ export async function openOrphanLocation(orphanId: string): Promise<void> {
 
 export async function archiveOrphanLeftover(orphanId: string): Promise<OrphanArchiveResult> {
   return invoke<OrphanArchiveResult>("archive_orphan_leftover", { orphanId });
+}
+
+export async function listOrphanArchives(): Promise<OrphanArchiveInfo[]> {
+  return invoke<OrphanArchiveInfo[]>("list_orphan_archives");
+}
+
+export async function restoreOrphanArchive(fileName: string): Promise<OrphanRestoreResult> {
+  return invoke<OrphanRestoreResult>("restore_orphan_archive", { fileName });
+}
+
+export async function openOrphanBackupsDir(): Promise<void> {
+  return invoke<void>("open_orphan_backups_dir");
+}
+
+export async function listRegistryBackups(): Promise<RegistryBackupInfo[]> {
+  return invoke<RegistryBackupInfo[]>("list_registry_backups");
 }
 
 export async function trashOrphanLeftover(orphanId: string): Promise<void> {
@@ -313,6 +357,20 @@ export async function listenUninstallFinished(
 ): Promise<UnlistenFn> {
   return listen<UninstallFinishedEvent>("inventory:uninstall-finished", (event) => {
     handler(event.payload);
+  });
+}
+
+export async function listenTrayNavigate(
+  handler: (page: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("tray:navigate", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listenTrayRescan(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("tray:rescan", () => {
+    handler();
   });
 }
 

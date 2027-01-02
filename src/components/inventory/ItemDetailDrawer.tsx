@@ -519,6 +519,7 @@ export function ItemDetailDrawer({
                   </p>
                   <ArchiveSavesButton
                     itemId={item.id}
+                    itemName={item.name}
                     displayText={displayText}
                     label="Archiver les sauvegardes d'abord"
                   />
@@ -626,7 +627,7 @@ export function ItemDetailDrawer({
           <ItemNotesSection itemId={item.id} />
 
           {item.kind === "game" ? (
-            <GameSavesSection itemId={item.id} scanId={scanId} displayText={displayText} />
+            <GameSavesSection itemId={item.id} itemName={item.name} scanId={scanId} displayText={displayText} />
           ) : null}
 
           {/* Storage & Size */}

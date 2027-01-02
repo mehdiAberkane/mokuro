@@ -423,6 +423,17 @@ export function SystemCleanPage({ privacyMode }: SystemCleanPageProps) {
           </div>
         ) : null}
 
+        {report?.runningAsAdmin ? (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <p>
+              <strong>Mode administrateur détecté :</strong> par sécurité, le nettoyage de{" "}
+              <code>Windows\Temp</code> est limité aux fichiers directs (sans descente dans les
+              sous-dossiers).
+            </p>
+          </div>
+        ) : null}
+
         {lastExecution ? (
           <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100 space-y-1">
             <p className="flex items-center gap-2 font-medium text-sm">

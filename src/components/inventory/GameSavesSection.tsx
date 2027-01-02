@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, Cloud, Save, ShieldAlert } from "lucide-react";
-import type { GameSaves, OrphanConfidence } from "../../types/inventory";
-import { archiveGameSaves, getGameSaves, restoreGameSaves } from "../../services/inventoryService";
+import type { GameSaves, OrphanConfidence, SavesRestorePlan } from "../../types/inventory";
+import {
+  archiveGameSaves,
+  executeRestoreGameSaves,
+  getGameSaves,
+  prepareRestoreGameSaves,
+} from "../../services/inventoryService";
 import { loadItemDetail } from "../../utils/itemDetailCache";
+import { appendActivityEntry } from "../../utils/activityJournal";
+import { appendGameSaveArchive } from "../../utils/gameSavesJournal";
 import { formatBytes } from "../../utils/format";
 import { isMacPlatform } from "../../utils/platform";
 import { Badge } from "../ui/Badge";
 
 interface GameSavesSectionProps {
   itemId: string;
+  itemName?: string;
   scanId: number | null;
   displayText: (value: string) => string;
 }
@@ -29,10 +37,12 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
  */
 export function ArchiveSavesButton({
   itemId,
+  itemName,
   displayText,
   label = "Archiver les sauvegardes",
 }: {
   itemId: string;
+  itemName?: string;
   displayText: (value: string) => string;
   label?: string;
 }) {
@@ -49,6 +59,22 @@ export function ArchiveSavesButton({
           try {
             const result = await archiveGameSaves(itemId);
             if (result) {
+              const saved = appendGameSaveArchive({
+                itemId,
+                gameName: itemName ?? itemId,
+                archivePath: result.archivePath,
+                foldersArchived: result.foldersArchived,
+                filesArchived: result.filesArchived,
+                archiveBytes: result.archiveBytes,
+              });
+              appendActivityEntry({
+                category: "game_saves",
+                title: `Archive sauvegardes · ${itemName ?? itemId}`,
+                subtitle: `${result.filesArchived} fichier(s) · ${result.foldersArchived} dossier(s)`,
+                detail: result.archivePath,
+                status: "done",
+                restoreRef: { kind: "game_save", targetId: saved.id },
+              });
               setFeedback({
                 tone: "success",
                 text: `${result.filesArchived} fichier(s) de ${result.foldersArchived} dossier(s) copiés dans ${displayText(result.archivePath)} (${formatBytes(result.archiveBytes)}).`,
@@ -82,18 +108,37 @@ function FeedbackLine({ feedback }: { feedback: NonNullable<Feedback> }) {
 }
 
 /** Dossiers de sauvegardes probables d'un jeu, avec archivage et restauration. */
-export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSectionProps) {
+export function GameSavesSection({ itemId, itemName, scanId, displayText }: GameSavesSectionProps) {
   const [saves, setSaves] = useState<GameSaves | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [preparingRestore, setPreparingRestore] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [pendingPlan, setPendingPlan] = useState<SavesRestorePlan | null>(null);
   const [restoreFeedback, setRestoreFeedback] = useState<Feedback>(null);
 
-  const restore = async () => {
+  const prepareRestore = async () => {
+    setPreparingRestore(true);
+    setRestoreFeedback(null);
+    setPendingPlan(null);
+    try {
+      const plan = await prepareRestoreGameSaves(itemId);
+      if (plan) {
+        setPendingPlan(plan);
+      }
+    } catch (err) {
+      setRestoreFeedback({ tone: "error", text: errorText(err) });
+    } finally {
+      setPreparingRestore(false);
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!pendingPlan) return;
     setRestoring(true);
     setRestoreFeedback(null);
     try {
-      const result = await restoreGameSaves(itemId);
-      if (!result) return;
+      const result = await executeRestoreGameSaves(itemId, pendingPlan.token);
+      setPendingPlan(null);
       const aside = result.setAside.length
         ? ` Dossier(s) existant(s) gardé(s) à côté : ${result.setAside.map(displayText).join(", ")}.`
         : "";
@@ -104,6 +149,7 @@ export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSecti
       // Les dossiers ont changé : relire sans passer par le cache du scan.
       setSaves(await getGameSaves(itemId));
     } catch (err) {
+      setPendingPlan(null);
       setRestoreFeedback({ tone: "error", text: errorText(err) });
     } finally {
       setRestoring(false);
@@ -113,6 +159,8 @@ export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSecti
   useEffect(() => {
     let active = true;
     setSaves(null);
+    setPendingPlan(null);
+    setRestoreFeedback(null);
     setState("loading");
     loadItemDetail("saves", scanId, itemId, getGameSaves)
       .then((result) => {
@@ -203,18 +251,74 @@ export function GameSavesSection({ itemId, scanId, displayText }: GameSavesSecti
         <div className="space-y-2 border-t border-zinc-800/70 pt-3">
           <div className="flex flex-wrap items-start gap-2">
             {saves && saves.folders.length > 0 ? (
-              <ArchiveSavesButton itemId={itemId} displayText={displayText} />
+              <ArchiveSavesButton itemId={itemId} itemName={itemName} displayText={displayText} />
             ) : null}
             <button
               type="button"
-              disabled={restoring}
-              onClick={() => void restore()}
+              disabled={preparingRestore || restoring}
+              onClick={() => void prepareRestore()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white disabled:opacity-60 cursor-pointer disabled:cursor-default"
             >
               <ArchiveRestore className="h-3.5 w-3.5" />
-              {restoring ? "Restauration…" : "Restaurer une archive…"}
+              {preparingRestore ? "Inspection…" : "Restaurer une archive…"}
             </button>
           </div>
+          {pendingPlan ? (
+            <div
+              role="region"
+              aria-label="Aperçu de la restauration"
+              className="rounded-lg border border-amber-500/40 bg-amber-500/8 p-3 space-y-2 text-xs"
+            >
+              <p className="font-medium text-amber-200">
+                Vérifiez les dossiers visés avant d&apos;écrire ({pendingPlan.totalFiles} fichier(s) ·{" "}
+                {formatBytes(pendingPlan.totalBytes)})
+              </p>
+              <p className="truncate font-mono text-[11px] text-zinc-400" title={displayText(pendingPlan.archivePath)}>
+                Archive : {displayText(pendingPlan.archivePath)}
+              </p>
+              <ul className="space-y-1">
+                {pendingPlan.folders.map((folder) => (
+                  <li
+                    key={folder.targetPath}
+                    className="rounded border border-zinc-800/80 bg-surface-950/70 px-2.5 py-1.5 space-y-0.5"
+                  >
+                    <div className="truncate font-mono text-[11px] text-zinc-200" title={displayText(folder.targetPath)}>
+                      {displayText(folder.targetPath)}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                      <span>
+                        {folder.filesCount} fichier(s) · {formatBytes(folder.sizeBytes)}
+                      </span>
+                      {folder.willSetAsideExisting ? (
+                        <Badge tone="amber" className="text-[10px]">
+                          Existant mis de côté
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={restoring}
+                  onClick={() => void confirmRestore()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer disabled:cursor-default"
+                >
+                  <ArchiveRestore className="h-3.5 w-3.5" />
+                  {restoring ? "Restauration…" : "Confirmer la restauration"}
+                </button>
+                <button
+                  type="button"
+                  disabled={restoring}
+                  onClick={() => setPendingPlan(null)}
+                  className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white disabled:opacity-60 cursor-pointer disabled:cursor-default"
+                >
+                  Annuler
+                </button>
+              </div>
+            </div>
+          ) : null}
           {restoreFeedback ? <FeedbackLine feedback={restoreFeedback} /> : null}
           <p className="text-[11px] text-zinc-500">
             L&apos;archive est une copie : les dossiers restent en place. À la restauration, un dossier

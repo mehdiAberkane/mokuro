@@ -208,4 +208,29 @@ describe("UpdatesPage", () => {
       "C:\\Users\\Alice\\AppData\\Local\\Packages\\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\\LocalState\\DiagOutputDir\\Git.log",
     );
   });
+
+  it("displays Homebrew index date and warns instead of claiming up-to-date when index is stale", async () => {
+    const user = userEvent.setup();
+    const now = Date.now();
+    const tenDaysAgo = now - 10 * 86_400_000;
+
+    mockCheckWinget.mockResolvedValueOnce({
+      manager: "homebrew",
+      managerAvailable: true,
+      updates: [],
+      checkedAtMs: now,
+      indexUpdatedAtMs: tenDaysAgo,
+      indexWarning: "Impossible de rafraîchir l'index Homebrew (hors ligne) : résultats basés sur l'index local.",
+      error: null,
+    });
+
+    render(<UpdatesPage items={[]} onSelectItem={vi.fn()} onRefreshInventory={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Rechercher les mises à jour" }));
+
+    expect(await screen.findByText(/Index Homebrew :/)).toBeTruthy();
+    expect(screen.getByText(/date de 10 jour\(s\)/)).toBeTruthy();
+    expect(screen.getByText(/hors ligne/)).toBeTruthy();
+    expect(screen.getByText("Aucune mise à jour dans l'index local (non confirmé)")).toBeTruthy();
+    expect(screen.queryByText("Tous vos paquets sont à jour")).toBeNull();
+  });
 });

@@ -13,6 +13,7 @@ import {
 import type { PageId } from "./types/navigation";
 import type {
   AppInfo,
+  DiskAlertsConfig,
   DriveVolumeInfo,
   HistorySnapshot,
   InstalledItem,
@@ -30,6 +31,8 @@ import {
   getSettings,
   listenIconUpdates,
   listenSizeUpdates,
+  listenTrayNavigate,
+  listenTrayRescan,
   listenUninstallFinished,
   listScanHistory,
   removePortableDir,
@@ -45,6 +48,10 @@ import { isMacPlatform } from "./utils/platform";
 import { FullDiskAccessBanner } from "./components/FullDiskAccessBanner";
 import { useMiniWindow } from "./hooks/useMiniWindow";
 import { createUpdateBatcher } from "./utils/updateBatcher";
+import {
+  DEFAULT_DISK_ALERTS_CONFIG,
+  normalizeDiskAlertsConfig,
+} from "./utils/diskAlerts";
 import { newItemIds, previousScan } from "./utils/scanHistory";
 import { clearSessionState } from "./hooks/useSessionState";
 import {
@@ -78,6 +85,8 @@ import { StartupPage } from "./pages/StartupPage";
 import { ExtensionsPage } from "./pages/ExtensionsPage";
 import { VirtualizationPage } from "./pages/VirtualizationPage";
 import { SystemCleanPage } from "./pages/SystemCleanPage";
+import { RestoreCenterPage } from "./pages/RestoreCenterPage";
+import type { RestoreTargetRef } from "./utils/activityJournal";
 import { useUninstallQueue } from "./hooks/useUninstallQueue";
 
 // Une frappe dans la recherche ou l'ouverture du tiroir redessine App : les pages ne suivent
@@ -129,6 +138,7 @@ const INITIAL_SIZE_PROGRESS: SizeScanProgress = {
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>("dashboard");
+  const [restoreHighlight, setRestoreHighlight] = useState<RestoreTargetRef | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   // Le champ suit la frappe ; les listes filtrent ensuite, en rendu interruptible.
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -145,6 +155,9 @@ export default function App() {
   const [previousSnapshot, setPreviousSnapshot] = useState<HistorySnapshot | null>(null);
   const [sizeProgress, setSizeProgress] = useState<SizeScanProgress>(INITIAL_SIZE_PROGRESS);
   const [portableDirs, setPortableDirs] = useState<string[]>([]);
+  const [diskAlertsConfig, setDiskAlertsConfig] = useState<DiskAlertsConfig>(
+    DEFAULT_DISK_ALERTS_CONFIG,
+  );
   // Tant que le réglage n'est pas chargé (`null`), on masque les chemins pour éviter tout flash au démarrage (MOK-33).
   const [privacyModeSetting, setPrivacyModeState] = useState<boolean | null>(null);
   const privacyMode = privacyModeSetting ?? true;
@@ -315,6 +328,7 @@ export default function App() {
         if (active) {
           setPortableDirs(settings.customPortableDirs);
           setPrivacyModeState(Boolean(settings.privacyMode));
+          setDiskAlertsConfig(normalizeDiskAlertsConfig(settings.diskAlerts));
         }
       })
       .catch(() => {
@@ -467,6 +481,37 @@ export default function App() {
       unlistenUninstall?.();
     };
   }, [runScan, checkForUpdates]);
+
+  useEffect(() => {
+    let active = true;
+    let unlistenNav: (() => void) | null = null;
+    let unlistenScan: (() => void) | null = null;
+    listenTrayNavigate((page) => {
+      if (!active) return;
+      if (page === "updates") {
+        setActivePage("updates");
+      }
+    })
+      .then((fn) => {
+        if (active) unlistenNav = fn;
+        else fn();
+      })
+      .catch(() => {});
+    listenTrayRescan(() => {
+      if (!active) return;
+      void runScan();
+    })
+      .then((fn) => {
+        if (active) unlistenScan = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlistenNav?.();
+      unlistenScan?.();
+    };
+  }, [runScan]);
 
   useEffect(() => {
     if (scannedAtMs === null) return;
@@ -740,6 +785,8 @@ export default function App() {
           <DashboardPage
             items={displayItems}
             drives={drives}
+            diskAlertsConfig={diskAlertsConfig}
+            onNavigate={setActivePage}
             scannedAtMs={scannedAtMs}
             scanDurationMs={scanDurationMs}
             scanState={scanState}
@@ -842,6 +889,22 @@ export default function App() {
             isScanning={isScanning}
             onRefreshInventory={handleRefresh}
             onOpenLeftovers={() => setActivePage("leftovers")}
+            onOpenRestoreTarget={(target) => {
+              setRestoreHighlight(target);
+              setActivePage("restore");
+            }}
+          />
+        );
+      case "restore":
+        return (
+          <RestoreCenterPage
+            items={displayItems}
+            privacyMode={privacyMode}
+            highlightedRef={restoreHighlight}
+            onClearHighlight={() => setRestoreHighlight(null)}
+            onSelectItem={handleSelectItem}
+            onOpenStartup={() => setActivePage("startup")}
+            onOpenSystemClean={() => setActivePage("system-clean")}
           />
         );
       case "settings":
@@ -849,6 +912,8 @@ export default function App() {
           <SettingsPage
             appInfo={appInfo}
             portableDirs={portableDirs}
+            drives={drives}
+            onDiskAlertsChange={setDiskAlertsConfig}
             onAddPortableDir={handleAddPortableDir}
             onRemovePortableDir={handleRemovePortableDir}
             privacyMode={privacyMode}

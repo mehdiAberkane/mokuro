@@ -129,6 +129,10 @@ export function StartupPage({ privacyMode }: StartupPageProps) {
           subtitle: entry.source,
           detail: entry.command,
           status: "done",
+          restoreRef:
+            !res.enabled && updatedJournal[0]
+              ? { kind: "startup", targetId: updatedJournal[0].id }
+              : null,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

@@ -11,12 +11,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::disk_size::compute_dir_size_bytes;
 use crate::fs_guard::{
@@ -136,15 +136,20 @@ pub struct FootprintRoots {
 
 impl FootprintRoots {
     pub fn detect_system() -> Self {
-        let appdata_roaming = env::var("APPDATA").ok().map(PathBuf::from);
-        let appdata_local = env::var("LOCALAPPDATA").ok().map(PathBuf::from);
-        let program_data = env::var("PROGRAMDATA")
-            .ok()
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from("C:\\ProgramData")));
-        let my_games = env::var("USERPROFILE")
-            .ok()
-            .map(|p| PathBuf::from(p).join("Documents").join("My Games"));
+        #[cfg(windows)]
+        let (appdata_roaming, appdata_local, program_data, my_games) = (
+            env::var("APPDATA").ok().map(PathBuf::from),
+            env::var("LOCALAPPDATA").ok().map(PathBuf::from),
+            env::var("PROGRAMDATA")
+                .ok()
+                .map(PathBuf::from)
+                .or_else(|| Some(PathBuf::from("C:\\ProgramData"))),
+            env::var("USERPROFILE")
+                .ok()
+                .map(|p| PathBuf::from(p).join("Documents").join("My Games")),
+        );
+        #[cfg(not(windows))]
+        let (appdata_roaming, appdata_local, program_data, my_games) = (None, None, None, None);
 
         let mut steam_libraries = Vec::new();
         let mut seen = HashSet::new();
@@ -1368,11 +1373,13 @@ pub fn send_orphan_to_recycle_bin(
 
 /// Dossier par défaut pour les archives `.zip` de sauvegarde avant nettoyage (`Documents\Mokuro-Backups`).
 pub fn default_orphan_backups_dir() -> Result<PathBuf, String> {
-    let home = env::var("USERPROFILE")
-        .or_else(|_| env::var("HOME"))
-        .map_err(|_| {
-            "Impossible de localiser le dossier Documents de l'utilisateur.".to_string()
-        })?;
+    #[cfg(windows)]
+    let home = env::var("USERPROFILE");
+    #[cfg(not(windows))]
+    let home = env::var("HOME");
+    let home = home.map_err(|_| {
+        "Impossible de localiser le dossier Documents de l'utilisateur.".to_string()
+    })?;
     Ok(PathBuf::from(home).join("Documents").join("Mokuro-Backups"))
 }
 
@@ -1424,8 +1431,79 @@ pub(crate) fn write_dir_into_zip<W: std::io::Write + std::io::Seek>(
     Ok(files_archived)
 }
 
+pub const ORPHAN_ARCHIVE_FORMAT: &str = "mokuro-orphan-backup";
+const ORPHAN_MANIFEST_NAME: &str = "mokuro-orphan.json";
+const MAX_ORPHAN_RESTORE_ENTRIES: usize = 100_000;
+const MAX_ORPHAN_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct OrphanArchiveManifest {
+    format: String,
+    version: u32,
+    name: String,
+    original_path: String,
+    is_file: bool,
+    created_at_secs: u64,
+    files_archived: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanArchiveInfo {
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub created_at: Option<String>,
+    pub name: String,
+    pub original_path: Option<String>,
+    pub files_archived: Option<usize>,
+    pub can_restore: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanRestoreResult {
+    pub restored_path: String,
+    pub files_restored: usize,
+    /// Dossier ou fichier déjà présent, renommé à côté plutôt qu'écrasé.
+    pub set_aside: Option<String>,
+}
+
+/// Vérifie qu'un nom de fichier d'archive de résidu `.zip` est sûr (un seul segment).
+pub fn is_safe_orphan_archive_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 160
+        && name.ends_with(".zip")
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn format_unix_secs_iso_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02} UTC")
+}
+
 /// Archive un dossier orphelin validé dans une archive `.zip` sûre (hors liens symboliques et
-/// plafonnée à 2 Go) avant un éventuel envoi vers la Corbeille.
+/// plafonnée à 2 Go) avec manifeste `mokuro-orphan.json` pour la restauration (MOK-124).
 pub fn archive_orphan_to_zip(
     target_path: &str,
     roots: &FootprintRoots,
@@ -1433,7 +1511,11 @@ pub fn archive_orphan_to_zip(
 ) -> Result<OrphanArchiveResult, String> {
     let canonical = validate_orphan_target_path(target_path, roots)?;
     let cancel = AtomicBool::new(false);
-    let total_bytes = compute_dir_size_bytes(&canonical, &cancel).unwrap_or(0);
+    let total_bytes = if canonical.is_file() {
+        fs::metadata(&canonical).map(|m| m.len()).unwrap_or(0)
+    } else {
+        compute_dir_size_bytes(&canonical, &cancel).unwrap_or(0)
+    };
     if total_bytes > MAX_ARCHIVE_SOURCE_BYTES {
         return Err(format!(
             "Archivage refusé : le dossier dépasse le plafond de sécurité de {} Go.",
@@ -1469,20 +1551,35 @@ pub fn archive_orphan_to_zip(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let final_path = backups_dir.join(format!("{safe_name}-{stamp}.zip"));
-    let tmp_path = backups_dir.join(format!("{safe_name}-{stamp}.zip.tmp"));
+    let mut final_path = backups_dir.join(format!("{safe_name}-{stamp}.zip"));
+    let mut suffix = 2u32;
+    while final_path.exists() && suffix <= 1000 {
+        final_path = backups_dir.join(format!("{safe_name}-{stamp}-{suffix}.zip"));
+        suffix += 1;
+    }
+    let tmp_path = final_path.with_extension("zip.tmp");
+
+    let clean_original = canonical
+        .to_string_lossy()
+        .strip_prefix("\\\\?\\")
+        .map(ToString::to_string)
+        .unwrap_or_else(|| canonical.to_string_lossy().to_string());
+    let is_file = canonical.is_file();
 
     let write_res = (|| -> Result<usize, String> {
-        let file = fs::File::create(&tmp_path)
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
             .map_err(|e| format!("Impossible de créer l'archive temporaire : {e}"))?;
         let mut zip_writer = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
 
-        let files_archived = if canonical.is_file() {
+        let files_archived = if is_file {
             // Fichier isolé (préférences macOS).
             zip_writer
-                .start_file(raw_name, options)
+                .start_file(format!("data/{raw_name}"), options)
                 .map_err(|e| format!("Erreur d'écriture dans l'archive .zip : {e}"))?;
             let mut src = fs::File::open(&canonical)
                 .map_err(|e| format!("Impossible de lire le fichier à archiver : {e}"))?;
@@ -1490,8 +1587,25 @@ pub fn archive_orphan_to_zip(
                 .map_err(|e| format!("Erreur de copie dans l'archive .zip : {e}"))?;
             1
         } else {
-            write_dir_into_zip(&mut zip_writer, &canonical, "", options)?
+            write_dir_into_zip(&mut zip_writer, &canonical, "data/", options)?
         };
+
+        let manifest = OrphanArchiveManifest {
+            format: ORPHAN_ARCHIVE_FORMAT.to_string(),
+            version: 1,
+            name: raw_name.to_string(),
+            original_path: clean_original,
+            is_file,
+            created_at_secs: stamp,
+            files_archived,
+        };
+        zip_writer
+            .start_file(ORPHAN_MANIFEST_NAME, options)
+            .map_err(|e| format!("Erreur d'écriture du manifeste .zip : {e}"))?;
+        let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+        zip_writer
+            .write_all(&json)
+            .map_err(|e| format!("Erreur d'écriture du manifeste .zip : {e}"))?;
 
         let mut finished = zip_writer
             .finish()
@@ -1508,8 +1622,10 @@ pub fn archive_orphan_to_zip(
         }
     };
 
-    fs::rename(&tmp_path, &final_path)
-        .map_err(|e| format!("Impossible de finaliser le fichier d'archive : {e}"))?;
+    fs::rename(&tmp_path, &final_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("Impossible de finaliser le fichier d'archive : {e}")
+    })?;
     let archive_bytes = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
 
     Ok(OrphanArchiveResult {
@@ -1517,6 +1633,344 @@ pub fn archive_orphan_to_zip(
         files_archived,
         archive_bytes,
     })
+}
+
+fn read_orphan_manifest(zip_path: &Path) -> Option<OrphanArchiveManifest> {
+    let file = fs::File::open(zip_path).ok()?;
+    let mut zip = zip::ZipArchive::new(file).ok()?;
+    let entry = zip.by_name(ORPHAN_MANIFEST_NAME).ok()?;
+    if entry.size() > MAX_ORPHAN_MANIFEST_BYTES {
+        return None;
+    }
+    let manifest: OrphanArchiveManifest =
+        serde_json::from_reader(entry.take(MAX_ORPHAN_MANIFEST_BYTES)).ok()?;
+    if manifest.format == ORPHAN_ARCHIVE_FORMAT && manifest.version == 1 {
+        Some(manifest)
+    } else {
+        None
+    }
+}
+
+/// Liste les archives `.zip` de résidus dans `Documents/Mokuro-Backups`, du plus récent au plus ancien.
+pub fn list_orphan_archives(backups_dir: &Path) -> Vec<OrphanArchiveInfo> {
+    let Ok(entries) = fs::read_dir(backups_dir) else {
+        return Vec::new();
+    };
+    let mut items: Vec<(u64, OrphanArchiveInfo)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || should_skip_entry_metadata(&meta) {
+            continue;
+        }
+        let Some(file_name) = entry.file_name().to_str().map(ToString::to_string) else {
+            continue;
+        };
+        if !is_safe_orphan_archive_filename(&file_name) {
+            continue;
+        }
+        let manifest = read_orphan_manifest(&path);
+        let mtime_secs = manifest
+            .as_ref()
+            .map(|m| m.created_at_secs)
+            .filter(|&ts| ts > 0)
+            .or_else(|| {
+                meta.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+            })
+            .unwrap_or(0);
+        let created_at = (mtime_secs > 0).then(|| format_unix_secs_iso_utc(mtime_secs));
+        let display_name = manifest
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| {
+                file_name
+                    .strip_suffix(".zip")
+                    .unwrap_or(&file_name)
+                    .to_string()
+            });
+        let can_restore = manifest.is_some();
+        items.push((
+            mtime_secs,
+            OrphanArchiveInfo {
+                file_name,
+                path: path.to_string_lossy().to_string(),
+                size_bytes: meta.len(),
+                created_at,
+                name: display_name,
+                original_path: manifest.as_ref().map(|m| m.original_path.clone()),
+                files_archived: manifest.as_ref().map(|m| m.files_archived),
+                can_restore,
+            },
+        ));
+    }
+    items.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+    items.into_iter().take(100).map(|(_, info)| info).collect()
+}
+
+fn allowed_orphan_restore_parents(roots: &FootprintRoots) -> Vec<PathBuf> {
+    let mut parents: Vec<PathBuf> = roots
+        .scan_zones()
+        .into_iter()
+        .filter_map(|(_, _, p)| fs::canonicalize(p).ok())
+        .collect();
+    if let Some(lib) = roots.mac_library.as_deref() {
+        for sub in [
+            "Application Support",
+            "Caches",
+            "Preferences",
+            "Containers",
+            "Group Containers",
+            "Saved Application State",
+            "Logs",
+            "HTTPStorages",
+            "WebKit",
+        ] {
+            if let Ok(canon) = fs::canonicalize(lib.join(sub)) {
+                parents.push(canon);
+            }
+        }
+    }
+    parents
+}
+
+fn resolve_orphan_restore_target(
+    original: &str,
+    is_file: bool,
+    roots: &FootprintRoots,
+) -> Result<PathBuf, String> {
+    let refused = || format!("Emplacement refusé pour la restauration du résidu : {original}");
+    let target = PathBuf::from(original);
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(refused)?;
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || is_protected_folder_name(name)
+        || target
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(refused());
+    }
+    let parent = target.parent().ok_or_else(refused)?;
+    let parent_meta = fs::symlink_metadata(parent).map_err(|_| refused())?;
+    if !parent_meta.is_dir() || should_skip_entry_metadata(&parent_meta) {
+        return Err(refused());
+    }
+    let canonical_parent = fs::canonicalize(parent).map_err(|_| refused())?;
+    let allowed = allowed_orphan_restore_parents(roots);
+    if !allowed.contains(&canonical_parent) {
+        return Err(refused());
+    }
+    let resolved = canonical_parent.join(name);
+    if let Ok(meta) = fs::symlink_metadata(&resolved) {
+        if should_skip_entry_metadata(&meta) {
+            return Err(refused());
+        }
+        if is_file && !meta.is_file() {
+            return Err(refused());
+        }
+        if !is_file && !meta.is_dir() {
+            return Err(refused());
+        }
+    }
+    if !is_file && !is_safe_scannable_dir(&resolved.to_string_lossy()) {
+        return Err(refused());
+    }
+    Ok(resolved)
+}
+
+fn dir_is_non_empty(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+}
+
+/// Restaure une archive `.zip` de résidu à son emplacement d'origine validé, sans jamais écraser
+/// un dossier/fichier déjà présent (renommé `… avant restauration <date>` à côté, MOK-124).
+pub fn restore_orphan_archive(
+    backups_dir: &Path,
+    file_name: &str,
+    roots: &FootprintRoots,
+    now_secs: u64,
+) -> Result<OrphanRestoreResult, String> {
+    if !is_safe_orphan_archive_filename(file_name) {
+        return Err("Nom d'archive de résidu invalide.".to_string());
+    }
+    let archive_path = backups_dir.join(file_name);
+    let meta = fs::symlink_metadata(&archive_path)
+        .map_err(|_| "Archive de résidu introuvable.".to_string())?;
+    if !meta.is_file() || should_skip_entry_metadata(&meta) {
+        return Err("Archive de résidu invalide ou lien symbolique refusé.".to_string());
+    }
+
+    let file = fs::File::open(&archive_path)
+        .map_err(|e| format!("Impossible d'ouvrir l'archive : {e}"))?;
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|_| "Ce fichier n'est pas une archive .zip valide.".to_string())?;
+    if zip.len() > MAX_ORPHAN_RESTORE_ENTRIES {
+        return Err("Archive refusée : trop de fichiers.".to_string());
+    }
+
+    let manifest: OrphanArchiveManifest = {
+        let entry = zip.by_name(ORPHAN_MANIFEST_NAME).map_err(|_| {
+            "Cette archive ne contient pas d'emplacement d'origine : ouvrez le dossier pour la restaurer manuellement."
+                .to_string()
+        })?;
+        if entry.size() > MAX_ORPHAN_MANIFEST_BYTES {
+            return Err("Archive refusée : manifeste invalide.".to_string());
+        }
+        serde_json::from_reader(entry.take(MAX_ORPHAN_MANIFEST_BYTES))
+            .map_err(|_| "Archive refusée : manifeste illisible.".to_string())?
+    };
+    if manifest.format != ORPHAN_ARCHIVE_FORMAT || manifest.version != 1 {
+        return Err("Version d'archive de résidu non prise en charge.".to_string());
+    }
+
+    let mut declared = 0u64;
+    for idx in 0..zip.len() {
+        declared = declared.saturating_add(zip.by_index(idx).map(|e| e.size()).unwrap_or(u64::MAX));
+    }
+    if declared > MAX_ARCHIVE_SOURCE_BYTES {
+        return Err("Archive refusée : son contenu dépasse le plafond de sécurité.".to_string());
+    }
+
+    let target = resolve_orphan_restore_target(&manifest.original_path, manifest.is_file, roots)?;
+
+    let mut set_aside = None;
+    let needs_aside = if manifest.is_file {
+        target.exists()
+    } else {
+        dir_is_non_empty(&target)
+    };
+    if needs_aside {
+        let base_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("residu");
+        let date = unix_secs_to_iso_date(now_secs).unwrap_or_else(|| now_secs.to_string());
+        let mut aside = target.with_file_name(format!("{base_name} avant restauration {date}"));
+        let mut n = 2u32;
+        while aside.exists() {
+            aside = target.with_file_name(format!("{base_name} avant restauration {date} ({n})"));
+            n += 1;
+        }
+        fs::rename(&target, &aside)
+            .map_err(|e| format!("Impossible de mettre de côté l'existant : {e}"))?;
+        set_aside = Some(aside.to_string_lossy().into_owned());
+    }
+
+    let mut files_restored = 0usize;
+    let mut written = 0u64;
+    if manifest.is_file {
+        let expected = format!("data/{}", manifest.name);
+        let mut entry = zip
+            .by_name(&expected)
+            .map_err(|_| "Fichier manquant dans l'archive de résidu.".to_string())?;
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| format!("Impossible d'écrire le fichier restauré : {e}"))?;
+        let copied = std::io::copy(
+            &mut (&mut entry).take(MAX_ARCHIVE_SOURCE_BYTES.saturating_add(1)),
+            &mut out,
+        )
+        .map_err(|e| format!("Erreur pendant la restauration : {e}"))?;
+        if copied > MAX_ARCHIVE_SOURCE_BYTES {
+            return Err(
+                "Restauration interrompue : le contenu dépasse le plafond de sécurité.".to_string(),
+            );
+        }
+        files_restored = 1;
+    } else {
+        fs::create_dir_all(&target)
+            .map_err(|e| format!("Impossible de créer le dossier de destination : {e}"))?;
+        for idx in 0..zip.len() {
+            let mut entry = zip
+                .by_index(idx)
+                .map_err(|e| format!("Archive illisible : {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(relative) = entry
+                .enclosed_name()
+                .and_then(|p| p.strip_prefix("data/").ok().map(Path::to_path_buf))
+            else {
+                continue;
+            };
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            let destination = target.join(&relative);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Impossible de créer un sous-dossier : {e}"))?;
+            }
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&destination)
+                .map_err(|e| format!("Impossible d'écrire un fichier restauré : {e}"))?;
+            let remaining = MAX_ARCHIVE_SOURCE_BYTES.saturating_sub(written);
+            let copied = std::io::copy(
+                &mut (&mut entry).take(remaining.saturating_add(1)),
+                &mut out,
+            )
+            .map_err(|e| format!("Erreur pendant la restauration : {e}"))?;
+            written = written.saturating_add(copied);
+            if written > MAX_ARCHIVE_SOURCE_BYTES {
+                return Err(
+                    "Restauration interrompue : le contenu dépasse le plafond de sécurité."
+                        .to_string(),
+                );
+            }
+            files_restored += 1;
+        }
+    }
+
+    Ok(OrphanRestoreResult {
+        restored_path: target.to_string_lossy().into_owned(),
+        files_restored,
+        set_aside,
+    })
+}
+
+/// Ouvre le dossier des archives de résidus (`Documents/Mokuro-Backups`) dans l'explorateur système.
+pub fn open_orphan_backups_dir(backups_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(backups_dir)
+        .map_err(|e| format!("Impossible de créer le dossier des archives : {e}"))?;
+
+    #[cfg(windows)]
+    {
+        let explorer = format!("{}\\explorer.exe", crate::actions::windows_dir());
+        std::process::Command::new(explorer)
+            .arg(backups_dir)
+            .spawn()
+            .map_err(|e| format!("Impossible d'ouvrir l'Explorateur : {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(backups_dir)
+            .spawn()
+            .map_err(|e| format!("Impossible d'ouvrir le Finder : {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err("Ouverture du dossier non prise en charge sur ce système.".to_string())
+    }
 }
 
 /// Ouvre un dossier résiduel validé dans `C:\Windows\explorer.exe` sans shell.
@@ -1852,12 +2306,56 @@ mod tests {
         assert!(wallet_item.contains_sensitive_files);
         assert_eq!(wallet_item.confidence, OrphanConfidence::Low);
 
-        // Archivage .zip fonctionnel
+        // Archivage .zip fonctionnel + listage + restauration sans écraser (MOK-124)
         let archived =
             archive_orphan_to_zip(&save_item.path, &roots, &backups).expect("archive zip réussie");
         assert_eq!(archived.files_archived, 1);
         assert!(archived.archive_bytes > 0);
         assert!(Path::new(&archived.archive_path).is_file());
+
+        let listed = list_orphan_archives(&backups);
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].can_restore);
+        assert_eq!(listed[0].name, "AncientRPG");
+
+        // Restauration sur un dossier existant non vide -> mis de côté, jamais écrasé.
+        let save_file = Path::new(&save_item.path).join("slot1.sav");
+        fs::write(&save_file, b"modified").unwrap();
+        let restored =
+            restore_orphan_archive(&backups, &listed[0].file_name, &roots, 1_766_100_000)
+                .expect("restauration résidu réussie");
+        assert_eq!(restored.files_restored, 1);
+        let aside = restored.set_aside.expect("ancien dossier mis de côté");
+        assert_eq!(
+            fs::read(Path::new(&aside).join("slot1.sav")).unwrap(),
+            b"modified"
+        );
+        assert_eq!(fs::read(&save_file).unwrap().len(), 4096);
+
+        // Archive forgée visant un chemin hors racines -> refusée avant toute écriture.
+        let forged_name = "forged-evil.zip";
+        let outside = temp.join("OutsideTarget");
+        let manifest_json = serde_json::json!({
+            "format": ORPHAN_ARCHIVE_FORMAT,
+            "version": 1,
+            "name": "OutsideTarget",
+            "originalPath": outside.to_string_lossy(),
+            "isFile": false,
+            "createdAtSecs": 1,
+            "filesArchived": 1
+        })
+        .to_string();
+        {
+            let mut zw = zip::ZipWriter::new(fs::File::create(backups.join(forged_name)).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file(ORPHAN_MANIFEST_NAME, opts).unwrap();
+            zw.write_all(manifest_json.as_bytes()).unwrap();
+            zw.start_file("data/x.txt", opts).unwrap();
+            zw.write_all(b"evil").unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(restore_orphan_archive(&backups, forged_name, &roots, 1_766_100_000).is_err());
+        assert!(!outside.exists());
 
         // Annulation immédiate via drapeau partagé
         let cancelled_flag = AtomicBool::new(true);

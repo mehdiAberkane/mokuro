@@ -57,9 +57,10 @@ export function FullDiskAccessBanner() {
         <div className="min-w-0 space-y-1">
           <p className="font-semibold">Mokuro n'a pas l'accès complet au disque</p>
           <p className="text-xs">
-            macOS protège les données de certaines applications : leurs tailles et la liste des
-            résidus sont partielles. Mokuro s'en sert seulement pour lire et mesurer ces dossiers ;
-            rien n'est supprimé sans votre confirmation.
+            macOS protège les données de certaines applications : leurs tailles, la liste des
+            résidus et certains dossiers de machines virtuelles (UTM, VMware, disque Docker) sont
+            partiels. Mokuro s'en sert seulement pour lire et mesurer ces dossiers ; rien n'est
+            supprimé sans votre confirmation.
           </p>
           <p className="text-xs">
             Dans Réglages Système, activez Mokuro (ou ajoutez-le avec +), puis rouvrez Mokuro et

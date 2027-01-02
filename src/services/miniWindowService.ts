@@ -12,7 +12,7 @@ export interface MiniScan {
 
 export interface MiniSummary {
   scan: MiniScan | null;
-  disk: { totalBytes: number; freeBytes: number } | null;
+  disk: { totalBytes: number; freeBytes: number; alert?: boolean } | null;
 }
 
 export async function toggleMiniWindow(): Promise<boolean> {

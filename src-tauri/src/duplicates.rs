@@ -87,29 +87,6 @@ const MANAGED_DIR_NAMES: &[&str] = &[
     ".trashes",
 ];
 
-/// Dossiers que macOS présente comme un seul fichier.
-const PACKAGE_EXTENSIONS: &[&str] = &[
-    "app",
-    "appex",
-    "band",
-    "bundle",
-    "fcpbundle",
-    "framework",
-    "imovielibrary",
-    "kext",
-    "key",
-    "logicx",
-    "musiclibrary",
-    "numbers",
-    "pages",
-    "photoslibrary",
-    "plugin",
-    "rtfd",
-    "sparsebundle",
-    "tvlibrary",
-    "xcodeproj",
-];
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DuplicateSearchOptions {
@@ -250,7 +227,7 @@ fn is_protected_dir(dir: &[String], home: &[String]) -> bool {
             && dir.starts_with(home)
             && PROTECTED_HOME_DIRS.contains(&name))
         || MANAGED_DIR_NAMES.contains(&name)
-        || extension.is_some_and(|ext| PACKAGE_EXTENSIONS.contains(&ext))
+        || extension.is_some_and(|ext| crate::fs_guard::PACKAGE_EXTENSIONS.contains(&ext))
 }
 
 /// iCloud Drive et les autres espaces synchronisés vivent dans `~/Library`, mais contiennent bien
@@ -531,7 +508,11 @@ impl Search<'_> {
                 if meta.is_dir() {
                     let components = lower_components(&path);
                     let is_volumes = cfg!(target_os = "macos") && components == ["volumes"];
-                    if depth >= MAX_DEPTH || is_volumes || is_protected_dir(&components, home) {
+                    if depth >= MAX_DEPTH
+                        || is_volumes
+                        || is_protected_dir(&components, home)
+                        || crate::fs_guard::is_macos_package_dir(&path)
+                    {
                         self.skipped += 1;
                     } else {
                         pending.push((path, depth + 1));
@@ -1176,5 +1157,54 @@ mod tests {
         ));
         assert!(cancelled.cancelled && cancelled.groups.is_empty());
         assert!(store.path_of(&id).is_some());
+    }
+
+    #[test]
+    fn skips_vm_packages_vmware_utm_and_parallels() {
+        let dir = TempDir::new();
+        for pkg in ["Win11.vmwarevm", "Linux.utm", "Mac.pvm"] {
+            dir.write(&format!("{pkg}/Data/disk-a.bin"), &[42u8; 256]);
+            dir.write(&format!("{pkg}/Data/disk-b.bin"), &[42u8; 256]);
+        }
+        let store = DuplicateStore::default();
+        let report = search(&store, &dir, &options());
+        assert!(
+            report.groups.is_empty(),
+            "les doublons ne doivent jamais entrer dans .vmwarevm, .utm ou .pvm"
+        );
+        assert!(report.skipped_count >= 3);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn skips_system_declared_package_outside_extension_list() {
+        use objc2::rc::autoreleasepool;
+        use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsPackageKey};
+
+        let dir = TempDir::new();
+        let pkg = dir.0.join("ThirdParty.unlistedpkg");
+        fs::create_dir_all(&pkg).unwrap();
+        dir.write("ThirdParty.unlistedpkg/a.bin", &[99u8; 256]);
+        dir.write("ThirdParty.unlistedpkg/b.bin", &[99u8; 256]);
+
+        let marked = autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(pkg.to_str().unwrap()));
+            let yes = NSNumber::new_bool(true);
+            // SAFETY: clé Foundation constante, valeur NSNumber booléenne.
+            unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsPackageKey) }.is_ok()
+        });
+        assert!(
+            marked,
+            "macOS doit accepter NSURLIsPackageKey sur un dossier temporaire"
+        );
+        assert!(!crate::fs_guard::has_package_extension(&pkg));
+
+        let store = DuplicateStore::default();
+        let report = search(&store, &dir, &options());
+        assert!(
+            report.groups.is_empty(),
+            "un paquet déclaré par macOS hors liste ne doit pas être parcouru"
+        );
+        assert!(report.skipped_count >= 1);
     }
 }

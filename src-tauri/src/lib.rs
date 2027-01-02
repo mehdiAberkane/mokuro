@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod browser_clean;
 pub mod browser_extensions;
 pub mod cache;
+pub mod disk_alerts;
 pub mod disk_analyzer;
 pub mod disk_size;
 pub mod drivers;
@@ -41,6 +42,7 @@ pub mod startup_manager;
 pub mod system_activity;
 pub mod system_clean;
 pub mod temperatures;
+pub mod tray;
 pub mod usage;
 pub mod virtualization;
 pub mod widget_summary;
@@ -155,6 +157,48 @@ struct VirtualizationScanCoordinator(ScanCoordinator);
 #[derive(Default)]
 struct VirtualizationStore {
     by_id: RwLock<HashMap<String, virtualization::StoredTarget>>,
+}
+
+struct PreparedSavesRestore {
+    item_id: String,
+    archive_path: PathBuf,
+}
+
+/// Stocke côté Rust les plans de restauration de sauvegardes préparés (MOK-97) : le frontend ne
+/// transmet jamais de chemin d'archive, seulement le jeton à usage unique confirmé par l'utilisateur.
+#[derive(Default)]
+struct SavesRestorePlanStore {
+    by_token: Mutex<HashMap<String, PreparedSavesRestore>>,
+}
+
+impl SavesRestorePlanStore {
+    fn register(&self, token: String, item_id: String, archive_path: PathBuf) {
+        if let Ok(mut guard) = self.by_token.lock() {
+            guard.retain(|_, entry| entry.item_id != item_id);
+            if guard.len() >= 16 {
+                guard.clear();
+            }
+            guard.insert(
+                token,
+                PreparedSavesRestore {
+                    item_id,
+                    archive_path,
+                },
+            );
+        }
+    }
+
+    fn take_for_item(&self, item_id: &str, token: &str) -> Option<PathBuf> {
+        let mut guard = self.by_token.lock().ok()?;
+        let matches = guard
+            .get(token)
+            .is_some_and(|entry| entry.item_id == item_id);
+        if matches {
+            guard.remove(token).map(|entry| entry.archive_path)
+        } else {
+            None
+        }
+    }
 }
 
 impl VirtualizationStore {
@@ -345,6 +389,65 @@ async fn set_privacy_mode(app: AppHandle, enabled: bool) -> Result<MokuroSetting
 }
 
 #[tauri::command]
+async fn update_tray_settings(
+    app: AppHandle,
+    tray_icon_enabled: bool,
+    close_to_tray: bool,
+    start_minimized: bool,
+    daily_background_scan: bool,
+) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    let updated = tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.tray_icon_enabled = tray_icon_enabled;
+        current.close_to_tray = close_to_tray;
+        current.start_minimized = start_minimized;
+        current.daily_background_scan = daily_background_scan;
+        current.save_to_path(&settings_path)?;
+        // Si le lancement automatique est actif, synchroniser l'argument `--minimized`.
+        if let Ok(status) = autostart::get_autostart_status()
+            && status.enabled
+        {
+            let _ = autostart::set_autostart_enabled(true, start_minimized);
+        }
+        Ok::<_, String>(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour des paramètres de discrétion : {err}"))??;
+
+    app.state::<tray::TrayRuntimeState>()
+        .apply_settings(&updated);
+    tray::sync_tray_icon(&app)?;
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn update_disk_alerts_config(
+    app: AppHandle,
+    mut config: settings::DiskAlertsConfig,
+) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    config.sanitize();
+    let app_for_bg = app.clone();
+    let updated = tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.disk_alerts = config;
+        current.save_to_path(&settings_path)?;
+        let volumes = collect_local_drive_volumes();
+        let state = app_for_bg.state::<disk_alerts::DiskAlertState>();
+        disk_alerts::check_and_notify(&app_for_bg, &state, &volumes, &current.disk_alerts);
+        Ok::<_, String>(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour des alertes disque : {err}"))??;
+
+    mini_window::notify_summary_changed(&app);
+    Ok(updated)
+}
+
+#[tauri::command]
 async fn export_anonymized_inventory(app: AppHandle) -> Result<String, String> {
     let cache_path = resolve_cache_path(&app);
     tauri::async_runtime::spawn_blocking(move || {
@@ -523,7 +626,7 @@ async fn archive_game_saves(
             ))
             .blocking_pick_folder()
         else {
-            return Ok(None);
+            return Ok::<_, String>(None);
         };
         let destination = picked
             .into_path()
@@ -540,19 +643,21 @@ async fn archive_game_saves(
     .map_err(|err| format!("Échec de l'archivage des sauvegardes : {err}"))?
 }
 
-/// Restaure une archive de sauvegardes Mokuro de ce jeu, choisie dans la boîte de dialogue
-/// système. `None` si l'utilisateur annule.
+/// Étape 1 (MOK-97) : sélectionne une archive `.zip` dans la boîte de dialogue système,
+/// valide toutes ses destinations et retourne le plan (dossiers + fichiers + jeton) sans rien écrire.
+/// Retourne `None` si l'utilisateur annule la boîte de dialogue.
 #[tauri::command]
-async fn restore_game_saves(
+async fn prepare_restore_game_saves(
     app: tauri::AppHandle,
     item_id: String,
     store: State<'_, InventoryStore>,
-) -> Result<Option<saves::SavesRestoreResult>, String> {
+    plan_store: State<'_, SavesRestorePlanStore>,
+) -> Result<Option<saves::SavesRestorePlan>, String> {
     use tauri_plugin_dialog::DialogExt;
     let item = store
         .get(&item_id)
         .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
             .dialog()
             .file()
@@ -563,18 +668,50 @@ async fn restore_game_saves(
             .add_filter("Archive de sauvegardes Mokuro", &["zip"])
             .blocking_pick_file()
         else {
-            return Ok(None);
+            return Ok::<_, String>(None);
         };
         let archive = picked
             .into_path()
             .map_err(|_| "Fichier d'archive invalide.".to_string())?;
-        saves::restore_game_saves(
+        let plan =
+            saves::prepare_restore_game_saves(&item, &saves::SaveRoots::detect_system(), &archive)?;
+        Ok(Some((plan, archive)))
+    })
+    .await
+    .map_err(|err| format!("Échec de l'inspection de l'archive : {err}"))??;
+
+    Ok(prepared.map(|(plan, archive)| {
+        plan_store.register(plan.token.clone(), item_id, archive);
+        plan
+    }))
+}
+
+/// Étape 2 (MOK-97) : exécute un plan de restauration préalablement inspecté et confirmé par son
+/// jeton à usage unique. Re-valide l'archive et les destinations avant toute écriture.
+#[tauri::command]
+async fn execute_restore_game_saves(
+    item_id: String,
+    plan_token: String,
+    store: State<'_, InventoryStore>,
+    plan_store: State<'_, SavesRestorePlanStore>,
+) -> Result<saves::SavesRestoreResult, String> {
+    let item = store
+        .get(&item_id)
+        .ok_or_else(|| "Élément introuvable dans l'inventaire courant.".to_string())?;
+    let archive = plan_store
+        .take_for_item(&item_id, &plan_token)
+        .ok_or_else(|| {
+            "Plan de restauration expiré ou invalide : sélectionnez à nouveau l'archive."
+                .to_string()
+        })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        saves::execute_restore_game_saves(
             &item,
             &saves::SaveRoots::detect_system(),
             &archive,
+            &plan_token,
             now_secs(),
         )
-        .map(Some)
     })
     .await
     .map_err(|err| format!("Échec de la restauration des sauvegardes : {err}"))?
@@ -614,6 +751,55 @@ async fn scan_orphan_leftovers(
 #[tauri::command]
 fn cancel_orphan_scan(coordinator: State<'_, OrphanScanCoordinator>) {
     coordinator.0.cancel_active();
+}
+
+#[tauri::command]
+async fn list_orphan_archives() -> Result<Vec<footprint::OrphanArchiveInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backups_dir = default_orphan_backups_dir()?;
+        Ok(footprint::list_orphan_archives(&backups_dir))
+    })
+    .await
+    .map_err(|err| format!("Échec du listage des archives de résidus : {err}"))?
+}
+
+#[tauri::command]
+async fn restore_orphan_archive(
+    file_name: String,
+) -> Result<footprint::OrphanRestoreResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = FootprintRoots::detect_system();
+        let backups_dir = default_orphan_backups_dir()?;
+        footprint::restore_orphan_archive(&backups_dir, &file_name, &roots, now_secs())
+    })
+    .await
+    .map_err(|err| format!("Échec de la restauration de l'archive : {err}"))?
+}
+
+#[tauri::command]
+async fn open_orphan_backups_dir() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backups_dir = default_orphan_backups_dir()?;
+        footprint::open_orphan_backups_dir(&backups_dir)
+    })
+    .await
+    .map_err(|err| format!("Échec de l'ouverture du dossier des archives : {err}"))?
+}
+
+#[tauri::command]
+async fn list_registry_backups(
+    app: AppHandle,
+) -> Result<Vec<registry_audit::RegistryBackupInfo>, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Impossible de résoudre le dossier de données : {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = registry_audit::registry_backups_dir(&app_data_dir);
+        registry_audit::list_registry_backups(&dir)
+    })
+    .await
+    .map_err(|err| format!("Échec du listage des sauvegardes .reg : {err}"))
 }
 
 #[tauri::command]
@@ -767,6 +953,14 @@ async fn check_package_updates(
     .map_err(|err| format!("Échec de la vérification des mises à jour : {err}"))?;
 
     package_store.replace_all(&report.updates);
+    let tray_count = if report.manager_available {
+        report.updates.len()
+    } else {
+        0
+    };
+    app.state::<tray::TrayRuntimeState>()
+        .set_pending_updates(tray_count);
+    let _ = tray::sync_tray_icon(&app);
     if let Some(dir) = resolve_widget_dir(&app) {
         let count = report.manager_available.then_some(report.updates.len());
         if let Err(err) = widget_summary::record_updates_available(&dir, count)
@@ -957,7 +1151,7 @@ async fn pick_disk_analyzer_folder(app: AppHandle) -> Result<Option<String>, Str
             .set_title("Choisir un dossier à analyser")
             .blocking_pick_folder()
         else {
-            return Ok(None);
+            return Ok::<_, String>(None);
         };
         let path = picked
             .into_path()
@@ -975,14 +1169,15 @@ async fn analyze_disk_space(
     store: State<'_, disk_analyzer::DiskAnalyzerStore>,
 ) -> Result<disk_analyzer::DiskAnalysisReport, String> {
     let cancel = coordinator.0.start_new_generation();
+    let cancel_for_scan = Arc::clone(&cancel);
     let root = disk_analyzer::resolve_analysis_target(&target)?;
-    let (report, id_pairs) = tauri::async_runtime::spawn_blocking(move || {
-        disk_analyzer::analyze_directory(&root, &cancel)
+    let (report, tracked_files) = tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::analyze_directory(&root, &cancel_for_scan)
     })
     .await
     .map_err(|err| format!("Échec de l'analyse d'espace disque : {err}"))?;
-    store.replace_all(&id_pairs);
-    Ok(report)
+    let still_current = !cancel.load(Ordering::Relaxed);
+    Ok(store.register(report, &tracked_files, still_current))
 }
 
 #[tauri::command]
@@ -995,12 +1190,14 @@ async fn open_analyzed_file_location(
     file_id: String,
     store: State<'_, disk_analyzer::DiskAnalyzerStore>,
 ) -> Result<(), String> {
-    let path = store
+    let entry = store
         .get(&file_id)
         .ok_or_else(|| "Fichier introuvable dans la dernière analyse.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || disk_analyzer::open_analyzed_file_location(&path))
-        .await
-        .map_err(|err| format!("Échec d'ouverture de l'emplacement : {err}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::open_analyzed_file_location(&entry.path)
+    })
+    .await
+    .map_err(|err| format!("Échec d'ouverture de l'emplacement : {err}"))?
 }
 
 #[tauri::command]
@@ -1008,12 +1205,14 @@ async fn trash_analyzed_file(
     file_id: String,
     store: State<'_, disk_analyzer::DiskAnalyzerStore>,
 ) -> Result<(), String> {
-    let path = store
+    let entry = store
         .get(&file_id)
         .ok_or_else(|| "Fichier introuvable dans la dernière analyse.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || disk_analyzer::trash_analyzed_file(&path))
-        .await
-        .map_err(|err| format!("Échec d'envoi vers la Corbeille : {err}"))??;
+    tauri::async_runtime::spawn_blocking(move || {
+        disk_analyzer::trash_analyzed_file_verified(&entry.path, entry.size_bytes)
+    })
+    .await
+    .map_err(|err| format!("Échec d'envoi vers la Corbeille : {err}"))??;
     store.remove(&file_id);
     Ok(())
 }
@@ -1377,6 +1576,7 @@ async fn scan_installed_programs(
     let settings_path = resolve_settings_path(&app);
     let icon_cache_paths = resolve_icon_cache_paths(&app);
     let icon_cache_paths_for_bg = icon_cache_paths.clone();
+    let app_for_alert = app.clone();
 
     let (snapshot, size_targets, icon_candidates) =
         tauri::async_runtime::spawn_blocking(move || {
@@ -1444,6 +1644,13 @@ async fn scan_installed_programs(
             let scan_duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
             log_scan_timings(scan_duration_ms, items.len(), targets.len(), &timings);
             let drives = collect_local_drive_volumes();
+            let alert_state = app_for_alert.state::<disk_alerts::DiskAlertState>();
+            disk_alerts::check_and_notify(
+                &app_for_alert,
+                &alert_state,
+                &drives,
+                &settings.disk_alerts,
+            );
             let snapshot = InventorySnapshot {
                 items,
                 drives,
@@ -1646,9 +1853,21 @@ fn is_mini_window_open(app: AppHandle) -> bool {
 #[tauri::command]
 async fn get_mini_summary(app: AppHandle) -> Result<mini_window::MiniSummary, String> {
     let widget_dir = resolve_widget_dir(&app);
-    tauri::async_runtime::spawn_blocking(move || mini_window::load_summary(widget_dir.as_deref()))
-        .await
-        .map_err(|err| format!("Lecture du résumé : {err}"))
+    let settings_path = resolve_settings_path(&app);
+    let app_for_bg = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let disk_alerts = settings_path
+            .as_deref()
+            .map(MokuroSettings::load_from_path)
+            .unwrap_or_default()
+            .disk_alerts;
+        let (summary, volumes) = mini_window::load_summary(widget_dir.as_deref(), &disk_alerts);
+        let state = app_for_bg.state::<disk_alerts::DiskAlertState>();
+        disk_alerts::check_and_notify(&app_for_bg, &state, &volumes, &disk_alerts);
+        summary
+    })
+    .await
+    .map_err(|err| format!("Lecture du résumé : {err}"))
 }
 
 #[tauri::command]
@@ -1692,10 +1911,21 @@ async fn get_autostart_status() -> Result<autostart::AutostartStatus, String> {
 }
 
 #[tauri::command]
-async fn set_autostart_enabled(enable: bool) -> Result<autostart::AutostartStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || autostart::set_autostart_enabled(enable))
-        .await
-        .map_err(|err| format!("Impossible de modifier le démarrage automatique : {err}"))?
+async fn set_autostart_enabled(
+    app: AppHandle,
+    enable: bool,
+) -> Result<autostart::AutostartStatus, String> {
+    let settings_path = resolve_settings_path(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let start_minimized = settings_path
+            .as_deref()
+            .map(MokuroSettings::load_from_path)
+            .unwrap_or_default()
+            .start_minimized;
+        autostart::set_autostart_enabled(enable, start_minimized)
+    })
+    .await
+    .map_err(|err| format!("Impossible de modifier le démarrage automatique : {err}"))?
 }
 
 #[tauri::command]
@@ -1824,6 +2054,74 @@ fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
 }
 
+/// Boucle légère d'arrière-plan (MOK-123) : vérifie périodiquement si l'option
+/// « scan quotidien en arrière-plan » est active et enregistre au plus un point par 24 h
+/// dans l'historique sans jamais ouvrir la fenêtre.
+fn spawn_daily_background_scan_loop(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            let runtime = app.state::<tray::TrayRuntimeState>();
+            if runtime.is_quitting() {
+                break;
+            }
+            if runtime.daily_scan_enabled()
+                && let Some(history_path) = resolve_history_path(&app)
+            {
+                let last_ms = history::summaries(&history_path)
+                    .first()
+                    .map(|s| s.scanned_at_ms);
+                let now_ms = now_unix_ms();
+                if tray::should_run_daily_scan(last_ms, now_ms) {
+                    let settings = resolve_settings_path(&app)
+                        .as_deref()
+                        .map(MokuroSettings::load_from_path)
+                        .unwrap_or_default();
+                    let cache_path = resolve_cache_path(&app);
+                    let cache = cache_path
+                        .as_deref()
+                        .map(InventoryCache::load_from_path)
+                        .unwrap_or_default();
+                    let started = Instant::now();
+                    let (mut items, _, usage_signals, startup_signals) =
+                        collect_inventory_parallel(&settings.custom_portable_dirs);
+                    usage::enrich_items_with_usage(&mut items, &usage_signals, true);
+                    #[cfg(target_os = "macos")]
+                    mac_startup::enrich_items(&mut items, &startup_signals);
+                    #[cfg(not(target_os = "macos"))]
+                    startup::enrich_items_with_startup(&mut items, &startup_signals);
+                    cache.apply_cached_sizes(&mut items, now_ms);
+                    let drives = collect_local_drive_volumes();
+                    let alert_state = app.state::<disk_alerts::DiskAlertState>();
+                    disk_alerts::check_and_notify(
+                        &app,
+                        &alert_state,
+                        &drives,
+                        &settings.disk_alerts,
+                    );
+                    let snapshot = InventorySnapshot {
+                        items,
+                        drives,
+                        scanned_at_ms: now_ms,
+                        scan_duration_ms: started.elapsed().as_millis() as u64,
+                    };
+                    if let Some(path) = cache_path.as_deref() {
+                        let _ = update_cache_file(path, |c| {
+                            c.purge_missing_dirs();
+                            c.snapshot = Some(snapshot.clone());
+                        });
+                    }
+                    app.state::<InventoryStore>().replace_all(&snapshot.items);
+                    let history_snap = history::HistorySnapshot::from_inventory(&snapshot);
+                    ScanOutputs::resolve(&app).record(history_snap, Vec::new());
+                    mini_window::notify_summary_changed(&app);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(15 * 60));
+        }
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Instance unique (MOK-38) : enregistré en premier afin qu'une seconde ouverture
@@ -1835,6 +2133,8 @@ pub fn run() {
                 eprintln!("[mokuro] single-instance: {err}");
             }
         }))
+        .manage(tray::TrayRuntimeState::default())
+        .manage(disk_alerts::DiskAlertState::default())
         .manage(ScanCoordinator::default())
         .manage(OrphanScanCoordinator::default())
         .manage(FootprintScanCoordinator::default())
@@ -1848,6 +2148,7 @@ pub fn run() {
         .manage(duplicates::DuplicateStore::default())
         .manage(VirtualizationScanCoordinator::default())
         .manage(VirtualizationStore::default())
+        .manage(SavesRestorePlanStore::default())
         .manage(Arc::new(startup_manager::StartupManagerStore::default()))
         .manage(Arc::new(registry_audit::RegistryAuditStore::default()))
         .manage(Arc::new(restore_points::RestorePointStore::default()))
@@ -1855,6 +2156,7 @@ pub fn run() {
         // Boîtes de dialogue ouvertes côté Rust seulement : aucune permission `dialog:` n'est
         // accordée au WebView, qui ne peut donc pas en ouvrir lui-même.
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
@@ -1863,12 +2165,37 @@ pub fn run() {
                 .with_state_flags(window_state_flags())
                 .build(),
         )
+        .on_window_event(tray::handle_window_event)
+        .setup(|app| {
+            let settings = resolve_settings_path(app.handle())
+                .as_deref()
+                .map(MokuroSettings::load_from_path)
+                .unwrap_or_default();
+            app.state::<tray::TrayRuntimeState>()
+                .apply_settings(&settings);
+            if let Err(err) = tray::sync_tray_icon(app.handle())
+                && cfg!(debug_assertions)
+            {
+                eprintln!("[mokuro] tray setup: {err}");
+            }
+            let launched_minimized = tray::is_minimized_launch_arg(std::env::args());
+            if launched_minimized
+                && settings.tray_icon_enabled
+                && let Some(win) = app.get_webview_window("main")
+            {
+                let _ = win.hide();
+            }
+            spawn_daily_background_scan_loop(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             get_settings,
             add_portable_dir,
             remove_portable_dir,
             set_privacy_mode,
+            update_tray_settings,
+            update_disk_alerts_config,
             export_anonymized_inventory,
             open_item_location,
             inspect_item_uninstall,
@@ -1876,12 +2203,17 @@ pub fn run() {
             get_item_footprint,
             get_game_saves,
             archive_game_saves,
-            restore_game_saves,
+            prepare_restore_game_saves,
+            execute_restore_game_saves,
             scan_orphan_leftovers,
             cancel_orphan_scan,
             open_orphan_location,
             archive_orphan_leftover,
             trash_orphan_leftover,
+            list_orphan_archives,
+            restore_orphan_archive,
+            open_orphan_backups_dir,
+            list_registry_backups,
             verify_item_signature,
             cancel_item_signature,
             measure_item_size_full,

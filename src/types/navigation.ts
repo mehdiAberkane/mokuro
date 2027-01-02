@@ -14,6 +14,7 @@ export type PageId =
   | "updates"
   | "reinstall"
   | "uninstall"
+  | "restore"
   | "settings";
 
 export interface PageMeta {
@@ -113,6 +114,12 @@ export const PAGE_META: Record<PageId, PageMeta> = {
     label: "File & journal",
     title: "Désinstallation en lot & journal",
     subtitle: "File d'attente séquentielle avec vérification des commandes et historique local anonymisable",
+  },
+  restore: {
+    id: "restore",
+    label: "Restaurer",
+    title: "Restaurer & filets de sécurité",
+    subtitle: "Sauvegardes .reg, archives de résidus, sauvegardes de jeux et démarrage désactivé au même endroit",
   },
   settings: {
     id: "settings",
