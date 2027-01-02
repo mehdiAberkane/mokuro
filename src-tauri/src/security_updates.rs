@@ -92,6 +92,12 @@ pub struct PackageUpdatesReport {
     /// Nombre de lignes ignorées lors de l'analyse (ex. identifiant tronqué avec `…`).
     pub skipped_count: usize,
     pub checked_at_ms: u64,
+    /// Date de dernière mise à jour de l'index local (ex. Homebrew, MOK-135), en ms epoch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_updated_at_ms: Option<u64>,
+    /// Avertissement si le rafraîchissement de l'index a échoué (lecture sur l'index local).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_warning: Option<String>,
     pub error: Option<String>,
 }
 
@@ -962,6 +968,8 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpd
             updates: Vec::new(),
             skipped_count: 0,
             checked_at_ms,
+            index_updated_at_ms: None,
+            index_warning: None,
             error: Some(
                 "winget introuvable dans %LOCALAPPDATA%\\Microsoft\\WindowsApps.".to_string(),
             ),
@@ -988,6 +996,8 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpd
                 updates,
                 skipped_count,
                 checked_at_ms,
+                index_updated_at_ms: None,
+                index_warning: None,
                 error: None,
             }
         }
@@ -997,6 +1007,8 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpd
             updates: Vec::new(),
             skipped_count: 0,
             checked_at_ms,
+            index_updated_at_ms: None,
+            index_warning: None,
             error: Some(
                 "La vérification winget a dépassé le délai maximal (90 s) et a été interrompue."
                     .to_string(),
@@ -1008,6 +1020,8 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpd
             updates: Vec::new(),
             skipped_count: 0,
             checked_at_ms,
+            index_updated_at_ms: None,
+            index_warning: None,
             error: Some("Vérification winget annulée.".to_string()),
         },
         Err(err) => PackageUpdatesReport {
@@ -1016,6 +1030,8 @@ pub fn run_winget_updates_check(installed_items: &[InstalledItem]) -> PackageUpd
             updates: Vec::new(),
             skipped_count: 0,
             checked_at_ms,
+            index_updated_at_ms: None,
+            index_warning: None,
             error: Some(format!(
                 "winget introuvable ou inaccessible sur cette machine ({err})."
             )),
@@ -1031,6 +1047,8 @@ pub fn run_winget_updates_check(_installed_items: &[InstalledItem]) -> PackageUp
         updates: Vec::new(),
         skipped_count: 0,
         checked_at_ms: 0,
+        index_updated_at_ms: None,
+        index_warning: None,
         error: Some("winget est uniquement disponible sous Windows.".to_string()),
     }
 }

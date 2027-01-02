@@ -43,6 +43,22 @@ interface UpdatesPageProps {
   privacyMode?: boolean;
 }
 
+const STALE_INDEX_DAYS = 3;
+
+function formatIndexDate(ms: number): string {
+  try {
+    return new Date(ms).toLocaleString("fr-FR", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
 export function UpdatesPage({
   items,
   onSelectItem,
@@ -171,6 +187,16 @@ export function UpdatesPage({
     () => report?.updates.filter((u) => u.matchedItemId !== null).length ?? 0,
     [report],
   );
+
+  const indexAgeDays = useMemo(() => {
+    if (!report?.indexUpdatedAtMs) return null;
+    const referenceMs = Math.max(report.checkedAtMs, Date.now());
+    const diffMs = Math.max(0, referenceMs - report.indexUpdatedAtMs);
+    return Math.floor(diffMs / 86_400_000);
+  }, [report]);
+
+  const isIndexStale = indexAgeDays !== null && indexAgeDays >= STALE_INDEX_DAYS;
+  const hasUnreliableIndex = isIndexStale || Boolean(report?.indexWarning);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -313,9 +339,35 @@ export function UpdatesPage({
 
       {/* Liste des mises à jour du gestionnaire de paquets */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-white">
-          Mises à jour détectées{managerName ? ` par ${managerName}` : ""}
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">
+            Mises à jour détectées{managerName ? ` par ${managerName}` : ""}
+          </h3>
+          {report?.indexUpdatedAtMs ? (
+            <Badge tone={isIndexStale ? "amber" : "neutral"}>
+              Index {managerName ?? "local"} : {formatIndexDate(report.indexUpdatedAtMs)}
+            </Badge>
+          ) : null}
+        </div>
+
+        {report?.indexWarning ? (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <p>{report.indexWarning}</p>
+          </div>
+        ) : null}
+
+        {isIndexStale && indexAgeDays !== null ? (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <p>
+              L&apos;index local {managerName ?? "du gestionnaire"} date de {indexAgeDays} jour(s)
+              : des mises à jour récentes peuvent ne pas apparaître. Relancez « Revérifier » avec
+              une connexion réseau.
+            </p>
+          </div>
+        ) : null}
+
         {!report ? (
           <EmptyState
             icon={ArrowUpCircle}
@@ -336,9 +388,17 @@ export function UpdatesPage({
           />
         ) : report.updates.length === 0 ? (
           <EmptyState
-            icon={ShieldCheck}
-            title="Tous vos paquets sont à jour"
-            description={`Aucune mise à jour en attente n'a été remontée par ${managerName ?? "le gestionnaire de paquets"}.`}
+            icon={hasUnreliableIndex ? AlertTriangle : ShieldCheck}
+            title={
+              hasUnreliableIndex
+                ? "Aucune mise à jour dans l'index local (non confirmé)"
+                : "Tous vos paquets sont à jour"
+            }
+            description={
+              hasUnreliableIndex
+                ? `L'index local de ${managerName ?? "ce gestionnaire"} est ancien ou n'a pas pu être rafraîchi : impossible de confirmer qu'aucune mise à jour n'attend.`
+                : `Aucune mise à jour en attente n'a été remontée par ${managerName ?? "le gestionnaire de paquets"}.`
+            }
           />
         ) : (
           <div className="space-y-2.5">
