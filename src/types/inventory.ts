@@ -320,6 +320,8 @@ export interface PackageUpdatesReport {
   updates: PackageUpdate[];
   skippedCount?: number;
   checkedAtMs: number;
+  indexUpdatedAtMs?: number | null;
+  indexWarning?: string | null;
   error: string | null;
 }
 

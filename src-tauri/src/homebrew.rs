@@ -2,7 +2,10 @@
 //!
 //! - `brew` est cherché à ses emplacements connus (`/opt/homebrew`, `/usr/local`), jamais via
 //!   le `PATH` (minimal pour une app lancée depuis le Finder).
-//! - Lectures avec `HOMEBREW_NO_AUTO_UPDATE=1` (pas de `brew update` caché) et délai maximal.
+//! - Lectures d'inventaire avec `HOMEBREW_NO_AUTO_UPDATE=1` (pas de `brew update` caché) et
+//!   délai maximal ; sur demande explicite de vérification des mises à jour (`check_updates`),
+//!   `brew update` précède `brew outdated`, et `brew upgrade` autorise le rafraîchissement de
+//!   l'index (MOK-135).
 //! - Mise à jour : nom validé par liste blanche, passé en argument (aucun shell), délai maximal,
 //!   sortie journalisée.
 
@@ -66,9 +69,20 @@ fn now_ms() -> u64 {
 
 /// Lance `brew` sans shell, avec un environnement maîtrisé et un délai maximal.
 fn run_brew(prefix: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
-    let mut child = Command::new(prefix.join("bin/brew"))
-        .args(args)
-        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+    run_brew_with_options(prefix, args, timeout, false)
+}
+
+/// Variantes d'exécution de `brew` : `allow_auto_update = false` garde `HOMEBREW_NO_AUTO_UPDATE=1`
+/// pour l'inventaire et les lectures silencieuses ; `true` laisse Homebrew rafraîchir son index
+/// (utilisé pour `brew upgrade`, MOK-135).
+fn run_brew_with_options(
+    prefix: &Path,
+    args: &[&str],
+    timeout: Duration,
+    allow_auto_update: bool,
+) -> Result<Output, String> {
+    let mut cmd = Command::new(prefix.join("bin/brew"));
+    cmd.args(args)
         .env("HOMEBREW_NO_ENV_HINTS", "1")
         .env("HOMEBREW_NO_INSTALL_CLEANUP", "1")
         .env(
@@ -78,7 +92,11 @@ fn run_brew(prefix: &Path, args: &[&str], timeout: Duration) -> Result<Output, S
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    if !allow_auto_update {
+        cmd.env("HOMEBREW_NO_AUTO_UPDATE", "1");
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("Impossible de lancer Homebrew : {e}"))?;
 
@@ -390,7 +408,119 @@ fn unavailable_updates_report() -> PackageUpdatesReport {
         updates: Vec::new(),
         skipped_count: 0,
         checked_at_ms: now_ms(),
+        index_updated_at_ms: None,
+        index_warning: None,
         error: None,
+    }
+}
+
+/// Date de dernière mise à jour de l'index local Homebrew (cache API JSON ou `FETCH_HEAD` git),
+/// en millisecondes depuis l'époque Unix (MOK-135).
+fn homebrew_index_updated_at_ms(prefix: &Path, home: Option<&Path>) -> Option<u64> {
+    let mut candidates = Vec::new();
+    if let Some(h) = home.filter(|h| h.is_absolute()) {
+        let api_dir = h
+            .join("Library")
+            .join("Caches")
+            .join("Homebrew")
+            .join("api");
+        for file in [
+            "formula.jws.json",
+            "cask.jws.json",
+            "formula.json",
+            "cask.json",
+        ] {
+            candidates.push(api_dir.join(file));
+        }
+    }
+    candidates.push(prefix.join("Homebrew").join(".git").join("FETCH_HEAD"));
+    candidates.push(
+        prefix
+            .join("Library")
+            .join("Taps")
+            .join("homebrew")
+            .join("homebrew-core")
+            .join(".git")
+            .join("FETCH_HEAD"),
+    );
+    candidates.push(
+        prefix
+            .join("Library")
+            .join("Taps")
+            .join("homebrew")
+            .join("homebrew-cask")
+            .join(".git")
+            .join("FETCH_HEAD"),
+    );
+
+    candidates
+        .into_iter()
+        .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
+        .filter_map(|mtime| {
+            mtime
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        })
+        .max()
+}
+
+fn check_updates_with_runner<F>(
+    prefix: &Path,
+    home: Option<&Path>,
+    installed: &[InstalledItem],
+    mut runner: F,
+) -> PackageUpdatesReport
+where
+    F: FnMut(&Path, &[&str], Duration) -> Result<Output, String>,
+{
+    let index_warning = match runner(prefix, &["update"], READ_TIMEOUT) {
+        Ok(out) if out.status.success() => None,
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let detail = stderr
+                .lines()
+                .chain(stdout.lines())
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.trim().to_string())
+                .unwrap_or_else(|| format!("code {:?}", out.status.code()));
+            Some(format!(
+                "Impossible de rafraîchir l'index Homebrew ({detail}) : résultats basés sur l'index local."
+            ))
+        }
+        Err(err) => Some(format!(
+            "Impossible de rafraîchir l'index Homebrew ({err}) : résultats basés sur l'index local."
+        )),
+    };
+
+    let index_updated_at_ms = homebrew_index_updated_at_ms(prefix, home);
+    let checked_at_ms = now_ms();
+    let result = runner(prefix, &["outdated", "--json=v2"], READ_TIMEOUT)
+        .and_then(|out| parse_brew_outdated(&String::from_utf8_lossy(&out.stdout), installed));
+
+    match result {
+        Ok(updates) => PackageUpdatesReport {
+            manager: PackageManagerKind::Homebrew,
+            manager_available: true,
+            updates,
+            skipped_count: 0,
+            checked_at_ms,
+            index_updated_at_ms,
+            index_warning,
+            error: None,
+        },
+        Err(err) => PackageUpdatesReport {
+            manager: PackageManagerKind::Homebrew,
+            manager_available: true,
+            updates: Vec::new(),
+            skipped_count: 0,
+            checked_at_ms,
+            index_updated_at_ms,
+            index_warning,
+            error: Some(err),
+        },
     }
 }
 
@@ -622,27 +752,8 @@ impl PackageManager for Homebrew {
         let Some(prefix) = find_brew_prefix() else {
             return unavailable_updates_report();
         };
-        let checked_at_ms = now_ms();
-        let result = run_brew(&prefix, &["outdated", "--json=v2"], READ_TIMEOUT)
-            .and_then(|out| parse_brew_outdated(&String::from_utf8_lossy(&out.stdout), installed));
-        match result {
-            Ok(updates) => PackageUpdatesReport {
-                manager: PackageManagerKind::Homebrew,
-                manager_available: true,
-                updates,
-                skipped_count: 0,
-                checked_at_ms,
-                error: None,
-            },
-            Err(err) => PackageUpdatesReport {
-                manager: PackageManagerKind::Homebrew,
-                manager_available: true,
-                updates: Vec::new(),
-                skipped_count: 0,
-                checked_at_ms,
-                error: Some(err),
-            },
-        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        check_updates_with_runner(&prefix, home.as_deref(), installed, run_brew)
     }
 
     fn upgrade(&self, package_id: &str) -> Result<PackageUpgradeResult, String> {
@@ -650,7 +761,12 @@ impl PackageManager for Homebrew {
             return Err(format!("Identifiant de paquet refusé : {package_id}"));
         }
         let prefix = find_brew_prefix().ok_or_else(|| "Homebrew est introuvable.".to_string())?;
-        let out = run_brew(&prefix, &["upgrade", "--", package_id], UPGRADE_TIMEOUT)?;
+        let out = run_brew_with_options(
+            &prefix,
+            &["upgrade", "--", package_id],
+            UPGRADE_TIMEOUT,
+            true,
+        )?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         eprintln!(
@@ -958,5 +1074,76 @@ mod tests {
         merged.uninstall_string = Some(format!("{BREW_CASK_UNINSTALL_PREFIX}nebula"));
         let ids = inventory_ids(&[merged]);
         assert_eq!(ids["brew:cask:nebula"], "mac:io.nebula.app");
+    }
+
+    #[test]
+    fn check_updates_runs_update_before_outdated_and_reads_index_date() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let tmp = std::env::temp_dir().join(format!("mokuro-brew-idx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let api_dir = tmp.join("Library/Caches/Homebrew/api");
+        std::fs::create_dir_all(&api_dir).unwrap();
+        std::fs::write(api_dir.join("formula.jws.json"), b"{}").unwrap();
+
+        let mut calls: Vec<Vec<String>> = Vec::new();
+        let report = check_updates_with_runner(&tmp, Some(&tmp), &[], |_prefix, args, _timeout| {
+            calls.push(args.iter().map(|s| (*s).to_string()).collect());
+            let stdout = if args.first() == Some(&"outdated") {
+                br#"{"formulae":[{"name":"wget","installed_versions":["1.21"],"current_version":"1.25"}],"casks":[]}"#.to_vec()
+            } else {
+                Vec::new()
+            };
+            Ok(Output {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+        });
+
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], vec!["update"]);
+        assert_eq!(calls[1], vec!["outdated", "--json=v2"]);
+        assert!(report.index_warning.is_none());
+        assert!(report.index_updated_at_ms.is_some());
+        assert_eq!(report.updates.len(), 1);
+        assert_eq!(report.updates[0].package_id, "wget");
+    }
+
+    #[test]
+    fn check_updates_keeps_outdated_and_sets_warning_when_update_fails() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let tmp = std::env::temp_dir().join(format!("mokuro-brew-warn-{}", std::process::id()));
+        let mut calls: Vec<Vec<String>> = Vec::new();
+        let report = check_updates_with_runner(&tmp, Some(&tmp), &[], |_prefix, args, _timeout| {
+            calls.push(args.iter().map(|s| (*s).to_string()).collect());
+            if args.first() == Some(&"update") {
+                Ok(Output {
+                    status: std::process::ExitStatus::from_raw(1 << 8),
+                    stdout: Vec::new(),
+                    stderr: b"Error: Could not resolve host: formulae.brew.sh\n".to_vec(),
+                })
+            } else {
+                Ok(Output {
+                    status: std::process::ExitStatus::from_raw(0),
+                    stdout: br#"{"formulae":[],"casks":[]}"#.to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        });
+
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], vec!["update"]);
+        assert_eq!(calls[1], vec!["outdated", "--json=v2"]);
+        assert!(report.error.is_none());
+        assert!(
+            report
+                .index_warning
+                .as_deref()
+                .is_some_and(|w| w.contains("formulae.brew.sh"))
+        );
     }
 }
