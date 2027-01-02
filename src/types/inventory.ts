@@ -508,6 +508,7 @@ export interface SystemCleanReport {
   totalBytes: number;
   totalFiles: number;
   scannedAtMs: number;
+  runningAsAdmin?: boolean;
 }
 
 export interface CleanCategoryExecution {

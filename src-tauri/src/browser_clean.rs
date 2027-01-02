@@ -145,6 +145,20 @@ fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
+/// Vérifie qu'un chemin est un vrai dossier (jamais un lien symbolique ou une jonction NTFS — MOK-98).
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .is_some_and(|meta| meta.is_dir() && !is_symlink_or_reparse(&meta))
+}
+
+/// Vérifie qu'un chemin est un vrai fichier (jamais un lien symbolique ou reparse point — MOK-98).
+fn is_real_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .is_some_and(|meta| meta.is_file() && !is_symlink_or_reparse(&meta))
+}
+
 #[derive(Debug, Default)]
 struct RunningProcessSnapshot {
     all_names: HashSet<String>,
@@ -480,7 +494,7 @@ fn build_chromium_spec(
     extra_cache_dirs: Vec<PathBuf>,
 ) -> Option<BrowserSpec> {
     let denied = is_access_denied(user_data_dir);
-    if !denied && !user_data_dir.is_dir() {
+    if !denied && !is_real_dir(user_data_dir) {
         return None;
     }
     let profiles = discover_chromium_profiles(user_data_dir);
@@ -490,7 +504,7 @@ fn build_chromium_spec(
 
     let mut cache_entries: Vec<TargetEntry> = extra_cache_dirs
         .into_iter()
-        .filter(|p| p.is_dir())
+        .filter(|p| is_real_dir(p))
         .map(TargetEntry::DirContents)
         .collect();
     let mut history_entries = Vec::new();
@@ -506,7 +520,7 @@ fn build_chromium_spec(
             "Service Worker/CacheStorage",
         ] {
             let candidate = profile.join(rel);
-            if candidate.is_dir() {
+            if is_real_dir(&candidate) {
                 cache_entries.push(TargetEntry::DirContents(candidate));
             }
         }
@@ -519,7 +533,7 @@ fn build_chromium_spec(
             "Top Sites-journal",
         ] {
             let candidate = profile.join(rel);
-            if candidate.is_file() {
+            if is_real_file(&candidate) {
                 history_entries.push(TargetEntry::File(candidate));
             }
         }
@@ -531,7 +545,7 @@ fn build_chromium_spec(
             "Cookies-journal",
         ] {
             let candidate = profile.join(rel);
-            if candidate.is_file() {
+            if is_real_file(&candidate) {
                 cookie_entries.push(TargetEntry::File(candidate));
             }
         }
@@ -590,6 +604,9 @@ fn build_firefox_spec(
     local_cache_profiles_dir: Option<&Path>,
 ) -> Option<BrowserSpec> {
     let denied = is_access_denied(roaming_profiles_dir);
+    if !denied && !is_real_dir(roaming_profiles_dir) {
+        return None;
+    }
     let mut profiles = Vec::new();
     for entry in fs::read_dir(roaming_profiles_dir)
         .into_iter()
@@ -597,7 +614,7 @@ fn build_firefox_spec(
         .flatten()
     {
         let p = entry.path();
-        if p.is_dir() {
+        if is_real_dir(&p) {
             profiles.push(p);
         }
     }
@@ -611,27 +628,28 @@ fn build_firefox_spec(
     for profile in &profiles {
         for rel in ["cache2", "startupCache", "shader-cache"] {
             let candidate = profile.join(rel);
-            if candidate.is_dir() {
+            if is_real_dir(&candidate) {
                 cache_entries.push(TargetEntry::DirContents(candidate));
             }
         }
         for rel in ["cookies.sqlite", "cookies.sqlite-shm", "cookies.sqlite-wal"] {
             let candidate = profile.join(rel);
-            if candidate.is_file() {
+            if is_real_file(&candidate) {
                 cookie_entries.push(TargetEntry::File(candidate));
             }
         }
     }
 
     if let Some(cache_root) = local_cache_profiles_dir
+        && is_real_dir(cache_root)
         && let Ok(local_entries) = fs::read_dir(cache_root)
     {
         for entry in local_entries.flatten() {
             let p = entry.path();
-            if p.is_dir() {
+            if is_real_dir(&p) {
                 for rel in ["cache2", "startupCache"] {
                     let candidate = p.join(rel);
-                    if candidate.is_dir() {
+                    if is_real_dir(&candidate) {
                         cache_entries.push(TargetEntry::DirContents(candidate));
                     }
                 }
@@ -953,7 +971,7 @@ struct RemoveStats {
     skipped_count: usize,
 }
 
-fn remove_tree(path: &Path, depth: usize, stats: &mut RemoveStats) {
+fn remove_tree(path: &Path, canonical_root: &Path, depth: usize, stats: &mut RemoveStats) {
     if depth > MAX_WALK_DEPTH {
         stats.skipped_count += 1;
         return;
@@ -961,7 +979,9 @@ fn remove_tree(path: &Path, depth: usize, stats: &mut RemoveStats) {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
     };
-    if is_symlink_or_reparse(&meta) {
+    if is_symlink_or_reparse(&meta)
+        || !crate::system_clean::verify_entry_no_reparse_inside(path, canonical_root)
+    {
         stats.skipped_count += 1;
         return;
     }
@@ -981,13 +1001,15 @@ fn remove_tree(path: &Path, depth: usize, stats: &mut RemoveStats) {
     if meta.is_dir() {
         if let Ok(children) = fs::read_dir(path) {
             for child in children.flatten() {
-                remove_tree(&child.path(), depth + 1, stats);
+                remove_tree(&child.path(), canonical_root, depth + 1, stats);
             }
         } else {
             stats.skipped_count += 1;
             return;
         }
-        let _ = fs::remove_dir(path);
+        if crate::system_clean::verify_entry_no_reparse_inside(path, canonical_root) {
+            let _ = fs::remove_dir(path);
+        }
     }
 }
 
@@ -1129,13 +1151,25 @@ fn execute_with_specs(
         for entry in &cat.entries {
             match entry {
                 TargetEntry::DirContents(dir) => {
-                    if let Ok(children) = fs::read_dir(dir) {
+                    if !is_real_dir(dir) {
+                        stats.skipped_count += 1;
+                        continue;
+                    }
+                    let Ok(canonical_dir) = fs::canonicalize(dir) else {
+                        stats.skipped_count += 1;
+                        continue;
+                    };
+                    if let Ok(children) = fs::read_dir(&canonical_dir) {
                         for child in children.flatten() {
-                            remove_tree(&child.path(), 0, &mut stats);
+                            remove_tree(&child.path(), &canonical_dir, 0, &mut stats);
                         }
                     }
                 }
                 TargetEntry::File(file) => {
+                    if !is_real_file(file) {
+                        stats.skipped_count += 1;
+                        continue;
+                    }
                     if cat.kind == BrowserCleanCategoryKind::Cookies
                         && !normalized_domains.is_empty()
                     {
@@ -1148,7 +1182,12 @@ fn execute_with_specs(
                             continue;
                         }
                     }
-                    remove_tree(file, 0, &mut stats);
+                    let Some(parent_canon) = file.parent().and_then(|p| fs::canonicalize(p).ok())
+                    else {
+                        stats.skipped_count += 1;
+                        continue;
+                    };
+                    remove_tree(file, &parent_canon, 0, &mut stats);
                 }
             }
         }
@@ -1408,5 +1447,63 @@ mod tests {
         let edge = browser_close_target("edge").expect("edge target");
         assert_eq!(edge.windows_exe, Some("msedge.exe"));
         assert!(!edge.process_names.contains(&"msedgewebview2.exe"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn never_follows_symlink_browser_cache_root() {
+        use std::os::unix::fs::symlink;
+        let root = temp_test_dir("symlink-cache");
+        let victim = root.join("victim");
+        let profile = root.join("Default");
+        fs::create_dir_all(&victim).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(victim.join("important.txt"), b"do not delete").unwrap();
+        symlink(&victim, profile.join("Cache")).unwrap();
+
+        let spec = build_chromium_spec("chrome", "Google Chrome", &["chrome"], &root, vec![])
+            .expect("chrome spec");
+        let exec = execute_with_specs(&[spec], &["chrome:cache".to_string()], &[]).unwrap();
+        assert_eq!(exec.total_removed_count, 0);
+        assert!(victim.join("important.txt").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn never_follows_junction_browser_cache_root() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let root = temp_test_dir("junction-cache");
+        let victim = root.join("victim");
+        let profile = root.join("Default");
+        fs::create_dir_all(&victim).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(victim.join("important.txt"), b"do not delete").unwrap();
+
+        let cache_junction = profile.join("Cache");
+        let status = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &cache_junction.to_string_lossy(),
+                &victim.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .expect("mklink /J");
+        assert!(status.success());
+
+        let spec = build_chromium_spec("chrome", "Google Chrome", &["chrome.exe"], &root, vec![])
+            .expect("chrome spec");
+        let exec = execute_with_specs(&[spec], &["chrome:cache".to_string()], &[]).unwrap();
+        assert_eq!(exec.total_removed_count, 0);
+        assert!(victim.join("important.txt").exists());
+
+        let _ = fs::remove_dir(&cache_junction);
+        let _ = fs::remove_dir_all(&root);
     }
 }
