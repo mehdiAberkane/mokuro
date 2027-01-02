@@ -30,6 +30,8 @@ import {
   getSettings,
   listenIconUpdates,
   listenSizeUpdates,
+  listenTrayNavigate,
+  listenTrayRescan,
   listenUninstallFinished,
   listScanHistory,
   removePortableDir,
@@ -470,6 +472,37 @@ export default function App() {
       unlistenUninstall?.();
     };
   }, [runScan, checkForUpdates]);
+
+  useEffect(() => {
+    let active = true;
+    let unlistenNav: (() => void) | null = null;
+    let unlistenScan: (() => void) | null = null;
+    listenTrayNavigate((page) => {
+      if (!active) return;
+      if (page === "updates") {
+        setActivePage("updates");
+      }
+    })
+      .then((fn) => {
+        if (active) unlistenNav = fn;
+        else fn();
+      })
+      .catch(() => {});
+    listenTrayRescan(() => {
+      if (!active) return;
+      void runScan();
+    })
+      .then((fn) => {
+        if (active) unlistenScan = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlistenNav?.();
+      unlistenScan?.();
+    };
+  }, [runScan]);
 
   useEffect(() => {
     if (scannedAtMs === null) return;

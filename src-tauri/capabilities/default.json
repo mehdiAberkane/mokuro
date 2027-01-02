@@ -13,6 +13,7 @@
     "allow-add-portable-dir",
     "allow-remove-portable-dir",
     "allow-set-privacy-mode",
+    "allow-update-tray-settings",
     "allow-export-anonymized-inventory",
     "allow-get-cached-inventory",
     "allow-scan-installed-programs",

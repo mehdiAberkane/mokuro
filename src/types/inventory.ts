@@ -29,6 +29,10 @@ export type UninstallMethod = "msiexec" | "steam_uri" | "executable" | "appx" | 
 export interface MokuroSettings {
   customPortableDirs: string[];
   privacyMode: boolean;
+  trayIconEnabled?: boolean;
+  closeToTray?: boolean;
+  startMinimized?: boolean;
+  dailyBackgroundScan?: boolean;
 }
 
 export interface AutostartStatus {

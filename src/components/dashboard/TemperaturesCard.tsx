@@ -64,14 +64,24 @@ export function TemperaturesCard() {
       }
     };
 
-    void poll();
-    const timer = window.setInterval(() => {
+    const pollIfVisible = () => {
+      if (document.visibilityState === "hidden") return;
       void poll();
-    }, REFRESH_INTERVAL_MS);
+    };
+
+    pollIfVisible();
+    const timer = window.setInterval(pollIfVisible, REFRESH_INTERVAL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 

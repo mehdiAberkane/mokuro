@@ -3,16 +3,20 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsPage } from "./SettingsPage";
 import { INITIAL_UPDATE_STATE } from "../services/updaterService";
-import type { AutostartStatus } from "../types/inventory";
+import type { AutostartStatus, MokuroSettings } from "../types/inventory";
 
 const mocks = vi.hoisted(() => ({
   getAutostartStatus: vi.fn<() => Promise<AutostartStatus>>(),
   setAutostartEnabled: vi.fn<(enable: boolean) => Promise<AutostartStatus>>(),
+  getSettings: vi.fn<() => Promise<MokuroSettings>>(),
+  updateTraySettings: vi.fn<(params: Record<string, boolean>) => Promise<MokuroSettings>>(),
 }));
 
 vi.mock("../services/inventoryService", () => ({
   getAutostartStatus: mocks.getAutostartStatus,
   setAutostartEnabled: mocks.setAutostartEnabled,
+  getSettings: mocks.getSettings,
+  updateTraySettings: mocks.updateTraySettings,
 }));
 
 describe("SettingsPage — Démarrage automatique", () => {
@@ -20,6 +24,16 @@ describe("SettingsPage — Démarrage automatique", () => {
     window.localStorage.clear();
     mocks.getAutostartStatus.mockReset();
     mocks.setAutostartEnabled.mockReset();
+    mocks.getSettings.mockReset();
+    mocks.updateTraySettings.mockReset();
+    mocks.getSettings.mockResolvedValue({
+      customPortableDirs: [],
+      privacyMode: false,
+      trayIconEnabled: true,
+      closeToTray: false,
+      startMinimized: false,
+      dailyBackgroundScan: false,
+    });
   });
 
   afterEach(() => {
@@ -114,5 +128,52 @@ describe("SettingsPage — Démarrage automatique", () => {
     await user.click(lightOption);
     expect(lightOption.getAttribute("aria-checked")).toBe("true");
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("permet de régler la zone de notification, la fermeture discrète et le scan quotidien", async () => {
+    const user = userEvent.setup();
+    mocks.getAutostartStatus.mockResolvedValueOnce({
+      enabled: false,
+      supported: true,
+      scope: "user",
+      note: null,
+    });
+    mocks.updateTraySettings.mockResolvedValueOnce({
+      customPortableDirs: [],
+      privacyMode: false,
+      trayIconEnabled: true,
+      closeToTray: true,
+      startMinimized: false,
+      dailyBackgroundScan: false,
+    });
+
+    render(
+      <SettingsPage
+        appInfo={{ name: "mokuro", version: "0.10.1", platform: "windows" }}
+        portableDirs={[]}
+        onAddPortableDir={vi.fn()}
+        onRemovePortableDir={vi.fn()}
+        privacyMode={false}
+        onTogglePrivacyMode={vi.fn()}
+        onExportAnonymizedJson={vi.fn().mockResolvedValue("{}")}
+        updateState={INITIAL_UPDATE_STATE}
+        onCheckForUpdates={vi.fn()}
+        onInstallUpdate={vi.fn()}
+      />,
+    );
+
+    const closeSwitch = await screen.findByRole("switch", {
+      name: "Fermer la fenêtre garde Mokuro actif",
+    });
+    await user.click(closeSwitch);
+    await waitFor(() => {
+      expect(mocks.updateTraySettings).toHaveBeenCalledWith({
+        trayIconEnabled: true,
+        closeToTray: true,
+        startMinimized: false,
+        dailyBackgroundScan: false,
+      });
+      expect(closeSwitch.getAttribute("aria-checked")).toBe("true");
+    });
   });
 });

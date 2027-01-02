@@ -70,6 +70,15 @@ export async function setPrivacyMode(enabled: boolean): Promise<MokuroSettings> 
   return invoke<MokuroSettings>("set_privacy_mode", { enabled });
 }
 
+export async function updateTraySettings(params: {
+  trayIconEnabled: boolean;
+  closeToTray: boolean;
+  startMinimized: boolean;
+  dailyBackgroundScan: boolean;
+}): Promise<MokuroSettings> {
+  return invoke<MokuroSettings>("update_tray_settings", params);
+}
+
 export async function exportAnonymizedInventory(): Promise<string> {
   return invoke<string>("export_anonymized_inventory");
 }
@@ -341,6 +350,20 @@ export async function listenUninstallFinished(
 ): Promise<UnlistenFn> {
   return listen<UninstallFinishedEvent>("inventory:uninstall-finished", (event) => {
     handler(event.payload);
+  });
+}
+
+export async function listenTrayNavigate(
+  handler: (page: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("tray:navigate", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listenTrayRescan(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("tray:rescan", () => {
+    handler();
   });
 }
 

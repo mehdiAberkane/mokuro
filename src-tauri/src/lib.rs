@@ -41,6 +41,7 @@ pub mod startup_manager;
 pub mod system_activity;
 pub mod system_clean;
 pub mod temperatures;
+pub mod tray;
 pub mod usage;
 pub mod virtualization;
 pub mod widget_summary;
@@ -384,6 +385,40 @@ async fn set_privacy_mode(app: AppHandle, enabled: bool) -> Result<MokuroSetting
     })
     .await
     .map_err(|err| format!("Échec de mise à jour du mode confidentialité : {err}"))?
+}
+
+#[tauri::command]
+async fn update_tray_settings(
+    app: AppHandle,
+    tray_icon_enabled: bool,
+    close_to_tray: bool,
+    start_minimized: bool,
+    daily_background_scan: bool,
+) -> Result<MokuroSettings, String> {
+    let settings_path = resolve_settings_path(&app)
+        .ok_or_else(|| "Impossible de résoudre le dossier de configuration.".to_string())?;
+    let updated = tauri::async_runtime::spawn_blocking(move || {
+        let mut current = MokuroSettings::load_from_path(&settings_path);
+        current.tray_icon_enabled = tray_icon_enabled;
+        current.close_to_tray = close_to_tray;
+        current.start_minimized = start_minimized;
+        current.daily_background_scan = daily_background_scan;
+        current.save_to_path(&settings_path)?;
+        // Si le lancement automatique est actif, synchroniser l'argument `--minimized`.
+        if let Ok(status) = autostart::get_autostart_status()
+            && status.enabled
+        {
+            let _ = autostart::set_autostart_enabled(true, start_minimized);
+        }
+        Ok::<_, String>(current)
+    })
+    .await
+    .map_err(|err| format!("Échec de mise à jour des paramètres de discrétion : {err}"))??;
+
+    app.state::<tray::TrayRuntimeState>()
+        .apply_settings(&updated);
+    tray::sync_tray_icon(&app)?;
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -892,6 +927,14 @@ async fn check_package_updates(
     .map_err(|err| format!("Échec de la vérification des mises à jour : {err}"))?;
 
     package_store.replace_all(&report.updates);
+    let tray_count = if report.manager_available {
+        report.updates.len()
+    } else {
+        0
+    };
+    app.state::<tray::TrayRuntimeState>()
+        .set_pending_updates(tray_count);
+    let _ = tray::sync_tray_icon(&app);
     if let Some(dir) = resolve_widget_dir(&app) {
         let count = report.manager_available.then_some(report.updates.len());
         if let Err(err) = widget_summary::record_updates_available(&dir, count)
@@ -1822,10 +1865,21 @@ async fn get_autostart_status() -> Result<autostart::AutostartStatus, String> {
 }
 
 #[tauri::command]
-async fn set_autostart_enabled(enable: bool) -> Result<autostart::AutostartStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || autostart::set_autostart_enabled(enable))
-        .await
-        .map_err(|err| format!("Impossible de modifier le démarrage automatique : {err}"))?
+async fn set_autostart_enabled(
+    app: AppHandle,
+    enable: bool,
+) -> Result<autostart::AutostartStatus, String> {
+    let settings_path = resolve_settings_path(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let start_minimized = settings_path
+            .as_deref()
+            .map(MokuroSettings::load_from_path)
+            .unwrap_or_default()
+            .start_minimized;
+        autostart::set_autostart_enabled(enable, start_minimized)
+    })
+    .await
+    .map_err(|err| format!("Impossible de modifier le démarrage automatique : {err}"))?
 }
 
 #[tauri::command]
@@ -1954,6 +2008,67 @@ fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
 }
 
+/// Boucle légère d'arrière-plan (MOK-123) : vérifie périodiquement si l'option
+/// « scan quotidien en arrière-plan » est active et enregistre au plus un point par 24 h
+/// dans l'historique sans jamais ouvrir la fenêtre.
+fn spawn_daily_background_scan_loop(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            let runtime = app.state::<tray::TrayRuntimeState>();
+            if runtime.is_quitting() {
+                break;
+            }
+            if runtime.daily_scan_enabled()
+                && let Some(history_path) = resolve_history_path(&app)
+            {
+                let last_ms = history::summaries(&history_path)
+                    .first()
+                    .map(|s| s.scanned_at_ms);
+                let now_ms = now_unix_ms();
+                if tray::should_run_daily_scan(last_ms, now_ms) {
+                    let settings = resolve_settings_path(&app)
+                        .as_deref()
+                        .map(MokuroSettings::load_from_path)
+                        .unwrap_or_default();
+                    let cache_path = resolve_cache_path(&app);
+                    let cache = cache_path
+                        .as_deref()
+                        .map(InventoryCache::load_from_path)
+                        .unwrap_or_default();
+                    let started = Instant::now();
+                    let (mut items, _, usage_signals, startup_signals) =
+                        collect_inventory_parallel(&settings.custom_portable_dirs);
+                    usage::enrich_items_with_usage(&mut items, &usage_signals, true);
+                    #[cfg(target_os = "macos")]
+                    mac_startup::enrich_items(&mut items, &startup_signals);
+                    #[cfg(not(target_os = "macos"))]
+                    startup::enrich_items_with_startup(&mut items, &startup_signals);
+                    cache.apply_cached_sizes(&mut items, now_ms);
+                    let drives = collect_local_drive_volumes();
+                    let snapshot = InventorySnapshot {
+                        items,
+                        drives,
+                        scanned_at_ms: now_ms,
+                        scan_duration_ms: started.elapsed().as_millis() as u64,
+                    };
+                    if let Some(path) = cache_path.as_deref() {
+                        let _ = update_cache_file(path, |c| {
+                            c.purge_missing_dirs();
+                            c.snapshot = Some(snapshot.clone());
+                        });
+                    }
+                    app.state::<InventoryStore>().replace_all(&snapshot.items);
+                    let history_snap = history::HistorySnapshot::from_inventory(&snapshot);
+                    ScanOutputs::resolve(&app).record(history_snap, Vec::new());
+                    mini_window::notify_summary_changed(&app);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(15 * 60));
+        }
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
         // Instance unique (MOK-38) : enregistré en premier afin qu'une seconde ouverture
@@ -1965,6 +2080,7 @@ pub fn run() {
                 eprintln!("[mokuro] single-instance: {err}");
             }
         }))
+        .manage(tray::TrayRuntimeState::default())
         .manage(ScanCoordinator::default())
         .manage(OrphanScanCoordinator::default())
         .manage(FootprintScanCoordinator::default())
@@ -1994,12 +2110,36 @@ pub fn run() {
                 .with_state_flags(window_state_flags())
                 .build(),
         )
+        .on_window_event(tray::handle_window_event)
+        .setup(|app| {
+            let settings = resolve_settings_path(app.handle())
+                .as_deref()
+                .map(MokuroSettings::load_from_path)
+                .unwrap_or_default();
+            app.state::<tray::TrayRuntimeState>()
+                .apply_settings(&settings);
+            if let Err(err) = tray::sync_tray_icon(app.handle())
+                && cfg!(debug_assertions)
+            {
+                eprintln!("[mokuro] tray setup: {err}");
+            }
+            let launched_minimized = tray::is_minimized_launch_arg(std::env::args());
+            if launched_minimized
+                && settings.tray_icon_enabled
+                && let Some(win) = app.get_webview_window("main")
+            {
+                let _ = win.hide();
+            }
+            spawn_daily_background_scan_loop(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             get_settings,
             add_portable_dir,
             remove_portable_dir,
             set_privacy_mode,
+            update_tray_settings,
             export_anonymized_inventory,
             open_item_location,
             inspect_item_uninstall,
