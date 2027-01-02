@@ -38,7 +38,7 @@ fn read_windows_path(fetch: unsafe extern "system" fn(*mut u16, u32) -> u32) -> 
 }
 
 /// Dossier Windows réel (`GetWindowsDirectoryW`), même si Windows n'est pas sur `C:`.
-fn windows_dir() -> &'static str {
+pub(crate) fn windows_dir() -> &'static str {
     static DIR: OnceLock<String> = OnceLock::new();
     DIR.get_or_init(|| {
         #[cfg(windows)]
