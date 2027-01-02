@@ -38,6 +38,84 @@ pub const fn is_compressed_or_sparse_attr(attrs: u32) -> bool {
     (attrs & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE)) != 0
 }
 
+/// Extensions de dossiers que macOS présente comme un seul fichier (paquets/bundles).
+/// Liste de repli partagée entre l'analyseur de disque et le détecteur de doublons (MOK-134),
+/// complétée sur macOS par l'interrogation système `NSURLIsPackageKey`.
+pub const PACKAGE_EXTENSIONS: &[&str] = &[
+    "app",
+    "appex",
+    "band",
+    "bundle",
+    "fcpbundle",
+    "framework",
+    "imovielibrary",
+    "kext",
+    "key",
+    "logicx",
+    "musiclibrary",
+    "numbers",
+    "pages",
+    "photoslibrary",
+    "plugin",
+    "pvm",
+    "rtfd",
+    "sparsebundle",
+    "tvlibrary",
+    "utm",
+    "vmwarevm",
+    "xcodeproj",
+];
+
+/// Vrai si le nom du dossier porte une extension connue de paquet macOS.
+pub fn has_package_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            let lower = ext.to_ascii_lowercase();
+            PACKAGE_EXTENSIONS.contains(&lower.as_str())
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn is_system_declared_package(path: &Path) -> bool {
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsPackageKey};
+
+    let Some(raw) = path.to_str() else {
+        return false;
+    };
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(raw));
+        let mut value: Option<Retained<AnyObject>> = None;
+        // SAFETY : clé constante du framework Foundation ; `value` reçoit un objet retenu ou `nil`.
+        let ok = unsafe { url.getResourceValue_forKey_error(&mut value, NSURLIsPackageKey) };
+        ok.is_ok()
+            && value
+                .and_then(|obj| obj.downcast::<NSNumber>().ok())
+                .is_some_and(|num| num.boolValue())
+    })
+}
+
+/// Vrai si `path` est un paquet macOS (application, photothèque, VM, etc.), reconnu soit par la
+/// liste d'extensions connues, soit par macOS (`NSURLIsPackageKey`).
+#[cfg(target_os = "macos")]
+pub fn is_macos_package_dir(path: &Path) -> bool {
+    has_package_extension(path) || is_system_declared_package(path)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_macos_package_dir(path: &Path) -> bool {
+    has_package_extension(path)
+}
+
+/// Vrai si `path` se trouve à l'intérieur d'un paquet macOS (un de ses dossiers parents est un paquet).
+pub fn is_inside_macos_package(path: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .any(|ancestor| ancestor.file_name().is_some() && is_macos_package_dir(ancestor))
+}
+
 /// Dossiers personnels dont la première lecture fait apparaître une demande de macOS.
 #[cfg(target_os = "macos")]
 const PROMPTING_FOLDERS: [&str; 10] = [

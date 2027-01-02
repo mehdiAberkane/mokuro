@@ -428,7 +428,12 @@ export function DiskAnalyzerSection({ drives, privacyMode }: DiskAnalyzerSection
                           <CategoryIcon category={file.category} />
                         </div>
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-zinc-100">{file.name}</div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="truncate font-medium text-zinc-100">{file.name}</span>
+                            {file.isPackage ? (
+                              <Badge tone="neutral">Paquet</Badge>
+                            ) : null}
+                          </div>
                           <div className="truncate font-mono text-[11px] text-zinc-500">
                             {safePath}
                           </div>
@@ -475,15 +480,17 @@ export function DiskAnalyzerSection({ drives, privacyMode }: DiskAnalyzerSection
                             >
                               <FolderOpen className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              aria-label={`Mettre ${file.name} à la Corbeille`}
-                              title="Envoyer à la Corbeille (réversible)"
-                              onClick={() => setConfirmTrashId(file.id)}
-                              className="rounded-md p-1.5 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {file.canTrash !== false ? (
+                              <button
+                                type="button"
+                                aria-label={`Mettre ${file.name} à la Corbeille`}
+                                title="Envoyer à la Corbeille (réversible)"
+                                onClick={() => setConfirmTrashId(file.id)}
+                                className="rounded-md p-1.5 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            ) : null}
                           </div>
                         )}
                       </div>
