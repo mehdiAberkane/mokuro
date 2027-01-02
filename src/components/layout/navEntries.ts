@@ -13,6 +13,7 @@ import {
   Package,
   Power,
   Puzzle,
+  RotateCcw,
   Settings,
   Sparkles,
 } from "lucide-react";
@@ -42,6 +43,7 @@ export const PRIMARY_NAV: NavEntry[] = [
   { id: "extensions", label: "Extensions", icon: Puzzle },
   { id: "virtualization", label: "Virtualisation", icon: Box },
   { id: "uninstall", label: "File & journal", icon: ListChecks },
+  { id: "restore", label: "Restaurer", icon: RotateCcw },
 ];
 
 export const SETTINGS_NAV: NavEntry = { id: "settings", label: "Paramètres", icon: Settings };

@@ -130,6 +130,17 @@ export function LeftoversPage({ privacyMode = false }: LeftoversPageProps) {
     setNotice(null);
     try {
       const archived = await archiveOrphanLeftover(item.id);
+      const archiveFileName = archived.archivePath.split(/[\\/]/).pop() ?? "";
+      appendActivityEntry({
+        category: "leftovers",
+        title: `Archive résidu · ${item.name}`,
+        subtitle: `${archived.filesArchived} fichier(s) · ${formatBytes(archived.archiveBytes)}`,
+        detail: archived.archivePath,
+        status: "done",
+        restoreRef: archiveFileName
+          ? { kind: "orphan", targetId: archiveFileName }
+          : null,
+      });
       setNotice(
         `Archive .zip créée pour « ${item.name} » (${archived.filesArchived} fichier(s), ${formatBytes(archived.archiveBytes)}) : ${displayPath(archived.archivePath)}`,
       );

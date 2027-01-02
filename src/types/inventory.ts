@@ -279,6 +279,23 @@ export interface OrphanArchiveResult {
   archiveBytes: number;
 }
 
+export interface OrphanArchiveInfo {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string | null;
+  name: string;
+  originalPath: string | null;
+  filesArchived: number | null;
+  canRestore: boolean;
+}
+
+export interface OrphanRestoreResult {
+  restoredPath: string;
+  filesRestored: number;
+  setAside: string | null;
+}
+
 export type SignatureStatus = "valid" | "unsigned" | "invalid" | "unavailable";
 
 export interface AuthenticodeInfo {

@@ -19,7 +19,15 @@ export type ActivityCategory =
   | "duplicates"
   | "registry"
   | "startup"
-  | "restore_point";
+  | "restore_point"
+  | "game_saves";
+
+export type RestoreSafetyNetKind = "registry" | "orphan" | "game_save" | "startup";
+
+export interface RestoreTargetRef {
+  kind: RestoreSafetyNetKind;
+  targetId: string;
+}
 
 export interface ActivityJournalEntry {
   id: string;
@@ -31,6 +39,8 @@ export interface ActivityJournalEntry {
   status: ActivityStatus;
   freedBytes?: number;
   error?: string | null;
+  /** Lien vers la ligne correspondante dans la page « Restaurer » (MOK-124). */
+  restoreRef?: RestoreTargetRef | null;
 }
 
 const STORAGE_KEY = "mokuro:activity-journal:v1";
@@ -47,6 +57,7 @@ export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, string> = {
   registry: "Registre Windows",
   startup: "Démarrage",
   restore_point: "Point de restauration",
+  game_saves: "Sauvegardes de jeux",
 };
 
 const VALID_CATEGORIES = new Set<string>(Object.keys(ACTIVITY_CATEGORY_LABELS));
