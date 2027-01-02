@@ -14,7 +14,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -117,23 +117,57 @@ pub struct DiskAnalysisReport {
     pub largest_dirs: Vec<AnalyzedDirEntry>,
 }
 
-/// Stocke en mémoire les chemins correspondant aux identifiants opaques de la dernière analyse.
+#[derive(Debug, Clone)]
+pub struct StoredAnalyzedFile {
+    pub path: PathBuf,
+    pub size_bytes: u64,
+}
+
+/// Stocke en mémoire les chemins et tailles correspondant aux identifiants opaques de la dernière
+/// analyse **complète** (jamais remplacée par une analyse annulée ou dépassée — MOK-107).
 #[derive(Default)]
 pub struct DiskAnalyzerStore {
-    files_by_id: Mutex<HashMap<String, PathBuf>>,
+    generation: AtomicU64,
+    files_by_id: Mutex<HashMap<String, StoredAnalyzedFile>>,
 }
 
 impl DiskAnalyzerStore {
-    pub fn replace_all(&self, entries: &[(String, PathBuf)]) {
+    /// Enregistre le résultat d'une analyse uniquement si elle n'a pas été annulée ni dépassée.
+    /// Attribue des identifiants générationnels (`file-<gen>-<n>`) pour rejeter tout ID périmé.
+    pub fn register(
+        &self,
+        mut report: DiskAnalysisReport,
+        files: &[(PathBuf, u64)],
+        still_current: bool,
+    ) -> DiskAnalysisReport {
+        if report.cancelled || !still_current {
+            report.cancelled = true;
+            return report;
+        }
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         if let Ok(mut guard) = self.files_by_id.lock() {
             guard.clear();
-            for (id, path) in entries {
-                guard.insert(id.clone(), path.clone());
+            for (idx, (entry, (path, size_bytes))) in report
+                .largest_files
+                .iter_mut()
+                .zip(files.iter())
+                .enumerate()
+            {
+                let id = format!("file-{generation}-{}", idx + 1);
+                entry.id = id.clone();
+                guard.insert(
+                    id,
+                    StoredAnalyzedFile {
+                        path: path.clone(),
+                        size_bytes: *size_bytes,
+                    },
+                );
             }
         }
+        report
     }
 
-    pub fn get(&self, id: &str) -> Option<PathBuf> {
+    pub fn get(&self, id: &str) -> Option<StoredAnalyzedFile> {
         self.files_by_id
             .lock()
             .ok()
@@ -451,11 +485,12 @@ impl<'a> WalkState<'a> {
     }
 }
 
-/// Analyse un dossier ou volume local et retourne le rapport + la liste des IDs opaques à enregistrer.
+/// Analyse un dossier ou volume local et retourne le rapport + les `(chemin, taille)` des plus
+/// gros fichiers à enregistrer dans `DiskAnalyzerStore`.
 pub fn analyze_directory(
     root: &Path,
     cancel: &AtomicBool,
-) -> (DiskAnalysisReport, Vec<(String, PathBuf)>) {
+) -> (DiskAnalysisReport, Vec<(PathBuf, u64)>) {
     let started = Instant::now();
     let mut state = WalkState::new(cancel);
     let mut direct_dirs: Vec<AnalyzedDirEntry> = Vec::new();
@@ -513,13 +548,13 @@ pub fn analyze_directory(
             .then_with(|| a.name.cmp(&b.name))
     });
 
-    let mut id_pairs = Vec::with_capacity(ranked.len());
+    let mut tracked_files = Vec::with_capacity(ranked.len());
     let largest_files: Vec<AnalyzedFileEntry> = ranked
         .into_iter()
         .enumerate()
         .map(|(idx, f)| {
             let id = format!("file-{}", idx + 1);
-            id_pairs.push((id.clone(), f.path.clone()));
+            tracked_files.push((f.path.clone(), f.size_bytes));
             AnalyzedFileEntry {
                 id,
                 name: f.name,
@@ -565,7 +600,7 @@ pub fn analyze_directory(
         largest_dirs: direct_dirs,
     };
 
-    (report, id_pairs)
+    (report, tracked_files)
 }
 
 /// Construit l'argument brut `explorer.exe /select,"<chemin>"` (MOK-85).
@@ -618,6 +653,27 @@ pub fn open_analyzed_file_location(path: &Path) -> Result<(), String> {
         let _ = canonical;
         Err("Ouverture de l'emplacement non prise en charge sur ce système.".to_string())
     }
+}
+
+/// Vérifie que la taille du fichier sur disque correspond toujours à celle du rapport avant
+/// d'envoyer le fichier vers la Corbeille (MOK-107).
+pub fn trash_analyzed_file_verified(path: &Path, expected_size_bytes: u64) -> Result<(), String> {
+    let canonical = fs::canonicalize(path)
+        .map_err(|_| "Ce fichier n'existe plus ou est inaccessible.".to_string())?;
+    let meta = fs::metadata(&canonical)
+        .map_err(|_| "Impossible de lire les métadonnées de ce fichier.".to_string())?;
+    if !meta.is_file() {
+        return Err(
+            "Seuls des fichiers individuels peuvent être envoyés à la Corbeille ici.".to_string(),
+        );
+    }
+    if meta.len() != expected_size_bytes {
+        return Err(
+            "Ce fichier a changé sur le disque depuis la dernière analyse (taille différente). Relancez l'analyse avant de le supprimer."
+                .to_string(),
+        );
+    }
+    trash_analyzed_file(&canonical)
 }
 
 /// Envoie un fichier analysé vers la Corbeille (jamais de suppression définitive).
@@ -777,5 +833,63 @@ mod tests {
         assert!(resolve_analysis_target("\\\\server\\share").is_err());
         assert!(resolve_analysis_target("relative/path").is_err());
         assert!(resolve_analysis_target("C:\\Users\\..\\Windows").is_err());
+    }
+
+    #[test]
+    fn cancelled_second_analysis_never_overwrites_previous_store_entries() {
+        let root_a = temp_test_dir("gen-a");
+        let root_b = temp_test_dir("gen-b");
+        let file_a = root_a.join("movie-a.mp4");
+        let file_b = root_b.join("movie-b.mp4");
+        fs::write(&file_a, vec![b'a'; 8192]).unwrap();
+        fs::write(&file_b, vec![b'b'; 16_384]).unwrap();
+
+        let store = DiskAnalyzerStore::default();
+
+        // Analyse A complète -> enregistrée sous génération 1 (`file-1-1`)
+        let cancel_a = AtomicBool::new(false);
+        let (raw_a, files_a) = analyze_directory(&root_a, &cancel_a);
+        let report_a = store.register(raw_a, &files_a, true);
+        assert!(!report_a.cancelled);
+        assert_eq!(report_a.largest_files.len(), 1);
+        let id_a = report_a.largest_files[0].id.clone();
+        assert_eq!(id_a, "file-1-1");
+
+        // Analyse B annulée -> ne doit JAMAIS écraser le store de A
+        let cancel_b = AtomicBool::new(false);
+        let (mut raw_b, files_b) = analyze_directory(&root_b, &cancel_b);
+        raw_b.cancelled = true;
+        let report_b = store.register(raw_b, &files_b, false);
+        assert!(report_b.cancelled);
+
+        // `id_a` pointe toujours exactement vers `file_a` (et jamais vers `file_b`)
+        let stored = store.get(&id_a).expect("entry from analysis A preserved");
+        assert_eq!(stored.path, file_a);
+        assert_eq!(stored.size_bytes, 8192);
+        assert!(store.get("file-1").is_none());
+
+        // Une nouvelle analyse B complète passe à la génération 2 et invalide `file-1-1`
+        let (raw_b2, files_b2) = analyze_directory(&root_b, &cancel_b);
+        let report_b2 = store.register(raw_b2, &files_b2, true);
+        assert_eq!(report_b2.largest_files[0].id, "file-2-1");
+        assert!(store.get(&id_a).is_none());
+        assert_eq!(store.get("file-2-1").unwrap().path, file_b);
+
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+    }
+
+    #[test]
+    fn refuses_trash_when_file_size_changed_since_analysis() {
+        let root = temp_test_dir("size-check");
+        let target = root.join("archive.zip");
+        fs::write(&target, vec![b'z'; 4096]).unwrap();
+
+        // Taille modifiée sur disque -> refus avant tout appel Corbeille
+        let err = trash_analyzed_file_verified(&target, 2048).unwrap_err();
+        assert!(err.contains("taille différente"));
+        assert!(target.exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

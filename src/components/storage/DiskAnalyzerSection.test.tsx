@@ -110,4 +110,58 @@ describe("DiskAnalyzerSection", () => {
     });
     expect(screen.queryByText("setup.iso")).toBeNull();
   });
+
+  it("conserve la cohérence du rapport précédent après une seconde analyse annulée", async () => {
+    const reportA: DiskAnalysisReport = {
+      ...SAMPLE_REPORT,
+      largestFiles: [
+        {
+          id: "file-1-1",
+          name: "capture.mkv",
+          path: "C:\\Users\\Alice\\Downloads\\capture.mkv",
+          sizeBytes: 3 * GB,
+          category: "video",
+          modifiedDate: "2026-12-20",
+        },
+      ],
+    };
+    const cancelledB: DiskAnalysisReport = {
+      ...SAMPLE_REPORT,
+      rootPath: "C:\\Users\\Alice\\Documents",
+      cancelled: true,
+      largestFiles: [
+        {
+          id: "file-1",
+          name: "autre-fichier.iso",
+          path: "C:\\Users\\Alice\\Documents\\autre-fichier.iso",
+          sizeBytes: 2 * GB,
+          category: "archive",
+          modifiedDate: "2026-12-21",
+        },
+      ],
+    };
+
+    mocks.analyzeDiskSpace
+      .mockResolvedValueOnce(reportA)
+      .mockResolvedValueOnce(cancelledB);
+    mocks.trashAnalyzedFile.mockResolvedValueOnce(undefined);
+
+    render(<DiskAnalyzerSection drives={[]} privacyMode={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Téléchargements" }));
+    expect(await screen.findByText("capture.mkv")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    expect(await screen.findByText("Analyse interrompue.")).toBeTruthy();
+
+    // L'ancien rapport reste affiché et son bouton Corbeille vise toujours `file-1-1`
+    expect(screen.getByText("capture.mkv")).toBeTruthy();
+    expect(screen.queryByText("autre-fichier.iso")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Mettre capture\.mkv à la Corbeille/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirmer Corbeille/i }));
+    await waitFor(() => {
+      expect(mocks.trashAnalyzedFile).toHaveBeenCalledWith("file-1-1");
+    });
+  });
 });
